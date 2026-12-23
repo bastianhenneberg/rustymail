@@ -98,7 +98,7 @@ fn content(part: &MessagePart<'_>, position: usize) -> AttachmentContent {
         file_name: part
             .attachment_name()
             .map(safe_file_name)
-            .unwrap_or_else(|| format!("Anhang-{}", position + 1)),
+            .unwrap_or_else(|| mail_texts::attachment_numbered(position as u64 + 1)),
         media_type: part
             .content_type()
             .map(|main_type| match main_type.subtype() {
@@ -121,7 +121,7 @@ pub fn safe_file_name(name: &str) -> String {
         .trim_start_matches('.')
         .trim();
     if sanitized.is_empty() {
-        "Anhang".to_owned()
+        mail_texts::attachment_fallback().to_owned()
     } else {
         sanitized.to_owned()
     }

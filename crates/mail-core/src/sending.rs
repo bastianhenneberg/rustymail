@@ -104,7 +104,7 @@ impl Core {
         let lock = self.sync_lock(&lock_for(&draft_id))?;
         let Ok(_sending) = lock.try_lock() else {
             return Err(CoreError::InvalidInput {
-                reason: "Diese Mail wird gerade gesendet.".into(),
+                reason: mail_texts::mail_being_sent().into(),
             });
         };
 
@@ -122,7 +122,7 @@ impl Core {
         let bcc = compose::read_addresses(&draft.fields.bcc)?;
         if to.is_empty() && cc.is_empty() && bcc.is_empty() {
             return Err(CoreError::InvalidInput {
-                reason: "Die Mail hat noch keinen Empfänger.".into(),
+                reason: mail_texts::mail_no_recipient().into(),
             });
         }
         let attachments = as_attachments(
@@ -194,7 +194,7 @@ impl Core {
         let lock = self.sync_lock(&lock_for(&draft_id))?;
         let Ok(_free) = lock.try_lock() else {
             return Err(CoreError::InvalidInput {
-                reason: "Diese Mail wird gerade gesendet.".into(),
+                reason: mail_texts::mail_being_sent().into(),
             });
         };
         if sent {
@@ -293,9 +293,7 @@ impl Core {
         if let Err(error) = finished {
             tracing::error!(%draft_id, %error, "sent draft was left behind");
             self.listener.on_event(crate::event::Event::Failure {
-                text: "Die Mail ist gesendet, ihr Entwurf ließ sich aber nicht entfernen. \
-                       Bitte nicht noch einmal senden."
-                    .into(),
+                text: mail_texts::sent_draft_not_removed().into(),
             });
         }
         Ok(())

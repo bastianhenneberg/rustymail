@@ -231,7 +231,7 @@ impl Mailbox {
             }
             (None, Some(provider)) => block
                 .child(div().text_sm().whitespace_normal().child(if needed {
-                    mail_core::login::LOGIN_REQUIRED_TEXT.to_owned()
+                    mail_core::login::login_required_text().to_owned()
                 } else {
                     format!("Angemeldet über {}.", provider.name())
                 }))

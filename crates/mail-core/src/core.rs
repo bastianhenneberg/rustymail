@@ -36,7 +36,7 @@ use crate::info::{
     ThreadSummary,
 };
 use crate::keyring::Keyring;
-use crate::login::{LOGIN_REQUIRED, LOGIN_REQUIRED_TEXT, Logins};
+use crate::login::{LOGIN_REQUIRED, Logins, login_required_text};
 use crate::search;
 use crate::sort_order::{ListFilter, SortOrder};
 use crate::sync;
@@ -94,7 +94,7 @@ impl Core {
     ) -> Result<Arc<Self>> {
         let dir = PathBuf::from(&config.data_dir);
         std::fs::create_dir_all(&dir).map_err(|error| CoreError::Store {
-            reason: format!("{} ist nicht anlegbar: {error}", dir.display()),
+            reason: mail_texts::reason_dir_not_creatable(dir.display(), error),
         })?;
 
         let store =
@@ -142,7 +142,7 @@ impl Core {
     pub async fn create_account(&self, draft: NewAccount) -> Result<String> {
         if draft.address.trim().is_empty() {
             return Err(CoreError::NotFound {
-                what: "eine Adresse".into(),
+                what: mail_texts::what_an_address().into(),
             });
         }
 
@@ -154,7 +154,7 @@ impl Core {
 
         let server_access_json =
             serde_json::to_string(&draft.connection).map_err(|error| CoreError::Store {
-                reason: format!("Verbindungsdaten nicht schreibbar: {error}"),
+                reason: mail_texts::reason_access_not_writable(error),
             })?;
 
         let row = AccountRow {
@@ -216,12 +216,12 @@ impl Core {
         let address = change.address.trim().to_owned();
         if address.is_empty() {
             return Err(CoreError::InvalidInput {
-                reason: "Das Konto braucht eine Adresse.".into(),
+                reason: mail_texts::account_needs_address().into(),
             });
         }
         if change.connection.host.trim().is_empty() {
             return Err(CoreError::InvalidInput {
-                reason: "Das Konto braucht einen Server.".into(),
+                reason: mail_texts::account_needs_server().into(),
             });
         }
 
@@ -259,7 +259,7 @@ impl Core {
 
         let server_access_json =
             serde_json::to_string(&change.connection).map_err(|error| CoreError::Store {
-                reason: format!("Verbindungsdaten nicht schreibbar: {error}"),
+                reason: mail_texts::reason_access_not_writable(error),
             })?;
         let row = AccountRow {
             id: account_id.clone(),
@@ -324,7 +324,7 @@ impl Core {
             Ok(()) => (Health::Good, "gut".to_owned()),
             Err(_) if self.refused(&account_id).await => (
                 Health::LoginRequired {
-                    reason: LOGIN_REQUIRED_TEXT.to_owned(),
+                    reason: login_required_text().to_owned(),
                 },
                 LOGIN_REQUIRED.to_owned(),
             ),
@@ -402,7 +402,7 @@ impl Core {
 
         if !deleted {
             return Err(CoreError::NotFound {
-                what: format!("Konto {account_id}"),
+                what: mail_texts::what_account(&account_id),
             });
         }
         self.forget_token(&account_id);
@@ -794,7 +794,7 @@ impl Core {
         let bcc = compose::read_addresses(&action.bcc)?;
         if to.is_empty() && cc.is_empty() && bcc.is_empty() {
             return Err(CoreError::InvalidInput {
-                reason: "Die Mail hat noch keinen Empfänger.".into(),
+                reason: mail_texts::mail_no_recipient().into(),
             });
         }
 
@@ -907,10 +907,7 @@ impl Core {
             Err(error) => {
                 tracing::warn!(%error, "copy to Gesendet failed");
                 self.listener.on_event(crate::event::Event::Failure {
-                    text: format!(
-                        "Die Mail ist unterwegs, aber die Kopie in „Gesendet“ \
-                         konnte nicht abgelegt werden: {error}"
-                    ),
+                    text: mail_texts::sent_copy_failed(error),
                 });
             }
         }
@@ -933,7 +930,7 @@ impl Core {
             })?
             .pop()
             .ok_or_else(|| CoreError::NotFound {
-                what: format!("Gespräch {thread_id}"),
+                what: mail_texts::what_thread(&thread_id),
             })?;
 
         let template = self
@@ -963,7 +960,7 @@ impl Core {
     /// The content of an attachment, for opening or saving.
     pub async fn attachment(&self, attachment_id: String) -> Result<AttachmentContent> {
         let absent = || CoreError::NotFound {
-            what: format!("Anhang {attachment_id}"),
+            what: mail_texts::what_attachment(&attachment_id),
         };
         let (local_id, position) = attachment::split_id(&attachment_id).ok_or_else(absent)?;
         let raw_data = self.raw_message_without_account(local_id).await?;
@@ -979,7 +976,7 @@ impl Core {
     ) -> Result<AttachmentContent> {
         let raw_data = self.raw_message_without_account(&local_id).await?;
         attachment::by_content_id(&raw_data, &content_id).ok_or_else(|| CoreError::NotFound {
-            what: format!("Bild {content_id}"),
+            what: mail_texts::what_image(&content_id),
         })
     }
 
@@ -998,9 +995,7 @@ impl Core {
     }
 
     pub async fn message(&self, _local_id: String) -> Result<MessageInfo> {
-        Err(CoreError::pending(
-            "Einzelne Nachricht — die Oberfläche holt das Gespräch",
-        ))
+        Err(CoreError::pending(mail_texts::what_single_message()))
     }
 
     /// Sets a whole thread to seen or unread.
@@ -1521,10 +1516,7 @@ impl Core {
             );
             rebuilt = true;
             self.listener.on_event(crate::event::Event::Failure {
-                text: format!(
-                    "Der Ordner {path} wurde auf dem Server neu aufgebaut und \
-                     deshalb vollständig neu geladen."
-                ),
+                text: mail_texts::folder_rebuilt(path),
             });
         }
 
@@ -1604,7 +1596,7 @@ impl Core {
                     })?,
                     other => {
                         return Err(CoreError::NotFound {
-                            what: format!("Flagge {other}"),
+                            what: mail_texts::what_flag(other),
                         });
                     }
                 }
@@ -1615,7 +1607,7 @@ impl Core {
                     set: set_to,
                 };
                 let payload = serde_json::to_string(&action).map_err(|error| CoreError::Store {
-                    reason: format!("Auftrag nicht schreibbar: {error}"),
+                    reason: mail_texts::reason_job_not_writable(error),
                 })?;
                 store
                     .create_job(&account_id, "flagge", &payload)
@@ -1629,7 +1621,7 @@ impl Core {
 
         if messages.is_empty() {
             return Err(CoreError::NotFound {
-                what: format!("Gespräch {thread_id}"),
+                what: mail_texts::what_thread(thread_id),
             });
         }
 
@@ -1659,7 +1651,7 @@ impl Core {
         let backend = self.backend(&account_id)?;
         let folders = backend.folders().await?;
         let target = folder_with_role(&folders, role).ok_or_else(|| CoreError::NotFound {
-            what: format!("Ordner mit der Rolle „{role}“"),
+            what: mail_texts::what_folder_with_role(role),
         })?;
         let target_id = format!("{account_id}/{target}");
 
@@ -1677,7 +1669,7 @@ impl Core {
                     to_folder_id: target_id.clone(),
                 };
                 let payload = serde_json::to_string(&action).map_err(|error| CoreError::Store {
-                    reason: format!("Auftrag nicht schreibbar: {error}"),
+                    reason: mail_texts::reason_job_not_writable(error),
                 })?;
                 store
                     .create_job(&account_id, "verschieben", &payload)
@@ -1696,7 +1688,7 @@ impl Core {
 
         if affected == 0 {
             return Err(CoreError::NotFound {
-                what: format!("Gespräch {thread_id}"),
+                what: mail_texts::what_thread(thread_id),
             });
         }
 
@@ -1710,7 +1702,7 @@ impl Core {
     async fn run_job(&self, backend: &dyn AccountBackend, action: &mail_store::Job) -> Result<()> {
         let operation: mail_sync::PendingOperation = serde_json::from_str(&action.payload_json)
             .map_err(|error| CoreError::Store {
-                reason: format!("Auftrag unlesbar: {error}"),
+                reason: mail_texts::reason_job_unreadable(error),
             })?;
 
         match operation {
@@ -1764,7 +1756,7 @@ impl Core {
                 .await
             }
             other => Err(CoreError::NotYetBuilt {
-                what: format!("Auftragsart {other:?}"),
+                what: mail_texts::what_job_kind(format_args!("{other:?}")),
             }),
         }
     }
@@ -1790,7 +1782,7 @@ impl Core {
                 let target = backend.create_sent_folder().await.map_err(|error| {
                     tracing::warn!(%error, "sent folder cannot be created");
                     CoreError::NotFound {
-                        what: format!("Gesendet-Ordner in Konto {account_id}"),
+                        what: mail_texts::what_sent_folder(account_id),
                     }
                 })?;
                 tracing::info!(path = %target, "sent folder created");
@@ -1827,20 +1819,20 @@ impl Core {
                 reason: error.to_string(),
             })?
             .ok_or_else(|| CoreError::NotFound {
-                what: format!("Konto {account_id}"),
+                what: mail_texts::what_account(account_id),
             })?;
 
         let raw_data = row.server_access_json.ok_or_else(|| CoreError::NotFound {
-            what: format!("Verbindungsdaten für {account_id}"),
+            what: mail_texts::what_access(account_id),
         })?;
         let connection: ConnectionSettings =
             serde_json::from_str(&raw_data).map_err(|error| CoreError::Store {
-                reason: format!("Verbindungsdaten unlesbar: {error}"),
+                reason: mail_texts::reason_access_unreadable(error),
             })?;
 
         let id = row.keyring_id.unwrap_or_else(|| keyring_id(account_id));
         let secret = self.keyring.read(id)?.ok_or(CoreError::LoginRejected {
-            reason: "kein Geheimnis im Tresor — Konto neu anmelden".into(),
+            reason: mail_texts::reason_no_secret().into(),
         })?;
 
         Ok((connection, secret))
@@ -1942,7 +1934,7 @@ impl Core {
 
     pub(crate) fn sync_lock(&self, folder_id: &str) -> Result<Arc<tokio::sync::Mutex<()>>> {
         let mut lock = self.sync_locks.lock().map_err(|_| CoreError::Store {
-            reason: "Sperre der Abgleiche vergiftet".into(),
+            reason: mail_texts::reason_lock_poisoned_syncs().into(),
         })?;
         Ok(lock.entry(folder_id.to_owned()).or_default().clone())
     }
@@ -1951,7 +1943,7 @@ impl Core {
         &self,
     ) -> Result<MutexGuard<'_, HashMap<String, Arc<dyn AccountBackend>>>> {
         self.backends.lock().map_err(|_| CoreError::Store {
-            reason: "Sperre der Verbindungen vergiftet".into(),
+            reason: mail_texts::reason_lock_poisoned_connections().into(),
         })
     }
 
@@ -1960,7 +1952,7 @@ impl Core {
         // would mean working on a state of which nobody knows how half-done
         // it is.
         self.store.lock().map_err(|_| CoreError::Store {
-            reason: "Sperre vergiftet — ein voriger Zugriff ist abgebrochen".into(),
+            reason: mail_texts::reason_lock_poisoned().into(),
         })
     }
 
@@ -1971,7 +1963,7 @@ impl Core {
                 reason: error.to_string(),
             })?
             .ok_or_else(|| CoreError::NotFound {
-                what: format!("Konto {account_id}"),
+                what: mail_texts::what_account(account_id),
             })
     }
 
@@ -2005,7 +1997,7 @@ impl Core {
         // Check before fetching: for a foreign message nothing goes to the network.
         if only_account.is_some_and(|account_id| account_id != owner) {
             return Err(CoreError::NotFound {
-                what: format!("Nachricht {local_id}"),
+                what: mail_texts::what_message(local_id),
             });
         }
         if let Some(raw_data) = raw_data {
@@ -2020,7 +2012,7 @@ impl Core {
         self.raw_message_in_store(local_id)?
             .1
             .ok_or_else(|| CoreError::NotFound {
-                what: format!("Inhalt von {local_id}"),
+                what: mail_texts::what_content(local_id),
             })
     }
 
@@ -2032,7 +2024,7 @@ impl Core {
                 reason: error.to_string(),
             })?
             .ok_or_else(|| CoreError::NotFound {
-                what: format!("Nachricht {local_id}"),
+                what: mail_texts::what_message(local_id),
             })
     }
 
@@ -2044,7 +2036,7 @@ impl Core {
         let raw_data = self.read_raw_message(account_id, local_id).await?;
         let mut header =
             compose::read_header(&raw_data, local_id).ok_or_else(|| CoreError::Store {
-                reason: format!("Nachricht {local_id} ist nicht zerlegbar"),
+                reason: mail_texts::reason_message_unparsable(local_id),
             })?;
         // Without `Date:` the quote would say "Am 01.01.1970". Then the date
         // that the list and the reading view show as well: the arrival at
@@ -2076,7 +2068,7 @@ fn search_hits(rows: Vec<mail_store::SearchRow>, query: &str) -> Vec<SearchHit> 
                 .map(|text| search::snippet(&text, &words))
                 .unwrap_or_default();
             let subject = if row.subject.trim().is_empty() {
-                "(ohne Betreff)".to_owned()
+                mail_texts::no_subject().to_owned()
             } else {
                 row.subject
             };
@@ -2193,10 +2185,10 @@ pub(crate) fn read_connection_settings(row: &AccountRow) -> Result<ConnectionSet
         .server_access_json
         .as_deref()
         .ok_or_else(|| CoreError::NotFound {
-            what: format!("Verbindungsdaten für {}", row.id),
+            what: mail_texts::what_access(&row.id),
         })?;
     serde_json::from_str(raw_data).map_err(|error| CoreError::Store {
-        reason: format!("Verbindungsdaten unlesbar: {error}"),
+        reason: mail_texts::reason_access_unreadable(error),
     })
 }
 
@@ -2209,7 +2201,7 @@ fn as_info(row: AccountRow) -> AccountInfo {
         health: match row.health.as_deref() {
             Some("gut") => Health::Good,
             Some(LOGIN_REQUIRED) => Health::LoginRequired {
-                reason: LOGIN_REQUIRED_TEXT.to_owned(),
+                reason: login_required_text().to_owned(),
             },
             Some(reason) => Health::Broken {
                 reason: reason.to_owned(),
@@ -2233,7 +2225,7 @@ pub(crate) fn parse(folder_id: &str) -> Result<(String, String)> {
         .split_once('/')
         .map(|(account, path)| (account.to_owned(), path.to_owned()))
         .ok_or_else(|| CoreError::NotFound {
-            what: format!("Ordnerkennung „{folder_id}“ ohne Konto"),
+            what: mail_texts::what_folder_id_without_account(folder_id),
         })
 }
 
@@ -2246,7 +2238,7 @@ pub(crate) fn split_id(local_id: &str) -> Result<(String, String)> {
         .rsplit_once('/')
         .map(|(folder_id, id)| (folder_id.to_owned(), id.to_owned()))
         .ok_or_else(|| CoreError::NotFound {
-            what: format!("Nachrichtenkennung „{local_id}“"),
+            what: mail_texts::what_message_id(local_id),
         })
 }
 
@@ -2309,7 +2301,7 @@ struct CorePostOffice {
 impl CorePostOffice {
     fn core(&self) -> Result<Arc<Core>> {
         self.core.upgrade().ok_or_else(|| CoreError::NotFound {
-            what: "Kern".into(),
+            what: mail_texts::what_core().into(),
         })
     }
 }
@@ -2332,7 +2324,7 @@ impl watcher::PostOffice for CorePostOffice {
             })
             .map(|o| (o.id.clone(), o.path.clone()))
             .ok_or_else(|| CoreError::NotFound {
-                what: "Eingang".into(),
+                what: mail_texts::what_inbox().into(),
             })
     }
 

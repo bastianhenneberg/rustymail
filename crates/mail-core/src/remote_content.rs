@@ -94,7 +94,7 @@ impl Core {
             .is_some_and(|(name, domain)| !name.is_empty() && !domain.is_empty())
         {
             return Err(CoreError::InvalidInput {
-                reason: format!("„{sender}“ ist keine Absenderadresse."),
+                reason: mail_texts::not_a_sender_address(sender),
             });
         }
         self.store()?

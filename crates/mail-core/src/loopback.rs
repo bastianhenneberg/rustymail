@@ -41,10 +41,16 @@ const MAX_REQUEST: usize = 32 * 1024;
 /// provider carries it.
 const MAX_REBINDS: u32 = 30;
 
-const PAGE_HEADER: &str = "<!doctype html><html lang=\"de\"><meta charset=\"utf-8\">\
-<meta name=\"viewport\" content=\"width=device-width\">\
-<title>RustyMail</title><style>body{font:16px system-ui,sans-serif;display:grid;\
-place-content:center;min-height:90vh;text-align:center;color-scheme:light dark}</style>";
+/// The head of the page, in the app's language (`lang`).
+fn page_header() -> String {
+    format!(
+        "<!doctype html><html lang=\"{}\"><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width\">\
+         <title>RustyMail</title><style>body{{font:16px system-ui,sans-serif;display:grid;\
+         place-content:center;min-height:90vh;text-align:center;color-scheme:light dark}}</style>",
+        mail_texts::language().code()
+    )
+}
 
 /// The listener for one login.
 #[derive(Debug)]
@@ -76,7 +82,7 @@ impl LoopbackListener {
     #[cfg_attr(feature = "ffi", uniffi::constructor)]
     pub fn open(back: Option<String>) -> Result<Arc<Self>> {
         let no_port = |error: std::io::Error| CoreError::InvalidInput {
-            reason: format!("Kein freier Port für die Rückkehr aus dem Browser: {error}"),
+            reason: mail_texts::login_no_free_port(error),
         };
         let mut attempts = 0;
         let (listener, port) = loop {
@@ -128,11 +134,11 @@ impl LoopbackListener {
         tokio::select! {
             result = tokio::time::timeout(LOGIN_TIMEOUT, self.listen(login)) => {
                 result.unwrap_or_else(|_| Err(CoreError::Unreachable {
-                    reason: "Aus dem Browser kam keine Antwort. Bitte noch einmal versuchen.".into(),
+                    reason: mail_texts::login_no_answer().into(),
                 }))
             }
             () = cancelled => Err(CoreError::InvalidInput {
-                reason: "Die Anmeldung wurde abgebrochen.".into(),
+                reason: mail_texts::login_cancelled().into(),
             }),
         }
     }
@@ -189,7 +195,7 @@ impl LoopbackListener {
             rebound += 1;
             if rebound > MAX_REBINDS {
                 return Err(CoreError::Unreachable {
-                    reason: format!("Die Rückkehr aus dem Browser ist nicht zu hören: {error}"),
+                    reason: mail_texts::login_return_unheard(error),
                 });
             }
             tracing::warn!(%error, port = self.port, "listener lost — rebinding");
@@ -204,13 +210,13 @@ impl LoopbackListener {
     /// a `rebind` still need the originals.
     fn tokio_listener(&self) -> Result<(TcpListener, Option<TcpListener>)> {
         let listener = self.listener.lock().map_err(|_| CoreError::Store {
-            reason: "Sperre des Rückwegs vergiftet".into(),
+            reason: mail_texts::reason_lock_poisoned_return().into(),
         })?;
         let convert = |std: &StdListener| -> std::io::Result<TcpListener> {
             TcpListener::from_std(std.try_clone()?)
         };
         let not_listening = |error: std::io::Error| CoreError::Unreachable {
-            reason: format!("Die Rückkehr aus dem Browser ist nicht zu hören: {error}"),
+            reason: mail_texts::login_return_unheard(error),
         };
         let v4 = convert(&listener.v4).map_err(not_listening)?;
         let v6 = match &listener.v6 {
@@ -279,8 +285,10 @@ async fn serve(
             "200 OK",
             String::new(),
             format!(
-                "{PAGE_HEADER}<h1>Zurück zu RustyMail</h1>\
-                 <p>Dort geht es weiter. Dieses Fenster kannst du schließen.</p>"
+                "{}<h1>{}</h1><p>{}</p>",
+                page_header(),
+                html_escape(mail_texts::login_page_back()),
+                html_escape(mail_texts::login_page_continue())
             ),
         ),
         (Some(_), Some(back)) => {
@@ -289,8 +297,10 @@ async fn serve(
                 "302 Found",
                 format!("location: {}\r\n", back.replace(['\r', '\n'], "")),
                 format!(
-                    "{PAGE_HEADER}<h1>Angemeldet</h1>\
-                     <p><a href=\"{target}\">Zurück zu RustyMail</a></p>"
+                    "{}<h1>{}</h1><p><a href=\"{target}\">{}</a></p>",
+                    page_header(),
+                    html_escape(mail_texts::login_page_signed_in()),
+                    html_escape(mail_texts::login_page_back())
                 ),
             )
         }

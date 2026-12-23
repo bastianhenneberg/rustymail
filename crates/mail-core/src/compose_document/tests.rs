@@ -296,16 +296,35 @@ fn quote_start_in_the_document() {
     assert_eq!(document.quote_start(), 2, "{:#?}", document.blocks);
     assert_eq!(document.blocks[3].quote, 1);
     assert_eq!(document.blocks[4].quote, 2);
+    let forward = mail_texts::forward_header_in(mail_texts::Language::German);
     let next = quote_document(
         false,
         Some("-- \nBastian".into()),
-        format!("{FORWARD}\nVon: A"),
+        format!("{forward}\nVon: A"),
         ComposeDocument::from_text("Original"),
     );
     let start = next.quote_start();
-    assert_eq!(next.blocks[start].text(), FORWARD);
+    assert_eq!(next.blocks[start].text(), forward);
     assert_eq!(next.blocks[2].text(), "-- ");
     assert_eq!(new_document(None).quote_start(), 1);
+}
+
+/// The English header is a forward header too: the signature goes above it
+/// whatever language the app had when the draft was started.
+#[test]
+fn quote_start_finds_the_english_forward_header() {
+    let forward = mail_texts::forward_header_in(mail_texts::Language::English);
+    assert_eq!(forward, "---------- Forwarded message ----------");
+    let next = quote_document(
+        false,
+        Some("-- \nBastian".into()),
+        format!("{forward}\nFrom: A"),
+        ComposeDocument::from_text("Original"),
+    );
+    let start = next.quote_start();
+    assert_eq!(next.blocks[start].text(), forward);
+    assert!(is_forward_header(&format!("  {forward} ")));
+    assert!(!is_forward_header("---------- Forwarded ----------"));
 }
 
 // ─── Editing ───────────────────────────────────────────────────────────────

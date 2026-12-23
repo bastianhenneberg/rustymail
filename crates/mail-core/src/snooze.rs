@@ -32,8 +32,10 @@ use crate::error::{CoreError, Result};
 use crate::info::FolderRole;
 
 /// The name of the folder at the server. ASCII, so that IMAP needs no modified
-/// UTF-7, and German like the rest of the app.
-pub const SNOOZE_FOLDER: &str = "Schlummern";
+/// UTF-7. German in every language: all devices of an account share the
+/// folder, and an English one would otherwise create a second. Only the
+/// displayed name follows the language (`folder_display_name`).
+pub const SNOOZE_FOLDER: &str = "Schlummern"; // i18n: keep — the folder's name at the server
 
 /// How often a device checks at the server whether another one has
 /// snoozed something. Waking its own needs no network and runs on
@@ -71,7 +73,7 @@ impl Core {
         let until = until.div_euclid(1000) * 1000;
         if until <= now_ms() {
             return Err(CoreError::InvalidInput {
-                reason: "Dieser Zeitpunkt ist schon vorbei.".to_owned(),
+                reason: mail_texts::snooze_time_past().to_owned(),
             });
         }
 
@@ -83,9 +85,7 @@ impl Core {
                 .ensure_folder(SNOOZE_FOLDER)
                 .await
                 .map_err(|error| CoreError::InvalidInput {
-                    reason: format!(
-                        "Der Ordner „{SNOOZE_FOLDER}“ ließ sich nicht anlegen: {error}"
-                    ),
+                    reason: mail_texts::snooze_folder_not_created(SNOOZE_FOLDER, error),
                 })?,
         };
         let snooze_id = format!("{account_id}/{path}");
@@ -142,9 +142,7 @@ impl Core {
                     .any(|n| n.message_id.as_deref().is_none_or(str::is_empty))
                 {
                     return Err(CoreError::InvalidInput {
-                        reason: "In diesem Gespräch ist eine Nachricht ohne Message-ID — \
-                                sie fände nach dem Schlummern niemand wieder."
-                            .to_owned(),
+                        reason: mail_texts::snooze_message_without_id().to_owned(),
                     });
                 }
                 if !messages.is_empty() {
@@ -213,7 +211,7 @@ impl Core {
 
         if receipt.threads == 0 {
             return Err(CoreError::NotFound {
-                what: "Gespräche zum Schlummern".to_owned(),
+                what: mail_texts::what_threads_to_snooze().to_owned(),
             });
         }
 

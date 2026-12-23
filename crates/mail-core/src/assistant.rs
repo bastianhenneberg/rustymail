@@ -203,64 +203,64 @@ pub struct AssistantState {
     pub folder: Option<AssistantResult>,
 }
 
-/// What can go wrong, with German text for the UI. No text
+/// What can go wrong, with a text for the UI (`mail_texts`). No text
 /// ever contains the key, the mail or the model's response.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Error))]
 pub enum AssistantError {
-    #[error("Der Assistent ist ausgeschaltet.")]
+    #[error("{}", mail_texts::assistant_off())]
     Off,
-    #[error("Für dieses Konto ist der Assistent nicht freigegeben.")]
+    #[error("{}", mail_texts::assistant_no_consent())]
     NoConsent { account_id: String },
-    #[error("Für dieses Gespräch läuft der Auftrag schon.")]
+    #[error("{}", mail_texts::assistant_running())]
     Running,
-    #[error("Es gibt keinen anderen Ordner, in den das Gespräch gehören könnte.")]
+    #[error("{}", mail_texts::assistant_no_folder())]
     NoFolder,
-    #[error("Das Gespräch ist nicht lesbar: {reason}")]
+    #[error("{}", mail_texts::assistant_mail(.reason))]
     Mail { reason: String },
-    #[error("Der lokale Speicher dieser App ist nicht lesbar: {reason}")]
+    #[error("{}", mail_texts::assistant_store(.reason))]
     Store { reason: String },
-    #[error("Der Tresor ist nicht erreichbar: {reason}")]
+    #[error("{}", mail_texts::assistant_keyring(.reason))]
     Keyring { reason: String },
-    #[error("Für Anthropic ist kein API-Schlüssel hinterlegt.")]
+    #[error("{}", mail_texts::assistant_missing_key())]
     MissingKey,
-    #[error("Anthropic hat den API-Schlüssel abgelehnt.")]
+    #[error("{}", mail_texts::assistant_key_rejected())]
     KeyRejected,
-    #[error("Das Anthropic-Konto hat kein Guthaben mehr, oder seine Ausgabengrenze ist erreicht.")]
+    #[error("{}", mail_texts::assistant_no_credit())]
     NoCredit,
-    #[error("Zu viele Anfragen an das Modell. Bitte etwas später noch einmal.")]
+    #[error("{}", mail_texts::assistant_too_many_requests())]
     TooManyRequests { retry_in_s: Option<u64> },
-    #[error("Das Modell „{model}“ gibt es bei Anthropic nicht (oder nicht für dieses Konto).")]
+    #[error("{}", mail_texts::assistant_model_not_found(.model))]
     ModelNotFound { model: String },
-    #[error("Das Modell hat abgelehnt.")]
+    #[error("{}", mail_texts::assistant_rejected())]
     Rejected,
-    #[error("Das Modell hat seine Antwort nicht zu Ende geschrieben.")]
+    #[error("{}", mail_texts::assistant_truncated())]
     Truncated,
-    #[error("Die Antwort des Modells ist unbrauchbar: {reason}")]
+    #[error("{}", mail_texts::assistant_unusable(.reason))]
     Unusable { reason: String },
-    #[error("Das Gespräch ist zu lang für den Assistenten ({chars} Zeichen, höchstens {limit}).")]
+    #[error("{}", mail_texts::assistant_too_long(*.chars, *.limit))]
     TooLong { chars: u64, limit: u64 },
-    #[error("Ollama läuft nicht unter {address}.")]
+    #[error("{}", mail_texts::assistant_ollama_unreachable(.address))]
     OllamaUnreachable { address: String },
-    #[error("Modell {model} ist nicht geladen.")]
+    #[error("{}", mail_texts::assistant_model_not_loaded(.model))]
     ModelNotLoaded { model: String },
-    #[error("„{address}“ ist keine Adresse für Ollama (etwa http://127.0.0.1:11434).")]
+    #[error("{}", mail_texts::assistant_invalid_address(.address))]
     InvalidAddress { address: String },
-    #[error("Keine Verbindung zum Modell: {reason}")]
+    #[error("{}", mail_texts::assistant_network(.reason))]
     Network { reason: String },
-    #[error("Das Modell hat nicht innerhalb von {seconds} Sekunden geantwortet.")]
+    #[error("{}", mail_texts::assistant_timeout(*.seconds))]
     Timeout { seconds: u64 },
-    #[error("Der Dienst hat mit Fehler {status} geantwortet.")]
+    #[error("{}", mail_texts::assistant_service(u64::from(*.status)))]
     Service { status: u16 },
-    #[error("{program} nicht gefunden.")]
+    #[error("{}", mail_texts::assistant_program_not_found(.program))]
     ProgramNotFound { program: String },
-    #[error("{program} ist nicht angemeldet – bitte im Terminal `{program}` starten und anmelden.")]
+    #[error("{}", mail_texts::assistant_not_logged_in(.program))]
     NotLoggedIn { program: String },
-    #[error("Abo-Grenze erreicht. Bitte später noch einmal.")]
+    #[error("{}", mail_texts::assistant_subscription_limit())]
     SubscriptionLimit,
-    #[error("{program} ist mit einem Fehler beendet.")]
+    #[error("{}", mail_texts::assistant_program_failed(.program))]
     ProgramFailed { program: String },
-    #[error("Der Assistent ist nicht einrichtbar: {reason}")]
+    #[error("{}", mail_texts::assistant_core_config(.reason))]
     CoreConfig { reason: String },
 }
 
@@ -524,7 +524,7 @@ pub(crate) fn test_build_anthropic_address(env: Option<String>) -> Result<String
         Some(address) if !address.is_empty() => Ok(address),
         _ => Err(AssistantError::CoreConfig {
             reason: format!(
-                "Test-Bau: Anthropic nur über eine Attrappe; {TEST_BUILD_ANTHROPIC} ist nicht gesetzt"
+                "Test-Bau: Anthropic nur über eine Attrappe; {TEST_BUILD_ANTHROPIC} ist nicht gesetzt" // i18n: keep — test build only
             ),
         }),
     }
@@ -576,7 +576,7 @@ impl Core {
                 let model = model.trim();
                 if model.is_empty() {
                     return Err(AssistantError::CoreConfig {
-                        reason: "für Ollama ist kein Modell gewählt".into(),
+                        reason: mail_texts::reason_no_ollama_model().into(),
                     });
                 }
                 AssistantSource::Ollama {
@@ -848,7 +848,7 @@ impl Core {
             #[cfg(any(target_os = "android", target_os = "ios"))]
             AssistantSource::ClaudeSubscription { .. } => {
                 return Err(AssistantError::CoreConfig {
-                    reason: "Claude per Abo gibt es nur am Rechner".into(),
+                    reason: mail_texts::reason_subscription_desktop_only().into(),
                 });
             }
         })
@@ -975,7 +975,7 @@ impl Core {
                     .into_iter()
                     .find(|folder| folder.path == chosen)
                     .ok_or_else(|| AssistantError::Unusable {
-                        reason: "der Ordner steht nicht in der Liste".into(),
+                        reason: mail_texts::reason_folder_not_listed().into(),
                     })?;
                 Ok(Yield::Folder(FolderSuggestion {
                     folder_id: hits.id,

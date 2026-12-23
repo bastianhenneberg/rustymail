@@ -10,38 +10,38 @@ use thiserror::Error;
 #[cfg_attr(feature = "ffi", derive(uniffi::Error))]
 pub enum CoreError {
     /// Server unreachable, timeout, network gone. Retryable.
-    #[error("Postfach nicht erreichbar: {reason}")]
+    #[error("{}", mail_texts::error_unreachable(.reason))]
     Unreachable { reason: String },
 
     /// Credentials rejected or token expired. Needs a human.
-    #[error("Anmeldung abgelehnt: {reason}")]
+    #[error("{}", mail_texts::error_login_rejected(.reason))]
     LoginRejected { reason: String },
 
     /// The server was reachable but answered in a way it must not — no
     /// STARTTLS, a session document without an account, a response without
     /// content. Trying again changes nothing; the person needs the reason to
     /// check the setting or the provider.
-    #[error("Unerwartete Antwort vom Server: {reason}")]
+    #[error("{}", mail_texts::error_unexpected(.reason))]
     Unexpected { reason: String },
 
     /// The hub (AI Brain) does not respond. The last good state still holds,
     /// but writes to it have to wait.
-    #[error("Die Mitte antwortet nicht: {reason}")]
+    #[error("{}", mail_texts::error_hub_unresponsive(.reason))]
     HubUnresponsive { reason: String },
 
     /// Local store broken or not writable.
-    #[error("Lokaler Speicher: {reason}")]
+    #[error("{}", mail_texts::error_store(.reason))]
     Store { reason: String },
 
     /// Something was requested that does not exist (any more) — a deleted
     /// message, a renamed folder, an expired id.
-    #[error("Nicht gefunden: {what}")]
+    #[error("{}", mail_texts::error_not_found(.what))]
     NotFound { what: String },
 
     /// Not built yet. It is here so the scaffold is honest instead of
     /// panicking with `todo!()` — a panic across the FFI boundary is
     /// undefined behaviour and on the device a crash without a cause.
-    #[error("Noch nicht gebaut: {what}")]
+    #[error("{}", mail_texts::error_not_yet_built(.what))]
     NotYetBuilt { what: String },
 
     /// The input is no good — an address without @, a mail without
@@ -53,11 +53,17 @@ pub enum CoreError {
     /// and the mail is not in "Gesendet". Nobody knows whether it went out:
     /// the person decides (`resolve_draft_submission`). `since`: timestamp
     /// of the attempt in milliseconds.
-    #[error(
-        "Ob die Mail rausging, ist unklar — in „Gesendet“ nicht gefunden. Beim letzten \
-         Versuch brach das Senden ab. Bitte „Trotzdem senden“ oder „Als gesendet behandeln“ wählen."
-    )]
+    #[error("{}", mail_texts::error_sending_unclear())]
     SendingUnclear { since: i64 },
+}
+
+/// The sentence for a core error in the language set with
+/// [`set_language`](crate::set_language). UniFFI's Kotlin and Swift
+/// exceptions carry only the fields, so the apps ask for the text here
+/// instead of keeping a table of their own.
+#[cfg_attr(feature = "ffi", uniffi::export)]
+pub fn core_error_text(error: CoreError) -> String {
+    error.to_string()
 }
 
 pub type Result<T, E = CoreError> = std::result::Result<T, E>;

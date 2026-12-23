@@ -26,6 +26,8 @@ mail-fetcher.workspace = true
 # Quellen dahinter (Anthropic, Ollama).
 mail-assistant.workspace = true
 mail-ai.workspace = true
+# Every text a person reads, German and English.
+mail-texts.workspace = true
 mail-builder.workspace = true
 markup5ever_rcdom.workspace = true
 mail-parser.workspace = true

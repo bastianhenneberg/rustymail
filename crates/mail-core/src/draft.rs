@@ -38,7 +38,9 @@ use crate::sender_avatar::SenderAvatar;
 pub(crate) const OWN: &str = "entwurf:";
 
 /// The preview of a draft whose sending broke off.
-pub const SENDING_UNCLEAR: &str = "Vielleicht schon gesendet — beim Senden abgebrochen";
+pub fn sending_unclear() -> &'static str {
+    mail_texts::sending_unclear_preview()
+}
 
 /// This long the empty row of a sent or discarded draft stays (see
 /// `006_entwuerfe.sql`).
@@ -108,7 +110,7 @@ impl Core {
             .map_err(store_error)?;
         if !present {
             return Err(CoreError::NotFound {
-                what: format!("Konto {account_id}"),
+                what: mail_texts::what_account(&account_id),
             });
         }
         Ok(())
@@ -252,7 +254,7 @@ impl Core {
                 ThreadSummary {
                     thread_id: key,
                     subject: if subject.trim().is_empty() {
-                        "(ohne Betreff)".to_owned()
+                        mail_texts::no_subject().to_owned()
                     } else {
                         subject
                     },
@@ -279,7 +281,7 @@ impl Core {
                     draft.changed_at,
                     draft.has_attachment,
                     if draft.submission.is_some() {
-                        SENDING_UNCLEAR.to_owned()
+                        sending_unclear().to_owned()
                     } else {
                         String::new()
                     },
@@ -364,7 +366,7 @@ impl Core {
         }
         let raw = self.read_raw_message(&account_id, &local_id).await?;
         let read = read_draft(&raw).ok_or_else(|| CoreError::Store {
-            reason: format!("Entwurf {local_id} ist nicht zerlegbar"),
+            reason: mail_texts::reason_draft_unparsable(local_id),
         })?;
 
         let id = uuid::Uuid::new_v4().to_string();
@@ -830,7 +832,7 @@ fn built_from_plain_text(html: &str) -> bool {
 
 pub(crate) fn absent(id: &str) -> CoreError {
     CoreError::NotFound {
-        what: format!("Entwurf {id}"),
+        what: mail_texts::what_draft(id),
     }
 }
 
@@ -844,7 +846,7 @@ fn recipients_short(field: &str) -> String {
         return format!("An: {}", names.join(", "));
     }
     match field.trim() {
-        "" => "(ohne Empfänger)".to_owned(),
+        "" => mail_texts::no_recipient().to_owned(),
         half_done => format!("An: {half_done}"),
     }
 }
@@ -886,7 +888,7 @@ pub(crate) fn read_chain(json: &str) -> Vec<String> {
 
 fn kind_as_text(kind: ComposeKind) -> &'static str {
     match kind {
-        ComposeKind::New => "neu",
+        ComposeKind::New => "neu", // i18n: keep — stored value
         ComposeKind::Reply => "antworten",
         ComposeKind::ReplyAll => "allen_antworten",
         ComposeKind::Forward => "weiterleiten",

@@ -406,7 +406,7 @@ pub fn read_addresses(field: &str) -> Result<Vec<Address>> {
         .iter()
         .map(|piece| {
             read_address(piece).ok_or_else(|| CoreError::InvalidInput {
-                reason: format!("„{piece}“ ist keine E-Mail-Adresse."),
+                reason: mail_texts::not_an_address(piece),
             })
         })
         .collect()
@@ -585,14 +585,15 @@ pub(crate) fn check_size(attachments: &[Attachment]) -> Result<()> {
     if total <= MAX_ATTACHMENTS {
         return Ok(());
     }
-    let mb = |bytes: u64| format!("{:.1}", bytes as f64 / (1024.0 * 1024.0)).replace('.', ",");
+    let mb = |bytes: u64| {
+        let one_decimal = format!("{:.1}", bytes as f64 / (1024.0 * 1024.0));
+        match mail_texts::language() {
+            mail_texts::Language::German => one_decimal.replace('.', ","),
+            mail_texts::Language::English => one_decimal,
+        }
+    };
     Err(CoreError::InvalidInput {
-        reason: format!(
-            "Die Anhänge sind zusammen {} MB groß. Mehr als {} MB nehmen viele \
-             Mailserver nicht an — bitte eine Datei weglassen oder als Link schicken.",
-            mb(total),
-            MAX_ATTACHMENTS / (1024 * 1024)
-        ),
+        reason: mail_texts::attachments_too_big(mb(total), MAX_ATTACHMENTS / (1024 * 1024)),
     })
 }
 
@@ -619,7 +620,7 @@ fn attachments_if(
             file_name: part
                 .attachment_name()
                 .map(str::to_owned)
-                .unwrap_or_else(|| format!("Anhang-{}", position + 1)),
+                .unwrap_or_else(|| mail_texts::attachment_numbered(position as u64 + 1)),
             media_type: part
                 .content_type()
                 .map(|main_type| match main_type.subtype() {

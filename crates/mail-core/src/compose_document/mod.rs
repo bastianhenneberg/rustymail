@@ -74,21 +74,17 @@ pub fn prepare_image(file: crate::compose::DraftFile) -> crate::Result<EmbeddedI
     let file_name = crate::attachment::safe_file_name(&file.file_name);
     if file.content.len() > MAX_IMAGE {
         return Err(crate::CoreError::InvalidInput {
-            reason: format!(
-                "„{file_name}“ ist {} MB groß. Ein Bild im Text darf höchstens {} MB haben — \
-                 größere bitte als Anhang.",
-                file.content.len() / (1024 * 1024),
-                MAX_IMAGE / (1024 * 1024)
+            reason: mail_texts::inline_image_too_big(
+                &file_name,
+                (file.content.len() / (1024 * 1024)) as u64,
+                (MAX_IMAGE / (1024 * 1024)) as u64,
             ),
         });
     }
     let Some((media_type, width, height)) = crate::signature::image_dimensions(&file.content)
     else {
         return Err(crate::CoreError::InvalidInput {
-            reason: format!(
-                "„{file_name}“ ist kein PNG-, JPEG- oder GIF-Bild. Andere Formate zeigen \
-                 viele Mailprogramme nicht."
-            ),
+            reason: mail_texts::inline_image_wrong_format(&file_name),
         });
     };
     let (width, height) = display_size(width, height);
@@ -474,7 +470,14 @@ impl ComposeDocument {
             for run in &block.runs {
                 if let Some(image) = &run.image {
                     let old = image.old.trim();
-                    content.push_str(&format!("[{}]", if old.is_empty() { "Bild" } else { old }));
+                    content.push_str(&format!(
+                        "[{}]",
+                        if old.is_empty() {
+                            mail_texts::image_placeholder()
+                        } else {
+                            old
+                        }
+                    ));
                     continue;
                 }
                 content.push_str(&run.text);
@@ -558,7 +561,7 @@ impl ComposeDocument {
         if let Some(position) = self
             .blocks
             .iter()
-            .position(|block| block.text().trim() == FORWARD)
+            .position(|block| is_forward_header(&block.text()))
         {
             return position;
         }
@@ -586,9 +589,15 @@ impl ComposeDocument {
     }
 }
 
-/// The line above a forwarded message. The same one that both UIs write in
-/// plain text.
-pub const FORWARD: &str = "---------- Weitergeleitete Nachricht ----------";
+/// Whether a line is the one above a forwarded message, as the UIs write it
+/// (`mail_texts::forward_header`). In either language: a draft started in
+/// English stays one when the app is switched to German.
+pub fn is_forward_header(line: &str) -> bool {
+    let line = line.trim();
+    [mail_texts::Language::German, mail_texts::Language::English]
+        .into_iter()
+        .any(|language| line == mail_texts::forward_header_in(language))
+}
 
 /// The document a reply or forward starts with: an empty line to write in,
 /// the signature (plain text, if the account has one), the attribution and
