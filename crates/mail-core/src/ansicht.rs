@@ -59,6 +59,12 @@ pub struct OrdnerAnsicht {
     /// (`ordner_fuer_rolle`). `None`: Der Server nennt keine.
     #[cfg_attr(feature = "ffi", uniffi(default = None))]
     pub serverrolle: Option<String>,
+    /// The `id` of the folder this one sits in — always one in the same
+    /// list, the nearest listed ancestor if the direct parent is missing
+    /// (IMAP lists no `\Noselect` folder). `None` on the top level. From
+    /// JMAP `parentId`, for IMAP from path and delimiter.
+    #[cfg_attr(feature = "ffi", uniffi(default = None))]
+    pub parent_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

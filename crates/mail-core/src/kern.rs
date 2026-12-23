@@ -459,6 +459,15 @@ impl Kern {
             .map_err(|fehler| Fehler::Speicher {
                 grund: fehler.to_string(),
             })?;
+        // Before the folders are used up: a parent is always one in this
+        // list (#11775).
+        let parent_ids: HashMap<String, String> = ordner
+            .iter()
+            .filter_map(|folder| {
+                let parent = listed_parent(folder, &ordner)?;
+                Some((folder.path.clone(), format!("{konto_id}/{parent}")))
+            })
+            .collect();
 
         Ok(ordner
             .into_iter()
@@ -489,6 +498,7 @@ impl Kern {
                 } else {
                     rolle(&ordner)
                 },
+                parent_id: parent_ids.get(&ordner.path).cloned(),
                 pfad: ordner.path,
                 gesamt: ordner.total,
                 ungelesen,
@@ -2344,6 +2354,24 @@ fn gesendet_finden(ordner: &[mail_proto::Folder]) -> Option<String> {
     folder_with_role(ordner, "sent")
 }
 
+/// The path of the nearest ancestor of `folder` that is in `listed`, or
+/// `None`. IMAP lists no `\Noselect` folder, so the direct parent can be
+/// missing (`[Gmail]` above `[Gmail]/Sent Mail`); then the next one up
+/// counts. A JMAP id holds no delimiter, so a missing `parentId` ends here.
+fn listed_parent(folder: &mail_proto::Folder, listed: &[mail_proto::Folder]) -> Option<String> {
+    let mut candidate = folder.parent.as_deref();
+    while let Some(path) = candidate {
+        if path != folder.path && listed.iter().any(|other| other.path == path) {
+            return Some(path.to_owned());
+        }
+        candidate = path
+            .rsplit_once(folder.delimiter)
+            .map(|(parent, _)| parent)
+            .filter(|parent| !parent.is_empty());
+    }
+    None
+}
+
 /// Die Rolle kommt aus SPECIAL-USE, nicht aus dem Namen — mit INBOX als
 /// einziger Ausnahme, denn die ist in RFC 3501 namentlich festgelegt.
 pub(crate) fn rolle(ordner: &mail_proto::Folder) -> Ordnerrolle {
@@ -3326,6 +3354,7 @@ mod tests {
                     path: pfad.into(),
                     name: pfad.into(),
                     delimiter: '/',
+                    parent: None,
                     total: 0,
                     unread: 0,
                     role: None,
@@ -3482,6 +3511,7 @@ mod gesendet_tests {
             path: pfad.to_owned(),
             name: pfad.rsplit(['/', '.']).next().unwrap_or(pfad).to_owned(),
             delimiter: '.',
+            parent: None,
             total: 0,
             unread: 0,
             role: rolle.map(str::to_owned),
@@ -3609,5 +3639,70 @@ mod gesendet_tests {
         // sucht — und löscht sie beim Leeren mit.
         let liste = [ordner("INBOX", None), ordner("Papierkorb 2024", None)];
         assert_eq!(folder_with_role(&liste, "trash"), None);
+    }
+}
+
+#[cfg(test)]
+mod parent_tests {
+    use super::listed_parent;
+
+    fn folder(path: &str, delimiter: char, parent: Option<&str>) -> mail_proto::Folder {
+        mail_proto::Folder {
+            path: path.to_owned(),
+            name: path.rsplit(delimiter).next().unwrap_or(path).to_owned(),
+            delimiter,
+            parent: parent.map(str::to_owned),
+            total: 0,
+            unread: 0,
+            role: None,
+            uidvalidity: None,
+            highestmodseq: None,
+        }
+    }
+
+    #[test]
+    fn the_listed_parent_is_named() {
+        let list = [
+            folder("Archiv", '/', None),
+            folder("Archiv/2025", '/', Some("Archiv")),
+        ];
+        assert_eq!(listed_parent(&list[1], &list).as_deref(), Some("Archiv"));
+        assert_eq!(listed_parent(&list[0], &list), None);
+    }
+
+    /// Dovecot and Courier (and GreenMail) separate with a dot.
+    #[test]
+    fn a_dot_delimiter_works_the_same() {
+        let list = [
+            folder("INBOX", '.', None),
+            folder("INBOX.Rechnungen", '.', Some("INBOX")),
+        ];
+        assert_eq!(listed_parent(&list[1], &list).as_deref(), Some("INBOX"));
+    }
+
+    /// IMAP lists no `\Noselect` folder: then the next ancestor up counts,
+    /// and with none listed the folder is on the top level.
+    #[test]
+    fn a_missing_parent_falls_back_to_the_nearest_listed_ancestor() {
+        let list = [
+            folder("Kunden", '/', None),
+            folder("Kunden/Alt/Meier", '/', Some("Kunden/Alt")),
+            folder("[Gmail]/Sent Mail", '/', Some("[Gmail]")),
+        ];
+        assert_eq!(listed_parent(&list[1], &list).as_deref(), Some("Kunden"));
+        assert_eq!(listed_parent(&list[2], &list), None);
+    }
+
+    /// JMAP: `parentId` is a Mailbox id. Listed, it counts; not listed, it
+    /// holds no delimiter to climb, and the folder is on the top level.
+    #[test]
+    fn jmap_parent_ids_are_taken_as_they_are() {
+        let list = [
+            folder("m7", '/', None),
+            folder("m9", '/', Some("m7")),
+            folder("m3", '/', Some("unbekannt")),
+        ];
+        assert_eq!(listed_parent(&list[1], &list).as_deref(), Some("m7"));
+        assert_eq!(listed_parent(&list[2], &list), None);
     }
 }

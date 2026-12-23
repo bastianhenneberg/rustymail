@@ -61,6 +61,7 @@ mod editor;
 mod einstellungen;
 mod entwuerfe;
 mod farbschema;
+mod folder_tree;
 mod klappen;
 mod konto_einrichten;
 mod konto_passwort;
@@ -1234,6 +1235,8 @@ struct Postfach {
     /// Ältere gelesene Nachrichten stehen gebündelt als „N ältere“, bis
     /// jemand das Bündel öffnet.
     buendel_offen: bool,
+    /// Which way the conversation runs, oldest or newest on top (#11775).
+    time_order: verlauf::TimeOrder,
     /// Bildlauf der Leseansicht: beim Öffnen dorthin, wo man weiterliest
     /// (`verlauf::bildlaufziel`).
     verlauf_rolle: ScrollHandle,
@@ -1412,6 +1415,9 @@ impl Postfach {
             verlauf_offen: HashSet::new(),
             signatur_offen: HashSet::new(),
             buendel_offen: false,
+            time_order: verlauf::TimeOrder::read_from(&verlauf::TimeOrder::file(
+                &datenverzeichnis(),
+            )),
             verlauf_rolle: ScrollHandle::new(),
             bildlauf_ziel: None,
             gesendet_faellig: false,
@@ -1887,6 +1893,22 @@ impl Postfach {
             tracing::warn!(%fehler, "Darstellung nicht gespeichert");
             self.hinweis = Some(format!(
                 "Darstellung gilt bis zum Beenden — speichern ging nicht: {fehler}"
+            ));
+        }
+        cx.notify();
+    }
+
+    /// The order of a conversation from the settings (#11775): apply at
+    /// once, then remember, like the colour mode.
+    fn time_order_choose(&mut self, order: verlauf::TimeOrder, cx: &mut Context<Self>) {
+        if self.time_order == order {
+            return;
+        }
+        self.time_order = order;
+        if let Err(error) = order.save_to(&verlauf::TimeOrder::file(&datenverzeichnis())) {
+            tracing::warn!(%error, "time order not saved");
+            self.hinweis = Some(format!(
+                "Reihenfolge gilt bis zum Beenden — speichern ging nicht: {error}"
             ));
         }
         cx.notify();
@@ -2664,7 +2686,7 @@ impl Postfach {
                 let gebuendelt = (!self.buendel_offen)
                     .then(|| buendel(&nachrichten, &self.aufgeklappt))
                     .flatten();
-                let glieder = verlauf::glieder(&nachrichten, gebuendelt);
+                let glieder = verlauf::glieder(&nachrichten, gebuendelt, self.time_order);
                 self.bildlauf_ziel =
                     verlauf::bildlaufziel(&nachrichten, &glieder).map(|ziel| ziel + 1);
                 self.gefaltet = gefaltete_dokumente(&nachrichten);
@@ -4027,7 +4049,9 @@ impl Postfach {
                                 .cmp(&b.beschriftung.to_lowercase())
                         })
                 });
-                for ordner in reihe {
+                // Under the account one small step to the right, and one
+                // more per level of subfolders (#11775, `folder_tree.rs`).
+                for (ordner, level) in folder_tree::tree(&reihe) {
                     let ordner_offen = !ohne_ordner
                         && self.gewaehlter_ordner.as_deref() == Some(ordner.id.as_str());
                     // Entwürfe zählt man, gelesen oder nicht; überall sonst
@@ -4045,7 +4069,11 @@ impl Postfach {
                         zahl,
                         ordner_offen,
                         cx,
-                    );
+                    )
+                    // `seitenzeile` pads 8 px on the left; the indent goes
+                    // inside the row, so hover and selection keep the full
+                    // width.
+                    .pl(px(8.0 + folder_tree::INDENT_STEP * (level + 1) as f32));
                     gruppe = gruppe.child(self.ablageort(zeile, ordner, cx).on_click(cx.listener(
                         move |dies, _, window, cx| {
                             dies.ordner_angeklickt(konto_id.clone(), id.clone(), window, cx)
@@ -4790,8 +4818,14 @@ impl Postfach {
         // Kein Innenabstand an der Spalte: Die Originalansicht einer Mail
         // reicht bis an die Kanten (wie in Outlook und Thunderbird). Den
         // Abstand tragen Betreff, Köpfe und Texte selbst.
+        // The message shown at the bottom: the newest, or with the newest
+        // on top the oldest (#11775).
+        let unten_gezeigt = match self.time_order {
+            verlauf::TimeOrder::OldestFirst => self.nachrichten.last(),
+            verlauf::TimeOrder::NewestFirst => self.nachrichten.first(),
+        };
         let endet_im_original = self.originalansicht
-            && self.nachrichten.last().is_some_and(|letzte| {
+            && unten_gezeigt.is_some_and(|letzte| {
                 self.aufgeklappt.contains(&letzte.id)
                     && matches!(letzte.koerper, mail_core::Koerper::Html { .. })
             });
@@ -4835,7 +4869,7 @@ impl Postfach {
         let gebuendelt = (!self.buendel_offen)
             .then(|| buendel(&self.nachrichten, &self.aufgeklappt))
             .flatten();
-        let glieder = verlauf::glieder(&self.nachrichten, gebuendelt);
+        let glieder = verlauf::glieder(&self.nachrichten, gebuendelt, self.time_order);
         if let Some(ziel) = self.bildlauf_ziel {
             self.verlauf_rolle.scroll_to_top_of_item(ziel);
         }
@@ -4864,10 +4898,19 @@ impl Postfach {
                 verlauf::Glied::Karte(stelle) => {
                     let nachricht = &self.nachrichten[*stelle];
                     if self.aufgeklappt.contains(&nachricht.id) {
+                        // Only the card at the bottom may fill the column
+                        // down to its edge; newest first, that is not the
+                        // reply target but whatever is shown last.
+                        let ist_letzte = match self.time_order {
+                            verlauf::TimeOrder::OldestFirst => {
+                                letzte_id.as_ref() == Some(&nachricht.id)
+                            }
+                            verlauf::TimeOrder::NewestFirst => nummer == zuletzt,
+                        };
                         self.karte_offen(
                             *stelle,
                             nachricht,
-                            letzte_id.as_ref() == Some(&nachricht.id),
+                            ist_letzte,
                             (oben, unten),
                             cx,
                         )

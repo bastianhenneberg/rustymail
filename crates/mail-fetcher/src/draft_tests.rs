@@ -146,6 +146,7 @@ fn folder(path: &str, role: &str) -> mail_proto::Folder {
         path: path.into(),
         name: path.into(),
         delimiter: '/',
+        parent: None,
         total: 0,
         unread: 0,
         role: Some(role.into()),

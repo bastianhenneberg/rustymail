@@ -346,6 +346,7 @@ mod tests {
             gesamt: 9,
             ungelesen,
             serverrolle: None,
+            parent_id: None,
         }
     }
 

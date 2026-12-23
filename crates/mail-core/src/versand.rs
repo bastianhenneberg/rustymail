@@ -337,6 +337,7 @@ mod tests {
             path: pfad.into(),
             name: pfad.rsplit('/').next().unwrap_or(pfad).into(),
             delimiter: '/',
+            parent: None,
             total: 0,
             unread: 0,
             role: rolle.map(str::to_owned),

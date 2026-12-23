@@ -789,12 +789,27 @@ impl Postfach {
     }
 
     fn seite_lesen(&self, cx: &mut Context<Self>) -> AnyElement {
+        let order = self.wahl(
+            "time-order",
+            &crate::verlauf::TimeOrder::ALL,
+            self.time_order,
+            cx,
+            |dies, order, _window, cx| dies.time_order_choose(order, cx),
+        );
         v_flex()
             .child(seitenkopf(
                 "Lesen",
                 unterzeile("Gilt für alle Konten auf diesem Gerät.", cx),
                 cx,
             ))
+            .child(
+                gruppe(
+                    "Reihenfolge im Gespräch",
+                    Some("Wo die neueste Nachricht steht: unten, wie in einem Chat, oder oben."),
+                    cx,
+                )
+                .child(h_flex().child(order)),
+            )
             .child(
                 gruppe(
                     "Bilder automatisch laden",
