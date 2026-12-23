@@ -225,8 +225,8 @@ fn main() -> std::process::ExitCode {
     }
 
     // Before any text: the language of the app and the core alike — the
-    // choice in the settings, or the system's list of preferred languages
-    // (German when it names neither). The subcommands speak it too.
+    // choice in the settings, German while nobody has chosen. The
+    // subcommands speak it too.
     language_choice::LanguageChoice::read_from(&language_choice::LanguageChoice::file(&data_dir()))
         .apply();
 

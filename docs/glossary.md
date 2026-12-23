@@ -728,7 +728,7 @@ English side by side), generated into Rust, Android `strings.xml` and the iOS St
 | Antwortkopf | attribution | "Am … schrieb …:" / "On … wrote:", follows the app language |
 | Weiterleitungskopf | forward header | "---------- Weitergeleitete Nachricht ----------", follows the app language; the core recognises both (`is_forward_header`) |
 | Sprachwahl | language choice | desktop, Settings → Appearance: "Automatisch (System)" / "Deutsch" / "English" (`LanguageChoice`) |
-| Datei `language` | `language` | in the data directory, holds `auto`, `de` or `en`; missing or unknown means `language_choice::DEFAULT` |
+| Datei `language` | `language` | in the data directory, holds `auto`, `de` or `en`; missing or unknown means `language_choice::DEFAULT`, which is German (decided 23.12.2026); "Automatisch (System)" is a choice, not the default |
 
 ## Tests
 

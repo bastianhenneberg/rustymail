@@ -14,9 +14,10 @@ pub(crate) enum LanguageChoice {
     English,
 }
 
-/// What applies while the file is missing. One constant, so that the default
-/// can be set in one place.
-pub(crate) const DEFAULT: LanguageChoice = LanguageChoice::Auto;
+/// What applies while the file is missing: German, decided on 23.12.2026.
+/// "Automatisch (System)" is a choice in the settings, not the default —
+/// desktops with `LANG=en_US` still speak German until someone picks it.
+pub(crate) const DEFAULT: LanguageChoice = LanguageChoice::German;
 
 impl LanguageChoice {
     /// The choices in the settings. The languages are named in their own
@@ -95,6 +96,11 @@ mod tests {
             std::env::temp_dir().join(format!("rustymail-language-{}", std::process::id()));
         let file = LanguageChoice::file(folder.to_str().unwrap());
         assert_eq!(LanguageChoice::read_from(&file), DEFAULT);
+        // Without a file the app speaks German, even on an English system.
+        assert_eq!(
+            LanguageChoice::read_from(&file).resolve(["en-US"]),
+            Language::German
+        );
         for (choice, _) in LanguageChoice::all() {
             choice.save_to(&file).unwrap();
             assert_eq!(LanguageChoice::read_from(&file), choice);
