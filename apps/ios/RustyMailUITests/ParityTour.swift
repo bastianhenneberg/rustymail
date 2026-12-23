@@ -148,9 +148,14 @@ final class ParityTour: XCTestCase {
         sleep(1)
         picture("105-weiterleiten-anhang", app)
         app.buttons["anhaengen"].tap()
+        // The file picker comes from another process and takes its time.
+        let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["Abbrechen", "Cancel"])).firstMatch
+        warten(cancel, 20, "Die Dateiauswahl")
         sleep(2)
         picture("106-dateiwahl", app)
-        if app.buttons["Abbrechen"].exists { app.buttons["Abbrechen"].tap() } else if app.buttons["Cancel"].exists { app.buttons["Cancel"].tap() }
+        cancel.tap()
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: cancel)
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 10), .completed, "Die Dateiauswahl schließt nicht")
         sleep(1)
         app.buttons["schliessen"].tap()
         warten(app.buttons["schreiben"], 20, "Das Postfach")
