@@ -68,7 +68,7 @@ pub(super) async fn write(
         }
         Some(_) => {
             return Err(ProtocolError::Unexpected(
-                "unzulässige Zeichen in einem METADATA-Wert".to_owned(),
+                mail_texts::proto_metadata_bad_characters().to_owned(),
             ));
         }
     };
@@ -88,7 +88,7 @@ struct Rejection {
 
 impl Rejection {
     fn error(self) -> ProtocolError {
-        ProtocolError::Unexpected(format!("METADATA abgelehnt: {}", self.reason))
+        ProtocolError::Unexpected(mail_texts::proto_metadata_rejected(&self.reason))
     }
 }
 

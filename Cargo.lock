@@ -4938,6 +4938,7 @@ dependencies = [
  "libc",
  "mail-assistant",
  "mail-proto",
+ "mail-texts",
  "reqwest",
  "serde",
  "serde_json",
@@ -4952,6 +4953,7 @@ dependencies = [
 name = "mail-assistant"
 version = "0.1.0"
 dependencies = [
+ "mail-texts",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -5074,6 +5076,7 @@ dependencies = [
  "mail-builder",
  "mail-parser",
  "mail-send",
+ "mail-texts",
  "reqwest",
  "ring",
  "rustls",
@@ -5114,6 +5117,7 @@ dependencies = [
 name = "mail-store"
 version = "0.1.0"
 dependencies = [
+ "mail-texts",
  "rusqlite",
  "thiserror 2.0.21",
  "tracing",

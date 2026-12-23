@@ -290,13 +290,13 @@ pub struct Changes {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProtocolError {
-    #[error("nicht erreichbar: {0}")]
+    #[error("{}", mail_texts::proto_unreachable(.0))]
     Unreachable(String),
-    #[error("Anmeldung abgelehnt: {0}")]
+    #[error("{}", mail_texts::error_login_rejected(.0))]
     LoginRejected(String),
-    #[error("Server antwortet unerwartet: {0}")]
+    #[error("{}", mail_texts::proto_unexpected(.0))]
     Unexpected(String),
-    #[error("noch nicht gebaut: {0}")]
+    #[error("{}", mail_texts::proto_not_yet_built(.0))]
     NotImplemented(&'static str),
 }
 
@@ -449,14 +449,18 @@ pub trait AccountBackend: Send + Sync {
         _refetch: &HashSet<String>,
         _count: u32,
     ) -> Result<Backfill> {
-        Err(ProtocolError::NotImplemented("Ältere Mails nachholen"))
+        Err(ProtocolError::NotImplemented(
+            mail_texts::proto_what_older_mails(),
+        ))
     }
 
     /// All ids of the folder. Unlike `headers` never just a window, and a
     /// rejection is an error, never an empty folder: whoever decides by it
     /// what is old would otherwise take everything for new.
     async fn ids(&self, _path: &str) -> Result<IdList> {
-        Err(ProtocolError::NotImplemented("Alle Kennungen"))
+        Err(ProtocolError::NotImplemented(
+            mail_texts::proto_what_all_ids(),
+        ))
     }
 
     /// What has come into the folder since `cursor`, including messages
@@ -480,12 +484,16 @@ pub trait AccountBackend: Send + Sync {
         _uidvalidity: Option<u32>,
         _ids: &[String],
     ) -> Result<Option<Vec<Headers>>> {
-        Err(ProtocolError::NotImplemented("Kopfzeilen nach Kennung"))
+        Err(ProtocolError::NotImplemented(
+            mail_texts::proto_what_headers_by_id(),
+        ))
     }
 
     /// Like `raw_message`, but only if the message still lies there.
     async fn raw_message_at(&self, _path: &str, _location: &Location) -> Result<RawLookup> {
-        Err(ProtocolError::NotImplemented("Rohfassung am Fundort"))
+        Err(ProtocolError::NotImplemented(
+            mail_texts::proto_what_raw_at_location(),
+        ))
     }
 
     /// Which of these messages have an attachment (rule: `attachment`),
@@ -576,7 +584,9 @@ pub trait AccountBackend: Send + Sync {
     /// and after a crash while sending there is no way to tell whether the
     /// mail went out (bug #1851).
     async fn create_sent_folder(&self) -> Result<String> {
-        Err(ProtocolError::NotImplemented("Gesendet-Ordner anlegen"))
+        Err(ProtocolError::NotImplemented(
+            mail_texts::proto_what_create_sent_folder(),
+        ))
     }
 
     /// Creates an ordinary top-level folder (without a role) and returns its
@@ -584,7 +594,9 @@ pub trait AccountBackend: Send + Sync {
     /// is not an error. ASCII names only: anything else would need modified
     /// UTF-7 for IMAP.
     async fn ensure_folder(&self, _name: &str) -> Result<String> {
-        Err(ProtocolError::NotImplemented("Ordner anlegen"))
+        Err(ProtocolError::NotImplemented(
+            mail_texts::proto_what_create_folder(),
+        ))
     }
 
     /// Does the folder keep keywords of its own like `$schlummer-…`? For IMAP
@@ -623,7 +635,9 @@ pub trait AccountBackend: Send + Sync {
     /// occur, no matter where. A folder that rejects the command ends up in
     /// `rejected` and does not abort the search.
     async fn search(&self, _paths: &[String], _query: &str, _count: u32) -> Result<ServerSearch> {
-        Err(ProtocolError::NotImplemented("Suche auf dem Server"))
+        Err(ProtocolError::NotImplemented(
+            mail_texts::proto_what_server_search(),
+        ))
     }
 
     /// Sends a finished message.

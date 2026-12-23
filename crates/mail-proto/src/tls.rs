@@ -100,7 +100,7 @@ pub fn http_client(
     trust: Trust,
     builder: reqwest::ClientBuilder,
 ) -> Result<reqwest::Client, String> {
-    let config = http_config(trust).map_err(|error| format!("TLS nicht einrichtbar: {error}"))?;
+    let config = http_config(trust).map_err(mail_texts::proto_tls_not_set_up)?;
     builder
         .tls_backend_preconfigured(config)
         .build()

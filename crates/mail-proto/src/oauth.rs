@@ -76,7 +76,7 @@ pub fn random_token() -> Result<String> {
     let mut bytes = [0u8; 32];
     ring::rand::SystemRandom::new()
         .fill(&mut bytes)
-        .map_err(|_| ProtocolError::Unexpected("das System liefert keinen Zufall".to_owned()))?;
+        .map_err(|_| ProtocolError::Unexpected(mail_texts::proto_no_randomness().to_owned()))?;
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
@@ -90,7 +90,7 @@ pub fn authorization_url(
     login_hint: Option<&str>,
 ) -> Result<String> {
     let mut url = reqwest::Url::parse(&provider.authorization_endpoint)
-        .map_err(|error| ProtocolError::Unexpected(format!("Anmelde-Adresse: {error}")))?;
+        .map_err(|error| ProtocolError::Unexpected(mail_texts::proto_login_address(error)))?;
     {
         let mut pairs = url.query_pairs_mut();
         pairs
@@ -207,15 +207,15 @@ pub async fn exchange_code(
         && !granted.split(' ').any(|scope| scope == required)
     {
         return Err(ProtocolError::LoginRejected(
-            "Der Zugriff auf die E-Mails wurde nicht erlaubt. Bitte noch einmal anmelden und \
-             den Haken für E-Mails setzen."
-                .to_owned(),
+            mail_texts::proto_mail_access_not_granted().to_owned(),
         ));
     }
 
     let person = response["id_token"]
         .as_str()
-        .ok_or_else(|| ProtocolError::Unexpected("der Anbieter nennt kein Konto".to_owned()))
+        .ok_or_else(|| {
+            ProtocolError::Unexpected(mail_texts::proto_provider_names_no_account().to_owned())
+        })
         .and_then(|id_token| read_person(id_token, &provider.id))?;
     let mut finished = token_response(&response)?;
     finished.person = Some(person);
@@ -246,7 +246,7 @@ async fn fetch_token(
     let unreachable_error = |error: reqwest::Error| {
         // `without_url`: the URL carries no token here, but it does not help
         // the reader of the message either.
-        ProtocolError::Unreachable(format!("Anmeldedienst: {}", error.without_url()))
+        ProtocolError::Unreachable(mail_texts::proto_login_service(error.without_url()))
     };
     let client = crate::tls::http_client(
         crate::tls::Trust::Platform,
@@ -256,7 +256,7 @@ async fn fetch_token(
             // token would go to an address nobody has checked.
             .redirect(reqwest::redirect::Policy::none()),
     )
-    .map_err(|reason| ProtocolError::Unreachable(format!("Anmeldedienst: {reason}")))?;
+    .map_err(|reason| ProtocolError::Unreachable(mail_texts::proto_login_service(reason)))?;
 
     let mut form = reqwest::Url::parse("http://formular.invalid")
         .map_err(|error| ProtocolError::Unexpected(error.to_string()))?;
@@ -283,7 +283,7 @@ async fn fetch_token(
 
     if status.is_success() {
         return json.ok_or_else(|| {
-            ProtocolError::Unexpected("der Anmeldedienst antwortet nicht mit JSON".to_owned())
+            ProtocolError::Unexpected(mail_texts::proto_login_service_not_json().to_owned())
         });
     }
     Err(token_error(status.as_u16(), json.as_ref()))
@@ -308,12 +308,12 @@ fn token_error(status: u16, json: Option<&serde_json::Value>) -> ProtocolError {
             ProtocolError::LoginRejected(reason)
         }
         "temporarily_unavailable" | "server_error" => {
-            ProtocolError::Unreachable(format!("Anmeldedienst: {reason}"))
+            ProtocolError::Unreachable(mail_texts::proto_login_service(reason))
         }
         _ if status >= 500 || status == 429 || status == 408 => {
-            ProtocolError::Unreachable(format!("Anmeldedienst: {reason}"))
+            ProtocolError::Unreachable(mail_texts::proto_login_service(reason))
         }
-        _ => ProtocolError::Unexpected(format!("Anmeldedienst: {reason}")),
+        _ => ProtocolError::Unexpected(mail_texts::proto_login_service(reason)),
     }
 }
 
@@ -326,7 +326,7 @@ fn token_response(json: &serde_json::Value) -> Result<TokenResponse> {
     };
     Ok(TokenResponse {
         access_token: text("access_token").ok_or_else(|| {
-            ProtocolError::Unexpected("der Anmeldedienst liefert kein Token".to_owned())
+            ProtocolError::Unexpected(mail_texts::proto_login_service_no_token().to_owned())
         })?,
         refresh_token: text("refresh_token"),
         // One hour is usual at both providers when the value is missing.
@@ -341,7 +341,8 @@ fn token_response(json: &serde_json::Value) -> Result<TokenResponse> {
 /// straight from the token endpoint over TLS (OpenID Connect Core §3.1.3.7,
 /// item 6). Whoever ever accepts it from other hands must check it.
 fn read_person(id_token: &str, id: &str) -> Result<Person> {
-    let unreadable = || ProtocolError::Unexpected("die Angaben zum Konto sind unlesbar".to_owned());
+    let unreadable =
+        || ProtocolError::Unexpected(mail_texts::proto_account_details_unreadable().to_owned());
     let payload = id_token.split('.').nth(1).ok_or_else(unreadable)?;
     let raw = URL_SAFE_NO_PAD
         .decode(payload)
@@ -355,7 +356,7 @@ fn read_person(id_token: &str, id: &str) -> Result<Person> {
     };
     if !for_us {
         return Err(ProtocolError::Unexpected(
-            "die Anmeldung gilt einem anderen Programm".to_owned(),
+            mail_texts::proto_login_for_other_program().to_owned(),
         ));
     }
 
@@ -369,7 +370,7 @@ fn read_person(id_token: &str, id: &str) -> Result<Person> {
     // phone number, and that is no use here.
     let name = with_at("preferred_username");
     let address = with_at("email").or_else(|| name.clone()).ok_or_else(|| {
-        ProtocolError::Unexpected("der Anbieter nennt keine E-Mail-Adresse".to_owned())
+        ProtocolError::Unexpected(mail_texts::proto_provider_names_no_address().to_owned())
     })?;
     Ok(Person {
         username: name.unwrap_or_else(|| address.clone()),

@@ -332,7 +332,7 @@ impl ImapBackend {
         }
 
         let name = ServerName::try_from(self.access.host.clone()).map_err(|_| {
-            ProtocolError::Unreachable(format!("„{}“ ist kein Hostname", self.access.host))
+            ProtocolError::Unreachable(mail_texts::proto_not_a_host_name(&self.access.host))
         })?;
 
         // With STARTTLS the wire speaks plaintext first: greeting,
@@ -343,9 +343,8 @@ impl ImapBackend {
             negotiate_starttls(&mut tcp, &self.access.host, self.access.port).await?;
         }
 
-        let config = tls::config(self.trust).map_err(|error| {
-            ProtocolError::Unreachable(format!("TLS nicht einrichtbar: {error}"))
-        })?;
+        let config = tls::config(self.trust)
+            .map_err(|error| ProtocolError::Unreachable(mail_texts::proto_tls_not_set_up(error)))?;
 
         let tls = TlsConnector::from(config)
             .connect(name, tcp)
@@ -469,7 +468,7 @@ impl ImapBackend {
             .is_some_and(|session| session.get_ref().closed);
         let result = if is_closed {
             Err(ProtocolError::Unreachable(
-                "der Server hat die Verbindung geschlossen".to_owned(),
+                mail_texts::proto_connection_closed().to_owned(),
             ))
         } else {
             result
@@ -517,7 +516,7 @@ impl ImapBackend {
     async fn outbox_with(&self, secret: &str) -> Result<Outbox> {
         let Some(target) = &self.access.send else {
             return Err(ProtocolError::Unexpected(
-                "für dieses Konto ist kein Postausgang eingerichtet".to_owned(),
+                mail_texts::proto_no_outbox().to_owned(),
             ));
         };
 
@@ -535,7 +534,7 @@ impl ImapBackend {
         };
 
         let builder = mail_send::SmtpClientBuilder::new(target.host.clone(), target.port)
-            .map_err(|reason| ProtocolError::Unreachable(format!("Postausgang: {reason}")))?
+            .map_err(|reason| ProtocolError::Unreachable(mail_texts::proto_outbox(reason)))?
             .implicit_tls(target.tls_mode == TlsMode::Tls)
             .credentials(login);
 
@@ -665,7 +664,7 @@ async fn negotiate_starttls(tcp: &mut TcpStream, host: &str, port: u16) -> Resul
             }
             if line.len() > MAX_PLAINTEXT_LINE {
                 return Err(ProtocolError::Unexpected(
-                    "überlange Zeile vor STARTTLS".to_owned(),
+                    mail_texts::proto_overlong_line_before_starttls().to_owned(),
                 ));
             }
         }
@@ -696,9 +695,9 @@ async fn negotiate_starttls(tcp: &mut TcpStream, host: &str, port: u16) -> Resul
 
     let greeting = line(tcp).await?;
     if !greeting.starts_with("* OK") {
-        return Err(ProtocolError::Unexpected(format!(
-            "Begrüssung vor STARTTLS: {greeting}"
-        )));
+        return Err(ProtocolError::Unexpected(
+            mail_texts::proto_greeting_before_starttls(greeting),
+        ));
     }
 
     let (capabilities, completion) = command(tcp, "s0", "CAPABILITY").await?;
@@ -707,23 +706,22 @@ async fn negotiate_starttls(tcp: &mut TcpStream, host: &str, port: u16) -> Resul
             .any(|word| word.eq_ignore_ascii_case("STARTTLS"))
     });
     if !completion.starts_with("OK") || !offered {
-        return Err(ProtocolError::Unexpected(format!(
-            "{host}:{port} bietet kein STARTTLS an. Ohne Verschlüsselung meldet sich \
-             RustyMail nicht an — vielleicht geht Port 993 (TLS)."
+        return Err(ProtocolError::Unexpected(mail_texts::proto_no_starttls(
+            host, port,
         )));
     }
 
     let (_, completion) = command(tcp, "s1", "STARTTLS").await?;
     if !completion.starts_with("OK") {
-        return Err(ProtocolError::Unexpected(format!(
-            "{host}:{port} lehnt STARTTLS ab: {completion}"
-        )));
+        return Err(ProtocolError::Unexpected(
+            mail_texts::proto_starttls_refused(host, port, completion),
+        ));
     }
     Ok(())
 }
 
 fn connection_lost() -> ProtocolError {
-    ProtocolError::Unreachable("der Server hat die Verbindung geschlossen".to_owned())
+    ProtocolError::Unreachable(mail_texts::proto_connection_closed().to_owned())
 }
 
 /// IMAP IDLE on a connection of its own.
@@ -748,7 +746,7 @@ impl ImapNotifier {
 impl Notifier for ImapNotifier {
     async fn wait(&mut self, at_most: std::time::Duration) -> Result<Notice> {
         let session = self.session.take().ok_or_else(|| {
-            ProtocolError::Unreachable("die Klingel wurde unterbrochen".to_owned())
+            ProtocolError::Unreachable(mail_texts::proto_bell_interrupted().to_owned())
         })?;
         // What the server reports between two IDLEs — during DONE or before
         // the next IDLE gets its "+" — async-imap does not store as a
@@ -823,7 +821,7 @@ async fn finish_idle(
 ) -> Result<ServerSession> {
     let session = tokio::time::timeout(IDLE_DONE_TIMEOUT, handle.done())
         .await
-        .map_err(|_| ProtocolError::Unreachable("IDLE endet nicht — Verbindung tot".to_owned()))?
+        .map_err(|_| ProtocolError::Unreachable(mail_texts::proto_idle_stuck().to_owned()))?
         .map_err(convert_error)?;
     if session.get_ref().closed {
         return Err(connection_lost());
@@ -1040,7 +1038,7 @@ impl AccountBackend for ImapBackend {
         refetch: &HashSet<String>,
         count: u32,
     ) -> Result<Backfill> {
-        let no_response = || ProtocolError::Unreachable("Der Server antwortet nicht".to_owned());
+        let no_response = || ProtocolError::Unreachable(mail_texts::proto_no_response().to_owned());
         // Waiting for the session counts too: maybe another
         // command is stuck on it.
         drop(
@@ -1178,7 +1176,7 @@ impl AccountBackend for ImapBackend {
                     .await
                     .unwrap_or_else(|_| {
                         Err(ProtocolError::Unexpected(
-                            "Der Server antwortet nicht auf BODYSTRUCTURE".to_owned(),
+                            mail_texts::proto_no_response_bodystructure().to_owned(),
                         ))
                     })
             });
@@ -1353,9 +1351,9 @@ impl AccountBackend for ImapBackend {
                 }
             }
 
-            Err(ProtocolError::Unexpected(format!(
-                "Nachricht {id} in {path} liefert keinen Inhalt"
-            )))
+            Err(ProtocolError::Unexpected(
+                mail_texts::proto_message_without_content(id, path),
+            ))
         })
     }
 
@@ -1621,9 +1619,9 @@ impl AccountBackend for ImapBackend {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         {
-            return Err(ProtocolError::Unexpected(format!(
-                "Ordnername „{name}“ nicht erlaubt"
-            )));
+            return Err(ProtocolError::Unexpected(
+                mail_texts::proto_folder_name_not_allowed(name),
+            ));
         }
         let name = name.to_owned();
         with_session!(self, RetryPolicy::Retry, |session| {
@@ -2225,7 +2223,7 @@ async fn search_uids(
                         .unwrap_or_default()
                         .to_owned();
                     return Ok(Err(match status {
-                        Status::Ok => "Literal nicht angenommen".to_owned(),
+                        Status::Ok => mail_texts::proto_literal_not_accepted().to_owned(),
                         _ => reason,
                     }));
                 }
@@ -2303,7 +2301,7 @@ async fn fetch_missing(
     // A rejected FETCH looks like an empty one.
     if headers.is_empty() && !fetch.is_empty() {
         return Err(ProtocolError::Unexpected(
-            "Der Server gibt die Kopfzeilen nicht heraus".to_owned(),
+            mail_texts::proto_headers_withheld().to_owned(),
         ));
     }
     complete &= headers.len() == fetch.len();
@@ -2327,7 +2325,7 @@ fn id_list(uids: &[u32], uidvalidity: Option<u32>, start_at: u32) -> IdList {
 
 fn to_uid(id: &str) -> Result<u32> {
     id.parse()
-        .map_err(|_| ProtocolError::Unexpected(format!("{id} ist keine UID")))
+        .map_err(|_| ProtocolError::Unexpected(mail_texts::proto_not_a_uid(id)))
 }
 
 /// A FETCH brought nothing. With async-imap a rejected one looks exactly like
@@ -2336,7 +2334,7 @@ async fn not_rejected(session: &mut ServerSession, uids: &[u32]) -> Result<()> {
     for set in uid_sets(uids) {
         if !find_uids(session, &format!("UID {set}")).await?.is_empty() {
             return Err(ProtocolError::Unexpected(
-                "Der Server gibt vorhandene Nachrichten nicht heraus".to_owned(),
+                mail_texts::proto_messages_withheld().to_owned(),
             ));
         }
     }
@@ -2349,7 +2347,7 @@ async fn not_rejected(session: &mut ServerSession, uids: &[u32]) -> Result<()> {
 async fn find_uids(session: &mut ServerSession, key: &str) -> Result<Vec<u32>> {
     search_uids(session, &[SearchPart::Text(key.to_owned())])
         .await?
-        .map_err(|reason| ProtocolError::Unexpected(format!("Suche abgelehnt: {reason}")))
+        .map_err(|reason| ProtocolError::Unexpected(mail_texts::proto_search_rejected(reason)))
 }
 
 /// This many of the newest messages does `compare_locally` look at,
@@ -2471,7 +2469,7 @@ async fn read_structures(
                     *unreadable = true;
                     // Without the wording: it contains the response, i.e. mail.
                     return Err(ProtocolError::Unexpected(
-                        "BODYSTRUCTURE nicht lesbar".to_owned(),
+                        mail_texts::proto_bodystructure_unreadable().to_owned(),
                     ));
                 }
                 Err(error) => return Err(convert_error(error)),
@@ -2492,7 +2490,9 @@ fn convert_error(error: async_imap::error::Error) -> ProtocolError {
     use async_imap::error::Error;
     match error {
         Error::Io(inner) => ProtocolError::Unreachable(inner.to_string()),
-        Error::ConnectionLost => ProtocolError::Unreachable("Verbindung abgebrochen".to_owned()),
+        Error::ConnectionLost => {
+            ProtocolError::Unreachable(mail_texts::proto_connection_lost().to_owned())
+        }
         Error::No(text) | Error::Bad(text) => ProtocolError::Unexpected(format!("{text:?}")),
         other_value => ProtocolError::Unexpected(other_value.to_string()),
     }
