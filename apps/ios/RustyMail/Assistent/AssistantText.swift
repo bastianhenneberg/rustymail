@@ -3,7 +3,8 @@ import Foundation
 
 // What the assistant's screens say, worded as on the desktop
 // (`assistent_seite.rs`, `assistent.rs`). Only words: what is stored, what
-// goes out and when is decided by the core.
+// goes out and when is decided by the core, and its error sentences come
+// from the core too.
 
 /// Where Ollama usually listens. On an iPhone it is another machine.
 let ollamaDefaultAddress = "http://127.0.0.1:11434"
@@ -101,40 +102,11 @@ func runningSentence(origin: String, ollama: Bool) -> String {
         : "\(who) fasst zusammen …"
 }
 
-/// The core's error as a sentence, in the core's words (they contain neither
-/// key nor mail), plus what a person can do.
+/// The core's sentence for an assistant error (`assistant_error_text`):
+/// UniFFI's Swift errors carry only the fields, so the app asks the core
+/// instead of keeping its own copy of the words.
 func assistantMessage(_ error: Assistentfehler) -> String {
-    switch error {
-    case .Aus: "Der Assistent ist ausgeschaltet."
-    case .KeineEinwilligung: "Der Assistent ist für dieses Konto nicht eingeschaltet. Es wurde nichts verschickt."
-    case .Laeuft: "Für dieses Gespräch läuft der Auftrag schon."
-    case .KeinOrdner: "Es gibt keinen anderen Ordner, in den das Gespräch gehören könnte."
-    case let .Mail(grund): "Das Gespräch ist nicht lesbar: \(grund)"
-    case let .Speicher(grund): "Der lokale Speicher dieser App ist nicht lesbar: \(grund)"
-    case let .Tresor(grund): "Der Schlüsselbund ist nicht erreichbar: \(grund)"
-    case .KeinSchluessel: "Für Claude ist noch kein API-Schlüssel hinterlegt."
-    case .SchluesselAbgelehnt: "Anthropic hat den API-Schlüssel abgelehnt. Bitte in den Einstellungen prüfen oder neu eintragen."
-    case .KeinGuthaben: "Das Anthropic-Konto hat kein Guthaben mehr, oder seine Ausgabengrenze ist erreicht."
-    case let .ZuVieleAnfragen(erneutInS):
-        erneutInS.map { "Zu viele Anfragen an das Modell. Bitte in etwa \($0) Sekunden noch einmal." }
-            ?? "Zu viele Anfragen an das Modell. Bitte etwas später noch einmal."
-    case let .ModellNichtGefunden(modell): "Das Modell „\(modell)“ gibt es bei Anthropic nicht (oder nicht für dieses Konto)."
-    case .Abgelehnt: "Das Modell hat abgelehnt."
-    case .Abgebrochen: "Das Modell hat seine Antwort nicht zu Ende geschrieben."
-    case let .Unbrauchbar(grund): "Die Antwort des Modells ist unbrauchbar: \(grund)"
-    case let .ZuLang(zeichen, grenze): "Das Gespräch ist zu lang für den Assistenten (\(zeichen) Zeichen, höchstens \(grenze))."
-    case let .OllamaNichtErreichbar(adresse): "Ollama läuft nicht unter \(adresse)."
-    case let .ModellNichtGeladen(modell): "Modell \(modell) ist nicht geladen."
-    case let .AdresseUngueltig(adresse): "„\(adresse)“ ist keine Adresse für Ollama (etwa http://192.168.1.20:11434)."
-    case let .Netz(grund): "Keine Verbindung zum Modell: \(grund)"
-    case let .Zeitueberschreitung(sekunden): "Das Modell hat nicht innerhalb von \(sekunden) Sekunden geantwortet."
-    case let .Dienst(status): "Der Dienst hat mit Fehler \(status) geantwortet."
-    case let .ProgrammNichtGefunden(programm): "\(programm) nicht gefunden."
-    case let .NichtAngemeldet(programm): "\(programm) ist nicht angemeldet."
-    case .AboGrenze: "Abo-Grenze erreicht. Bitte später noch einmal."
-    case let .ProgrammFehler(programm): "\(programm) ist mit einem Fehler beendet."
-    case let .Einrichtung(grund): "Der Assistent ist nicht einrichtbar: \(grund)"
-    }
+    assistantErrorText(error: error)
 }
 
 /// Whether the settings can fix it: then the card offers the way there.

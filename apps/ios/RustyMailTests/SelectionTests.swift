@@ -57,6 +57,17 @@ struct SelectionTests {
         #expect(ohne.spamFolder == nil)
     }
 
+    /// Subfolders directly below their parent, one level in; the parent
+    /// comes from the core, a missing one leaves the folder on top.
+    @Test func foldersFollowTheirParent() {
+        func folder(_ id: String, _ parent: String?) -> OrdnerAnsicht {
+            OrdnerAnsicht(id: id, pfad: id, beschriftung: id, rolle: .sonstiger, gesamt: 0, ungelesen: 0, parentId: parent)
+        }
+        let tree = folderTree([folder("A", nil), folder("B", nil), folder("A1", "A"), folder("B1", "B"), folder("A1x", "A1"), folder("Waise", "fehlt")])
+        #expect(tree.map(\.folder.id) == ["A", "A1", "A1x", "B", "B1", "Waise"])
+        #expect(tree.map(\.level) == [0, 1, 2, 0, 1, 0])
+    }
+
     @Test func titleSaysHowManyAreChosen() {
         #expect(selectionTitle(0) == "Auswählen")
         #expect(selectionTitle(3) == "3 ausgewählt")

@@ -81,7 +81,8 @@ final class SummaryModel {
             state = .done(text: text, origin: origin(source) ?? "")
         } catch let error as Assistentfehler {
             if case .KeineEinwilligung = error {
-                state = .hint(assistantMessage(error))
+                // The core's sentence, and what the person wants to know next.
+                state = .hint(assistantMessage(error) + " Es wurde nichts verschickt.")
             } else {
                 state = .failed(assistantMessage(error), settings: settingsHelp(error))
             }

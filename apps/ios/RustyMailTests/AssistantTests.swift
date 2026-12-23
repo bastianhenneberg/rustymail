@@ -94,7 +94,8 @@ struct AssistantTests {
         let model = summary()
         await model.load()
         await model.summarize()
-        #expect(model.state == .hint("Der Assistent ist für dieses Konto nicht eingeschaltet. Es wurde nichts verschickt."))
+        // The core's sentence (`assistant_error_text`), then what was not done.
+        #expect(model.state == .hint("Für dieses Konto ist der Assistent nicht freigegeben. Es wurde nichts verschickt."))
     }
 
     @Test func aRejectedKeyPointsToTheSettings() async {

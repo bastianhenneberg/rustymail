@@ -529,6 +529,37 @@ func sortiert(_ ordner: [OrdnerAnsicht]) -> [OrdnerAnsicht] {
     }
 }
 
+/// The folders as a tree (#11775), as the desktop draws them: a subfolder
+/// directly below its parent, one level further in. The parent comes from the
+/// core (`parent_id`); nothing is guessed from names. `sorted` gives the order
+/// among siblings. A folder whose parent is not listed stays on level 0, and
+/// folders in a cycle (no server should send one) come last on level 0.
+func folderTree(_ sorted: [OrdnerAnsicht]) -> [(folder: OrdnerAnsicht, level: Int)] {
+    let position = Dictionary(sorted.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
+    var children = Array(repeating: [Int](), count: sorted.count)
+    var roots: [Int] = []
+    for (index, folder) in sorted.enumerated() {
+        if let parent = folder.parentId.flatMap({ position[$0] }), parent != index {
+            children[parent].append(index)
+        } else {
+            roots.append(index)
+        }
+    }
+    var shown: [(folder: OrdnerAnsicht, level: Int)] = []
+    var seen = Array(repeating: false, count: sorted.count)
+    var stack = roots.reversed().map { ($0, 0) }
+    while let (index, level) = stack.popLast() {
+        guard !seen[index] else { continue }
+        seen[index] = true
+        shown.append((sorted[index], level))
+        stack.append(contentsOf: children[index].reversed().map { ($0, level + 1) })
+    }
+    for index in sorted.indices where !seen[index] {
+        shown.append((sorted[index], 0))
+    }
+    return shown
+}
+
 extension Date {
     init(millisekunden: Int64) {
         self.init(timeIntervalSince1970: TimeInterval(millisekunden) / 1000)
