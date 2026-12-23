@@ -21,7 +21,7 @@ ffi = ["dep:uniffi"]
 
 [dependencies]
 html5ever.workspace = true
-mail-abholer.workspace = true
+mail-fetcher.workspace = true
 # Der Postfachassistent: Form und Prüfung (anbieterneutral) und die
 # Quellen dahinter (Anthropic, Ollama).
 mail-assistant.workspace = true

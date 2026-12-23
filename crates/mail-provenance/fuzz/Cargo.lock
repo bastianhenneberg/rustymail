@@ -214,15 +214,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
-name = "mail-beweis"
+name = "mail-provenance"
 version = "0.1.0"
 
 [[package]]
-name = "mail-beweis-fuzz"
+name = "mail-provenance-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
- "mail-beweis",
+ "mail-provenance",
  "proptest",
 ]
 

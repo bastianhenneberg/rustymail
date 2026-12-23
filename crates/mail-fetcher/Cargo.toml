@@ -1,5 +1,5 @@
 [package]
-name = "mail-abholer"
+name = "mail-fetcher"
 description = "Neue Mails eines Postfachs genau einmal weiterreichen und Antworten als Entwurf ablegen. Ohne Kern und ohne Datenbank."
 version.workspace = true
 edition.workspace = true

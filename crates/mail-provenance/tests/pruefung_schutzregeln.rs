@@ -3,7 +3,7 @@
 //! Je Fall ein echter Kopf, an einer Stelle verändert. Das Kürzel nennt die
 //! Mutation im Bericht.
 
-use mail_beweis::{Headers, Schreiber};
+use mail_provenance::{Headers, Schreiber};
 
 const ECHT: &str = include_str!("../proben/echt-shop.eml");
 

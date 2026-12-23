@@ -9,7 +9,7 @@
 //! that source.
 //!
 //! No network, no core, no database: nanohive should be able to depend on it
-//! the way it does on `mail-abholer` today.
+//! the way it does on `mail-fetcher` today.
 //!
 //! What a mail cannot order the model to do: there are no tools and no
 //! recipients in the shape. A folder only counts if it is in the list passed

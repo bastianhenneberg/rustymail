@@ -1,4 +1,4 @@
-use mail_beweis_fuzz::{BANK, LADEN, WIR, bewiesen, domains, gegenleser};
+use mail_provenance_fuzz::{BANK, LADEN, WIR, bewiesen, domains, gegenleser};
 use proptest::prelude::*;
 use std::{fs, path::Path, sync::LazyLock};
 

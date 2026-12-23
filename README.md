@@ -18,9 +18,9 @@ crates/mail-proto    IMAP/SMTP und JMAP hinter EINEM Vertrag
 crates/mail-store    SQLite: Schema, Wanderungen, FTS5-Suche
 crates/mail-sync     Abgleich: UIDVALIDITY, CONDSTORE, Warteschlange
 crates/mail-crypto   S/MIME und OpenPGP
-crates/mail-beweis   Absenderprüfung für nanohive-mail: Beweist eine Mail ihre Herkunft?
+crates/mail-provenance Absenderprüfung für nanohive-mail: Beweist eine Mail ihre Herkunft?
                      (ohne Abhängigkeiten; nicht die Regel der Bilderfreigabe)
-crates/mail-abholer  Neue Mails genau einmal weiterreichen, von genau einem Gerät, und Antworten
+crates/mail-fetcher  Neue Mails genau einmal weiterreichen, von genau einem Gerät, und Antworten
                      als Entwurf ablegen (für nanohive-mail; ohne Kern und ohne Datenbank)
 crates/mail-html     Originalansicht für HTML-Mails: Blitz (Stylo, Taffy, Parley),
                      CPU-Raster in Kacheln, ohne Netz (Desktop; Mobil entscheidet später)
@@ -90,7 +90,7 @@ in einem Release-Build existiert dieser Code nicht. Eine Flagge an einer
 Funktion hätte gereicht, um ihn versehentlich zu setzen; ein Feature muss
 jemand in eine `Cargo.toml` schreiben.
 
-Der lückenlose Eingang (`mail_abholer::eingang`) hat eigene Container, weil sein
+Der lückenlose Eingang (`mail_fetcher::eingang`) hat eigene Container, weil sein
 Test GreenMail zurücksetzt. Aufruf im Kopf von
 `crates/mail-core/tests/eingang_gegen_server.rs`.
 
@@ -256,7 +256,7 @@ cargo test -p mail-core --test oauth_gegen_greenmail -- --ignored --test-threads
 
 ## Eingang ab einer Stelle (für Dienste)
 
-`mail_abholer::eingang` liefert einem Dienst ohne Fenster jede neue Mail des
+`mail_fetcher::eingang` liefert einem Dienst ohne Fenster jede neue Mail des
 Eingangs, auch nach langer Pause. Neben `neue_post` gibt es das, weil jenes
 beim ersten Abgleich schweigt und der Abgleich nur das neueste Fenster liest.
 Die Apps benutzen es nicht, und es ist nicht über UniFFI exportiert; benutzt
@@ -299,11 +299,11 @@ nach. Hat der Server keinen Entwürfe-Ordner, legt der Kern „Drafts" an.
 **Grenzen:** Adressen, die noch nicht fertig getippt sind, fehlen in der Kopie
 beim Server; auf dem Gerät stehen sie.
 
-## Abholen für Dienste: `mail-abholer` (#11681, #11720)
+## Abholen für Dienste: `mail-fetcher` (#11681, #11720)
 
 Mail-Technik für einen Dienst ohne Fenster, als eigene Kiste, damit er sie
 nehmen kann, ohne den Kern mitzubauen. Heute ist das nanohive-mail auf dem
-Server: Es bindet `mail-abholer`, `mail-beweis` und `mail-proto` per git-rev
+Server: Es bindet `mail-fetcher`, `mail-provenance` und `mail-proto` per git-rev
 ein, deren öffentliche Schnittstelle deshalb stabil bleibt. Gebaut wurde sie
 für den Dienst `rustymail-kanal`, der mit der lokalen nanohive-Anbindung am
 22.12.2026 entfernt wurde (#11755). Sie

@@ -6,7 +6,7 @@
 //! kann. Sie widersprechen dem Satz „Jede Abweichung heißt: kein Beweis“ in
 //! `stalwart.rs`.
 
-use mail_beweis::{Headers, Schreiber};
+use mail_provenance::{Headers, Schreiber};
 
 const ECHT: &str = include_str!("../proben/echt-shop.eml");
 

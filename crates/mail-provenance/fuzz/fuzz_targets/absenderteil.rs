@@ -3,7 +3,7 @@
 //! Urteil ändert sich nicht. Das erste Byte wählt, nach welcher Zeile des
 //! Servers sein Teil beginnt.
 use libfuzzer_sys::fuzz_target;
-use mail_beweis_fuzz::{BANK, LADEN, bewiesen};
+use mail_provenance_fuzz::{BANK, LADEN, bewiesen};
 
 const FALSCH: &str = include_str!("../../proben/kopf-fortsetzung.eml");
 const ECHT: &str = include_str!("../../proben/dkimok-echt.eml");

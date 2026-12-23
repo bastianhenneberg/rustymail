@@ -5,7 +5,7 @@
 //! streng. Deshalb gilt nur eine Richtung: Was `prove_by` beweist, muss auch
 //! er lesen.
 
-use mail_beweis::{Headers, Schreiber};
+use mail_provenance::{Headers, Schreiber};
 
 pub const WIR: &str = "mx.example.org";
 pub const BANK: &str = "bank.example";

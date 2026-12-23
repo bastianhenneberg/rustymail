@@ -1,11 +1,11 @@
-# Prüfkiste für mail-beweis: Gegenleser, Property-Tests und Fuzz-Ziele.
-# Eigener Workspace, damit weder `cargo test --workspace` noch mail-beweis
+# Prüfkiste für mail-provenance: Gegenleser, Property-Tests und Fuzz-Ziele.
+# Eigener Workspace, damit weder `cargo test --workspace` noch mail-provenance
 # selbst proptest oder libfuzzer kennen.
 #
-#   cargo test --manifest-path crates/mail-beweis/fuzz/Cargo.toml
-#   cd crates/mail-beweis && RUSTC_BOOTSTRAP=1 cargo fuzz run gegenleser
+#   cargo test --manifest-path crates/mail-provenance/fuzz/Cargo.toml
+#   cd crates/mail-provenance && RUSTC_BOOTSTRAP=1 cargo fuzz run gegenleser
 [package]
-name = "mail-beweis-fuzz"
+name = "mail-provenance-fuzz"
 version = "0.0.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
@@ -18,7 +18,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-mail-beweis = { path = ".." }
+mail-provenance = { path = ".." }
 
 [dev-dependencies]
 proptest = "1"
