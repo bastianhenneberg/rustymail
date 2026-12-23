@@ -1,50 +1,49 @@
-//! Die Abgleich-Maschine.
+//! The sync engine.
 //!
-//! Hier liegt der Teil, der sich nicht nachträglich einbauen lässt. Ein
-//! Client, der beim Start einfach „die letzten 50 Nachrichten" holt,
-//! funktioniert in der Vorführung und fällt im Betrieb auf:
+//! This is the part that cannot be bolted on later. A client that simply
+//! fetches "the last 50 messages" on startup works in the demo and falls
+//! over in real use:
 //!
-//! - Ein Ordner mit 40.000 Nachrichten wird bei jedem Start neu gelesen.
-//! - Eine Flagge, die am Telefon gesetzt wurde, kommt am Rechner nie an.
-//! - Der Server wird gewechselt, UIDVALIDITY ändert sich, und von da an
-//!   zeigt die App Nachrichten, die es nicht gibt.
+//! - A folder with 40,000 messages is read again on every start.
+//! - A flag set on the phone never arrives on the computer.
+//! - The server is switched, UIDVALIDITY changes, and from then on the app
+//!   shows messages that do not exist.
 //!
-//! Dagegen stehen drei Dinge, und die gehören von Anfang an hinein:
-//! `uidvalidity` je Ordner, `highestmodseq` für die Flaggen (CONDSTORE), und
-//! eine Warteschlange für alles, was lokal passiert ist.
+//! Three things guard against this, and they belong in from the start:
+//! `uidvalidity` per folder, `highestmodseq` for the flags (CONDSTORE), and
+//! a queue for everything that happened locally.
 
 use serde::{Deserialize, Serialize};
 
 pub mod threading;
 
-/// Was wir über den Stand eines Ordners wissen.
+/// What we know about the sync state of a folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FolderState {
     pub folder_id: String,
-    /// Ändert sich dieser Wert, ist JEDE gespeicherte UID dieses Ordners
-    /// wertlos. Das ist kein Sonderfall: Serverumzüge, Wiederherstellungen
-    /// aus einer Sicherung und manche Anbieter beim Tarifwechsel lösen es
-    /// aus.
+    /// If this value changes, EVERY stored UID of this folder is worthless.
+    /// That is no corner case: server migrations, restores from a backup and
+    /// some providers on a plan change trigger it.
     pub uidvalidity: Option<u32>,
-    /// Mit CONDSTORE lässt sich nach „alles, was sich seit X geändert hat"
-    /// fragen, statt den Ordner durchzuzählen.
+    /// With CONDSTORE we can ask for "everything that changed since X"
+    /// instead of counting through the folder.
     pub highestmodseq: Option<u64>,
     pub highest_uid: Option<u32>,
     pub synced_at: Option<i64>,
 }
 
-/// Was der Abgleich zu tun beschlossen hat. Als eigener Typ, damit die
-/// Entscheidung prüfbar ist, ohne einen Server zu brauchen.
+/// What the sync decided to do. A type of its own, so the decision can be
+/// tested without needing a server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SyncPlan {
-    /// Nichts zu tun.
+    /// Nothing to do.
     Nothing,
-    /// Nur die Neuen holen, ab dieser UID.
+    /// Fetch only the new ones, starting at this UID.
     FromUid(u32),
-    /// Nur die Änderungen holen (CHANGEDSINCE).
+    /// Fetch only the changes (CHANGEDSINCE).
     SinceModseq(u64),
-    /// Alles verwerfen und neu lesen. UIDVALIDITY hat sich geändert — die
-    /// einzige Antwort darauf, die keine Geister hinterlässt.
+    /// Discard everything and read again. UIDVALIDITY has changed — the only
+    /// answer to that which leaves no ghosts behind.
     FromScratch { reason: String },
 }
 
@@ -54,7 +53,7 @@ pub fn determine_sync_plan(local: &FolderState, server: &mail_proto::Folder) -> 
             reason: format!("UIDVALIDITY {old_value} → {new_value}"),
         },
         (None, _) => SyncPlan::FromScratch {
-            reason: "noch nie abgeglichen".to_owned(),
+            reason: "never synced".to_owned(),
         },
         _ => match (local.highestmodseq, server.highestmodseq) {
             (Some(old_value), Some(new_value)) if new_value > old_value => {
@@ -64,20 +63,19 @@ pub fn determine_sync_plan(local: &FolderState, server: &mail_proto::Folder) -> 
             _ => match local.highest_uid {
                 Some(uid) => SyncPlan::FromUid(uid + 1),
                 None => SyncPlan::FromScratch {
-                    reason: "kein Stand".to_owned(),
+                    reason: "no sync state".to_owned(),
                 },
             },
         },
     }
 }
 
-/// Eine lokale Änderung, die noch zum Server muss.
+/// A local change that still has to reach the server.
 ///
-/// Jede Art muss **idempotent wiederholbar** sein. Das Netz bricht mitten im
-/// Senden weg, und beim nächsten Start weiß niemand, ob der Server die
-/// Operation gesehen hat. „Als gelesen markieren" zweimal ist harmlos;
-/// „verschieben" zweimal nicht — deshalb trägt `Verschieben` die Zielkennung
-/// und nicht „einen Ordner weiter".
+/// Every kind must be **idempotently repeatable**. The network drops in the
+/// middle of sending, and on the next start nobody knows whether the server
+/// saw the operation. "Mark as read" twice is harmless; "move" twice is not
+/// — that is why `Move` carries the target id and not "one folder further".
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum PendingOperation {
     #[serde(rename = "FlaggeSetzen")]
@@ -101,20 +99,19 @@ pub enum PendingOperation {
         #[serde(rename = "entwurf_id")]
         draft_id: String,
     },
-    /// Die Kopie in „Gesendet" ablegen. Eigene Operation, weil sie auch dann
-    /// nachgeholt werden muss, wenn das Senden längst geklappt hat — sonst
-    /// fehlt die Kopie still.
+    /// File the copy in "Sent". An operation of its own, because it has to be
+    /// caught up even when sending succeeded long ago — otherwise the copy
+    /// is silently missing.
     #[serde(rename = "InGesendetAblegen")]
     CopyToSent {
         #[serde(rename = "entwurf_id")]
         draft_id: String,
     },
-    /// Eine Nachricht aus einem Ordner zurückholen, in dem sie unter einer
-    /// unbekannten Kennung liegt: nach einem Verschieben (IMAP vergibt im
-    /// Ziel eine neue UID, die async-imap nicht herausgibt) oder aus
-    /// „Schlummern". Gefunden wird sie über die Message-ID. Wiederholbar:
-    /// Findet sich nichts mehr, ist sie schon zurück — oder ein anderes
-    /// Gerät hat sie geholt.
+    /// Bring a message back from a folder where it sits under an unknown id:
+    /// after a move (IMAP assigns a new UID in the target, which async-imap
+    /// does not hand out) or from "Snoozed". It is found by its Message-ID.
+    /// Repeatable: if nothing is found any more, it is already back — or
+    /// another device fetched it.
     #[serde(rename = "Zurueckholen")]
     MoveBack {
         message_id: String,
@@ -122,10 +119,10 @@ pub enum PendingOperation {
         from_folder_id: String,
         #[serde(rename = "nach_ordner_id")]
         to_folder_id: String,
-        /// \Seen wegnehmen — beim Wecken, damit sie auffällt.
+        /// Remove \Seen — when waking, so that it stands out.
         #[serde(rename = "ungelesen", default)]
         unread: bool,
-        /// Das Schlüsselwort, das wegkommt (`$schlummer-…`).
+        /// The keyword to remove (`$schlummer-…`).
         #[serde(rename = "schluesselwort_weg", default)]
         remove_keyword: Option<String>,
     },
