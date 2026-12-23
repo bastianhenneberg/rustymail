@@ -47,13 +47,13 @@ pub(crate) fn run(
     runtime: &tokio::runtime::Runtime,
 ) -> ExitCode {
     let (Some(file), None) = (args.next(), args.next()) else {
-        eprintln!("Aufruf: rustymail {COMMAND} <datei>");
+        eprintln!("{}", mail_texts::cli_usage(COMMAND));
         return ExitCode::from(2);
     };
     // The file first: if it is no good, the database is not even opened.
     let result = read_form(Path::new(&file)).and_then(|form| {
         let dir = data_dir();
-        println!("Datenverzeichnis: {dir}");
+        println!("{}", mail_texts::cli_data_dir(&dir));
         let core = Core::new(
             CoreConfig { data_dir: dir },
             Arc::new(SystemKeyring),
@@ -68,7 +68,7 @@ pub(crate) fn run(
             ExitCode::SUCCESS
         }
         Err(reason) => {
-            eprintln!("Fehler: {reason}");
+            eprintln!("{}", mail_texts::cli_error(reason));
             ExitCode::FAILURE
         }
     }
@@ -81,12 +81,12 @@ fn read_form(path: &Path) -> Result<Form, String> {
 /// Reads the file if only its owner can read it. The opened file is checked,
 /// not the path: someone could swap it in between.
 pub(crate) fn read_protected(path: &Path) -> Result<String, String> {
-    let mut file = File::open(path)
-        .map_err(|error| format!("{} ist nicht lesbar: {error}", path.display()))?;
+    let mut file =
+        File::open(path).map_err(|error| mail_texts::cli_file_unreadable(path.display(), error))?;
     check_permissions(&file, path)?;
     let mut text = String::new();
     file.read_to_string(&mut text)
-        .map_err(|error| format!("{} ist nicht lesbar: {error}", path.display()))?;
+        .map_err(|error| mail_texts::cli_file_unreadable(path.display(), error))?;
     Ok(text)
 }
 
@@ -96,15 +96,15 @@ fn check_permissions(file: &File, path: &Path) -> Result<(), String> {
 
     let details = file
         .metadata()
-        .map_err(|error| format!("{} ist nicht prüfbar: {error}", path.display()))?;
+        .map_err(|error| mail_texts::cli_file_uncheckable(path.display(), error))?;
     if !details.is_file() {
-        return Err(format!("{} ist keine Datei.", path.display()));
+        return Err(mail_texts::cli_not_a_file(path.display()));
     }
     let permissions = details.permissions().mode() & 0o7777;
     if permissions != 0o600 {
-        return Err(format!(
-            "{} hat die Rechte {permissions:o}, verlangt sind 600 — darin steht ein Passwort.",
-            path.display()
+        return Err(mail_texts::cli_file_permissions(
+            path.display(),
+            format!("{permissions:o}"),
         ));
     }
     Ok(())
@@ -114,7 +114,7 @@ fn check_permissions(file: &File, path: &Path) -> Result<(), String> {
 /// then rather not at all than unchecked.
 #[cfg(not(unix))]
 fn check_permissions(_file: &File, _path: &Path) -> Result<(), String> {
-    Err("Den Befehl gibt es nur unter Linux und macOS.".to_owned())
+    Err(mail_texts::cli_unix_only().to_owned())
 }
 
 /// `key=value` per line; empty lines and lines with `#` do not count.
@@ -131,19 +131,14 @@ pub(crate) fn read_values<'a>(
         }
         let (key, value) = line
             .split_once('=')
-            .ok_or_else(|| format!("Zeile {index}: erwartet ist schluessel=wert."))?;
+            .ok_or_else(|| mail_texts::cli_line_not_key_value(index))?;
         let key = allowed
             .iter()
             .copied()
             .find(|known| *known == key.trim())
-            .ok_or_else(|| {
-                format!(
-                    "Zeile {index}: unbekannter Schlüssel. Es gibt: {}.",
-                    allowed.join(", ")
-                )
-            })?;
+            .ok_or_else(|| mail_texts::cli_line_unknown_key(index, allowed.join(", ")))?;
         if values.insert(key, value).is_some() {
-            return Err(format!("Zeile {index}: „{key}“ steht doppelt da."));
+            return Err(mail_texts::cli_line_duplicate_key(index, key));
         }
     }
     Ok(values)
@@ -157,18 +152,18 @@ fn form_from(text: &str) -> Result<Form, String> {
         .filter(|key| value(key).trim().is_empty())
         .collect();
     if !missing.is_empty() {
-        return Err(format!("In der Datei fehlt: {}.", missing.join(", ")));
+        return Err(mail_texts::cli_file_lacks(missing.join(", ")));
     }
 
     let protocol = match value("protokoll").trim() {
         "imap" => MailProtocol::Imap,
         "jmap" => MailProtocol::Jmap,
-        _ => return Err("protokoll muss imap oder jmap sein.".to_owned()),
+        _ => return Err(mail_texts::cli_protocol_imap_or_jmap().to_owned()),
     };
     let tls_mode = match value("verschluesselung").trim() {
         "" | "tls" => TlsMode::Tls,
         "starttls" => TlsMode::Starttls,
-        _ => return Err("verschluesselung muss tls oder starttls sein.".to_owned()),
+        _ => return Err(mail_texts::cli_encryption_tls_or_starttls().to_owned()),
     };
     // As in the form: choosing STARTTLS suggests 143.
     let port = match (value("port").trim(), protocol, tls_mode) {
@@ -212,9 +207,7 @@ async fn create(core: &Core, form: &Form) -> Result<String, String> {
         .iter()
         .any(|account| account.address.trim().to_lowercase() == searched)
     {
-        return Err(format!(
-            "Das Konto {address} gibt es schon. Nichts geändert."
-        ));
+        return Err(mail_texts::cli_account_exists(&address));
     }
 
     match core.check_draft(draft.clone(), None).await.map_err(text)? {
@@ -222,29 +215,23 @@ async fn create(core: &Core, form: &Form) -> Result<String, String> {
         Health::Degraded { reason }
         | Health::Broken { reason }
         | Health::LoginRequired { reason } => {
-            return Err(format!("{reason} — nichts angelegt."));
+            return Err(mail_texts::cli_nothing_created(reason));
         }
         Health::Unknown => {
-            return Err("Die Verbindung liess sich nicht prüfen — nichts angelegt.".to_owned());
+            return Err(mail_texts::cli_unchecked_nothing_created().to_owned());
         }
     }
 
     let id = core.create_account(draft).await.map_err(text)?;
     // From here on the account exists. What follows are the defaults the
     // form also saves for a new account.
-    let health = set_defaults(core, &id).await.map_err(|error| {
-        format!("Konto {address} ist angelegt ({id}), aber unvollständig: {error}")
-    })?;
+    let health = set_defaults(core, &id)
+        .await
+        .map_err(|error| mail_texts::cli_created_incomplete(&address, &id, error))?;
     if health != Health::Good {
-        return Err(format!(
-            "Konto {address} ist angelegt ({id}), die Verbindung mit dem gespeicherten \
-             Passwort ging danach aber nicht."
-        ));
+        return Err(mail_texts::cli_created_login_failed(&address, &id));
     }
-    Ok(format!(
-        "Verbindung: ok\nKonto angelegt: {address} ({id})\n\
-         Ein laufendes RustyMail zeigt es nach dem nächsten Start."
-    ))
+    Ok(mail_texts::cli_created(&address, &id))
 }
 
 async fn set_defaults(core: &Core, id: &str) -> mail_core::Result<Health> {

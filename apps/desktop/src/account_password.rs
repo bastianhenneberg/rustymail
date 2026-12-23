@@ -30,7 +30,7 @@ pub(crate) fn run(
     runtime: &tokio::runtime::Runtime,
 ) -> ExitCode {
     let (Some(file), None) = (args.next(), args.next()) else {
-        eprintln!("Aufruf: rustymail {COMMAND} <datei>");
+        eprintln!("{}", mail_texts::cli_usage(COMMAND));
         return ExitCode::from(2);
     };
     // The file first: if it is no good, the database is not even opened.
@@ -38,7 +38,7 @@ pub(crate) fn run(
         .and_then(|text| job_from(&text))
         .and_then(|job| {
             let dir = data_dir();
-            println!("Datenverzeichnis: {dir}");
+            println!("{}", mail_texts::cli_data_dir(&dir));
             let core = Core::new(
                 CoreConfig { data_dir: dir },
                 Arc::new(SystemKeyring),
@@ -53,7 +53,7 @@ pub(crate) fn run(
             ExitCode::SUCCESS
         }
         Err(reason) => {
-            eprintln!("Fehler: {reason}");
+            eprintln!("{}", mail_texts::cli_error(reason));
             ExitCode::FAILURE
         }
     }
@@ -68,7 +68,7 @@ fn job_from(text: &str) -> Result<Job, String> {
         .filter(|key| value(key).trim().is_empty())
         .collect();
     if !missing.is_empty() {
-        return Err(format!("In der Datei fehlt: {}.", missing.join(", ")));
+        return Err(mail_texts::cli_file_lacks(missing.join(", ")));
     }
     Ok(Job {
         address: value("adresse").trim().to_owned(),
@@ -93,16 +93,10 @@ async fn set(core: &Core, job: &Job) -> Result<String, String> {
     let id = match (hits.next(), hits.next()) {
         (Some(account), None) => account.id.clone(),
         (None, _) => {
-            return Err(format!(
-                "Ein Konto {} gibt es hier nicht. Nichts geändert.",
-                job.address
-            ));
+            return Err(mail_texts::cli_no_such_account(&job.address));
         }
         (Some(_), Some(_)) => {
-            return Err(format!(
-                "{} gibt es hier mehrfach. Nichts geändert.",
-                job.address
-            ));
+            return Err(mail_texts::cli_account_ambiguous(&job.address));
         }
     };
 
@@ -110,10 +104,7 @@ async fn set(core: &Core, job: &Job) -> Result<String, String> {
     if old_account.connection.provider.is_some()
         || old_account.connection.auth_method != AuthMethod::Password
     {
-        return Err(format!(
-            "{} meldet sich nicht mit einem Passwort an. Nichts geändert.",
-            old_account.address
-        ));
+        return Err(mail_texts::cli_no_password_login(&old_account.address));
     }
 
     let draft = NewAccount {
@@ -129,10 +120,10 @@ async fn set(core: &Core, job: &Job) -> Result<String, String> {
         Health::Degraded { reason }
         | Health::Broken { reason }
         | Health::LoginRequired { reason } => {
-            return Err(format!("{reason} — nichts geändert."));
+            return Err(mail_texts::cli_nothing_changed(reason));
         }
         Health::Unknown => {
-            return Err("Die Verbindung liess sich nicht prüfen — nichts geändert.".to_owned());
+            return Err(mail_texts::cli_unchecked_nothing_changed().to_owned());
         }
     }
 
@@ -150,17 +141,11 @@ async fn set(core: &Core, job: &Job) -> Result<String, String> {
     let health = core
         .check_connection(id.clone())
         .await
-        .map_err(|error| format!("Das neue Passwort ist gespeichert, aber: {error}"))?;
+        .map_err(mail_texts::cli_password_saved_but)?;
     if health != Health::Good {
-        return Err(format!(
-            "Das neue Passwort von {address} ist gespeichert, die Verbindung damit ging \
-             danach aber nicht."
-        ));
+        return Err(mail_texts::cli_password_saved_login_failed(&address));
     }
-    Ok(format!(
-        "Verbindung: ok\nPasswort erneuert: {address} ({id})\n\
-         Ein laufendes RustyMail nimmt es nach dem nächsten Start."
-    ))
+    Ok(mail_texts::cli_password_renewed(&address, &id))
 }
 
 #[cfg(test)]

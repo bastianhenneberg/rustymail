@@ -8,3 +8,6 @@ pub use details_texts::*;
 
 mod shared_texts;
 pub use shared_texts::*;
+
+mod desktop_texts;
+pub use desktop_texts::*;

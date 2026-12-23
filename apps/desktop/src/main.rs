@@ -218,6 +218,14 @@ fn main() -> std::process::ExitCode {
             .init();
     }
 
+    // Before any text: the language of the app and the core alike, from the
+    // system's list of preferred languages (German when it names neither).
+    // The subcommands speak it too.
+    let preferred: Vec<String> = sys_locale::get_locales().collect();
+    mail_core::set_language(mail_core::Language::from_preferred(
+        preferred.iter().map(String::as_str),
+    ));
+
     // The core is tokio code: async-imap, reqwest and the timers expect a
     // tokio runtime. GPUI has its own executor and does not know tokio. So
     // the core runs on its own runtime in the background, and the UI only
@@ -229,7 +237,7 @@ fn main() -> std::process::ExitCode {
     {
         Ok(runtime) => runtime,
         Err(error) => {
-            eprintln!("Keine tokio-Laufzeit: {error}");
+            eprintln!("{}", mail_texts::no_tokio_runtime(error));
             std::process::exit(1);
         }
     };
@@ -552,7 +560,7 @@ impl Keyring for SystemKeyring {
             // "Not there" is not an error: at the first start nothing is there.
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(error) => Err(mail_core::CoreError::Store {
-                reason: format!("Tresor nicht lesbar: {error}"),
+                reason: mail_texts::keyring_unreadable(error),
             }),
         }
     }
@@ -561,7 +569,7 @@ impl Keyring for SystemKeyring {
         entry(&id)?
             .set_password(&secret)
             .map_err(|error| mail_core::CoreError::Store {
-                reason: format!("Tresor nicht beschreibbar: {error}"),
+                reason: mail_texts::keyring_unwritable(error),
             })
     }
 
@@ -569,7 +577,7 @@ impl Keyring for SystemKeyring {
         match entry(&id)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(error) => Err(mail_core::CoreError::Store {
-                reason: format!("Tresoreintrag nicht löschbar: {error}"),
+                reason: mail_texts::keyring_entry_undeletable(error),
             }),
         }
     }
@@ -578,7 +586,7 @@ impl Keyring for SystemKeyring {
 #[cfg(not(windows))]
 fn entry(id: &str) -> mail_core::Result<keyring::Entry> {
     keyring::Entry::new(SERVICE, id).map_err(|error| mail_core::CoreError::Store {
-        reason: format!("kein Tresor erreichbar: {error}"),
+        reason: mail_texts::keyring_unreachable(error),
     })
 }
 

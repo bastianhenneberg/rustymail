@@ -7355,6 +7355,8 @@ dependencies = [
  "keyring",
  "mail-core",
  "mail-html",
+ "mail-texts",
+ "sys-locale",
  "tokio",
  "tracing",
  "tracing-subscriber",

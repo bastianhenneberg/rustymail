@@ -1,0 +1,171 @@
+# Texts only the desktop app shows (`apps/desktop`), and the output of its
+# subcommands `konto-einrichten` and `konto-passwort`. Written by I2 (#11774)
+# from the literals at 327b5e5; German is byte for byte what stood there.
+#
+# What another platform needs as well goes into its own file; I6 moves
+# duplicates to shared.toml.
+
+# ---------------------------------------------------------------- Command line
+
+[cli_usage]
+de = "Aufruf: rustymail {command} <datei>"
+en = "Usage: rustymail {command} <file>"
+note = "{command} is konto-einrichten or konto-passwort; the command names stay German."
+
+[cli_error]
+de = "Fehler: {reason}"
+en = "Error: {reason}"
+
+[cli_data_dir]
+de = "Datenverzeichnis: {dir}"
+en = "Data directory: {dir}"
+
+[cli_file_unreadable]
+de = "{path} ist nicht lesbar: {error}"
+en = "{path} cannot be read: {error}"
+
+[cli_file_uncheckable]
+de = "{path} ist nicht prüfbar: {error}"
+en = "{path} cannot be checked: {error}"
+
+[cli_not_a_file]
+de = "{path} ist keine Datei."
+en = "{path} is not a file."
+
+[cli_file_permissions]
+de = "{path} hat die Rechte {permissions}, verlangt sind 600 — darin steht ein Passwort."
+en = "{path} has the permissions {permissions}, 600 is required — it holds a password."
+note = "{permissions} is octal, e.g. 644."
+
+[cli_unix_only]
+de = "Den Befehl gibt es nur unter Linux und macOS."
+en = "This command exists only on Linux and macOS."
+
+[cli_line_not_key_value]
+de = "Zeile {line:n}: erwartet ist schluessel=wert."
+en = "Line {line:n}: expected key=value."
+
+[cli_line_unknown_key]
+de = "Zeile {line:n}: unbekannter Schlüssel. Es gibt: {keys}."
+en = "Line {line:n}: unknown key. There are: {keys}."
+note = "{keys} are the file's keys (adresse, protokoll …); they stay German."
+
+[cli_line_duplicate_key]
+de = "Zeile {line:n}: „{key}“ steht doppelt da."
+en = "Line {line:n}: “{key}” appears twice."
+
+[cli_file_lacks]
+de = "In der Datei fehlt: {keys}."
+en = "Missing from the file: {keys}."
+
+[cli_protocol_imap_or_jmap]
+de = "protokoll muss imap oder jmap sein."
+en = "protokoll must be imap or jmap."
+note = "protokoll, imap and jmap are a key and its values in the file; they stay."
+
+[cli_encryption_tls_or_starttls]
+de = "verschluesselung muss tls oder starttls sein."
+en = "verschluesselung must be tls or starttls."
+note = "verschluesselung, tls and starttls are a key and its values in the file; they stay."
+
+[cli_account_exists]
+de = "Das Konto {address} gibt es schon. Nichts geändert."
+en = "The account {address} already exists. Nothing changed."
+
+[cli_nothing_created]
+de = "{reason} — nichts angelegt."
+en = "{reason} — nothing created."
+
+[cli_unchecked_nothing_created]
+de = "Die Verbindung liess sich nicht prüfen — nichts angelegt."
+en = "The connection could not be checked — nothing created."
+
+[cli_created_incomplete]
+de = "Konto {address} ist angelegt ({id}), aber unvollständig: {error}"
+en = "Account {address} is created ({id}), but incomplete: {error}"
+
+[cli_created_login_failed]
+de = "Konto {address} ist angelegt ({id}), die Verbindung mit dem gespeicherten Passwort ging danach aber nicht."
+en = "Account {address} is created ({id}), but the connection with the stored password failed afterwards."
+
+[cli_created]
+de = "Verbindung: ok\nKonto angelegt: {address} ({id})\nEin laufendes RustyMail zeigt es nach dem nächsten Start."
+en = "Connection: ok\nAccount created: {address} ({id})\nA running RustyMail shows it after its next start."
+
+[cli_no_such_account]
+de = "Ein Konto {address} gibt es hier nicht. Nichts geändert."
+en = "There is no account {address} here. Nothing changed."
+
+[cli_account_ambiguous]
+de = "{address} gibt es hier mehrfach. Nichts geändert."
+en = "{address} exists more than once here. Nothing changed."
+
+[cli_no_password_login]
+de = "{address} meldet sich nicht mit einem Passwort an. Nichts geändert."
+en = "{address} does not log in with a password. Nothing changed."
+
+[cli_nothing_changed]
+de = "{reason} — nichts geändert."
+en = "{reason} — nothing changed."
+
+[cli_unchecked_nothing_changed]
+de = "Die Verbindung liess sich nicht prüfen — nichts geändert."
+en = "The connection could not be checked — nothing changed."
+
+[cli_password_saved_but]
+de = "Das neue Passwort ist gespeichert, aber: {error}"
+en = "The new password is saved, but: {error}"
+
+[cli_password_renewed]
+de = "Verbindung: ok\nPasswort erneuert: {address} ({id})\nEin laufendes RustyMail nimmt es nach dem nächsten Start."
+en = "Connection: ok\nPassword renewed: {address} ({id})\nA running RustyMail uses it after its next start."
+
+[no_tokio_runtime]
+de = "Keine tokio-Laufzeit: {error}"
+en = "No tokio runtime: {error}"
+
+# ---------------------------------------------------------------- Keyring
+
+[keyring_unreachable]
+de = "kein Tresor erreichbar: {error}"
+en = "no keyring reachable: {error}"
+
+[keyring_unreadable]
+de = "Tresor nicht lesbar: {reason}"
+en = "keyring not readable: {reason}"
+
+[keyring_unwritable]
+de = "Tresor nicht beschreibbar: {reason}"
+en = "keyring not writable: {reason}"
+
+[keyring_entry_undeletable]
+de = "Tresoreintrag nicht löschbar: {reason}"
+en = "keyring entry cannot be deleted: {reason}"
+
+[keyring_header_unreadable]
+de = "Kopf nicht lesbar"
+en = "header not readable"
+
+[keyring_header_without_count]
+de = "Kopf ohne Anzahl"
+en = "header without a count"
+
+[keyring_part_count_unreadable]
+de = "Anzahl der Teile nicht lesbar"
+en = "number of parts not readable"
+
+[keyring_legacy_not_utf16]
+de = "alter Eintrag ist kein UTF-16"
+en = "old entry is not UTF-16"
+
+[keyring_part_missing]
+de = "Teil {position:n} von {count:n} fehlt"
+en = "part {position:n} of {count:n} is missing"
+
+[keyring_secret_not_utf8]
+de = "Geheimnis ist kein UTF-8"
+en = "secret is not UTF-8"
+
+[cli_password_saved_login_failed]
+de = "Das neue Passwort von {address} ist gespeichert, die Verbindung damit ging danach aber nicht."
+en = "The new password of {address} is saved, but the connection with it failed afterwards."
