@@ -1,5 +1,6 @@
 //! Ein Gespräch als Verlauf (#11760): oben die älteste Nachricht, unten die
 //! neueste, verbunden durch eine Linie, die durch die Absenderkreise läuft.
+//! Wer will, dreht das um (#11775, [`TimeOrder`]): oben die neueste.
 //! Wechselt der Tag, steht eine Zeile mit dem Datum auf der Linie; die
 //! Nachrichten tragen dann nur noch die Uhrzeit.
 //!
@@ -9,6 +10,7 @@
 
 use std::collections::HashSet;
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 
 use chrono::{Datelike, Local, NaiveDate, TimeZone};
 use gpui_kit::component::{ActiveTheme, h_flex};
@@ -23,6 +25,53 @@ const LINIE_BREITE: f32 = 2.0;
 /// Höhe der Tageszeile; die Linie hat dort ihren Punkt in der Mitte.
 const TAGESZEILE: f32 = 32.0;
 
+/// Which way a conversation runs from top to bottom (#11775). A choice per
+/// device, like the colour mode: a small file next to the database, no
+/// migration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum TimeOrder {
+    /// The oldest message on top, the newest at the bottom — as before.
+    #[default]
+    OldestFirst,
+    /// The newest message on top.
+    NewestFirst,
+}
+
+impl TimeOrder {
+    /// The choices as the settings show them.
+    pub(crate) const ALL: [(TimeOrder, &'static str); 2] = [
+        (TimeOrder::OldestFirst, "Älteste zuerst"),
+        (TimeOrder::NewestFirst, "Neueste zuerst"),
+    ];
+
+    pub(crate) fn file(data_dir: &str) -> PathBuf {
+        Path::new(data_dir).join("time_order")
+    }
+
+    /// No file (first start) or anything unreadable means the default.
+    pub(crate) fn read_from(target: &Path) -> Self {
+        match std::fs::read_to_string(target).as_deref().map(str::trim) {
+            Ok("newest-first") => TimeOrder::NewestFirst,
+            _ => TimeOrder::OldestFirst,
+        }
+    }
+
+    /// Through a temporary file, like `mailschrift::speichern_in`: if
+    /// writing breaks off, the old choice stays instead of half a new one.
+    pub(crate) fn save_to(self, target: &Path) -> std::io::Result<()> {
+        if let Some(dir) = target.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let word = match self {
+            TimeOrder::OldestFirst => "oldest-first",
+            TimeOrder::NewestFirst => "newest-first",
+        };
+        let temporary = target.with_extension("new");
+        std::fs::write(&temporary, format!("{word}\n"))?;
+        std::fs::rename(temporary, target)
+    }
+}
+
 /// Ein Glied des Verlaufs, von oben nach unten.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Glied {
@@ -35,21 +84,33 @@ pub(crate) enum Glied {
 }
 
 /// Die Glieder, wie sie untereinander stehen. `gebuendelt` ist der Bereich,
-/// den `buendel` zusammenfasst, oder `None`.
+/// den `buendel` zusammenfasst, oder `None`. `order` says which way they
+/// run: newest first walks the messages backwards, so a day line still
+/// stands above its day (now above its newest message) and the bundle of
+/// older messages ends up below the newer ones.
 pub(crate) fn glieder(
     nachrichten: &[NachrichtAnsicht],
     gebuendelt: Option<Range<usize>>,
+    order: TimeOrder,
 ) -> Vec<Glied> {
     let mut glieder = Vec::with_capacity(nachrichten.len() + 4);
     let mut letzter_tag: Option<NaiveDate> = None;
-    for (stelle, nachricht) in nachrichten.iter().enumerate() {
+    let in_order: Box<dyn Iterator<Item = (usize, &NachrichtAnsicht)>> = match order {
+        TimeOrder::OldestFirst => Box::new(nachrichten.iter().enumerate()),
+        TimeOrder::NewestFirst => Box::new(nachrichten.iter().enumerate().rev()),
+    };
+    for (stelle, nachricht) in in_order {
         if let Some(bereich) = &gebuendelt
             && bereich.contains(&stelle)
         {
-            // Das Bündel steht an der Stelle seiner ersten Nachricht. Den
-            // Tag der letzten darin merken: Nach dem Bündel beginnt nur
-            // dann ein neuer, wenn er wirklich wechselt.
-            if stelle == bereich.start {
+            // Das Bündel steht an der Stelle der Nachricht darin, die zuerst
+            // drankommt. Den Tag der letzten darin merken: Nach dem Bündel
+            // beginnt nur dann ein neuer, wenn er wirklich wechselt.
+            let first_shown = match order {
+                TimeOrder::OldestFirst => bereich.start,
+                TimeOrder::NewestFirst => bereich.end - 1,
+            };
+            if stelle == first_shown {
                 glieder.push(Glied::Buendel(bereich.clone()));
             }
             letzter_tag = tag(nachricht.gesendet_am).or(letzter_tag);
@@ -92,14 +153,24 @@ pub(crate) fn offen_beim_oeffnen(
 /// Wohin die Ansicht beim Öffnen rollt (Stelle in `glieder`): zur ersten
 /// ungelesenen Nachricht, sonst zur neuesten — dort, wo man weiterliest.
 /// Steht direkt darüber ihr Tag, zu dem, damit das Datum mit im Bild ist.
+///
+/// "First" in the order shown: with the newest on top that is the topmost
+/// unread one, so nothing unread sits above the place the view rolls to.
 pub(crate) fn bildlaufziel(nachrichten: &[NachrichtAnsicht], glieder: &[Glied]) -> Option<usize> {
-    let ziel = nachrichten
+    let card = |glied: &Glied| match glied {
+        Glied::Karte(stelle) => Some(*stelle),
+        _ => None,
+    };
+    let unread = glieder
         .iter()
-        .position(|nachricht| nachricht.ungelesen)
-        .or_else(|| nachrichten.len().checked_sub(1))?;
-    let stelle = glieder
-        .iter()
-        .position(|glied| *glied == Glied::Karte(ziel))?;
+        .position(|glied| card(glied).is_some_and(|stelle| nachrichten[stelle].ungelesen));
+    let newest = || {
+        let newest = nachrichten.len().checked_sub(1)?;
+        glieder
+            .iter()
+            .position(|glied| *glied == Glied::Karte(newest))
+    };
+    let stelle = unread.or_else(newest)?;
     Some(match stelle.checked_sub(1).map(|davor| &glieder[davor]) {
         Some(Glied::Tag(_)) => stelle - 1,
         _ => stelle,
@@ -286,7 +357,7 @@ mod tests {
             nachricht("3", am(21, 12), false),
         ];
         assert_eq!(
-            glieder(&faden, None),
+            glieder(&faden, None, TimeOrder::OldestFirst),
             [
                 Glied::Tag(am(20, 12)),
                 Glied::Karte(0),
@@ -309,7 +380,7 @@ mod tests {
             nachricht("5", am(21, 12), false),
         ];
         assert_eq!(
-            glieder(&faden, Some(1..3)),
+            glieder(&faden, Some(1..3), TimeOrder::OldestFirst),
             [
                 Glied::Tag(am(18, 12)),
                 Glied::Karte(0),
@@ -327,7 +398,7 @@ mod tests {
         let faden: Vec<_> = (0u32..6)
             .map(|stelle| nachricht(&stelle.to_string(), am(15 + stelle, 12), false))
             .collect();
-        let karten: Vec<usize> = glieder(&faden, None)
+        let karten: Vec<usize> = glieder(&faden, None, TimeOrder::OldestFirst)
             .into_iter()
             .filter_map(|glied| match glied {
                 Glied::Karte(stelle) => Some(stelle),
@@ -373,7 +444,7 @@ mod tests {
             nachricht("2", am(20, 12), true),
             nachricht("3", am(20, 13), true),
         ];
-        let glieder = glieder(&faden, None);
+        let glieder = glieder(&faden, None, TimeOrder::OldestFirst);
         // Tag 19 · 1 · Tag 20 · 2 · 3
         assert_eq!(bildlaufziel(&faden, &glieder), Some(2));
     }
@@ -385,10 +456,135 @@ mod tests {
             nachricht("2", am(20, 13), false),
             nachricht("3", am(20, 14), false),
         ];
-        let glieder = glieder(&faden, None);
+        let glieder = glieder(&faden, None, TimeOrder::OldestFirst);
         // Am selben Tag steht kein Tag direkt darüber: die Karte selbst.
         assert_eq!(bildlaufziel(&faden, &glieder), Some(3));
         assert_eq!(bildlaufziel(&[], &[]), None);
+    }
+
+    /// Newest first: the cards run backwards, and each day line stands
+    /// above its day — above that day's newest message.
+    #[test]
+    fn newest_first_reverses_cards_and_keeps_day_lines_above_their_day() {
+        let faden = [
+            nachricht("1", am(20, 12), false),
+            nachricht("2", am(20, 13), false),
+            nachricht("3", am(21, 12), false),
+            nachricht("4", am(22, 12), false),
+            nachricht("5", am(22, 13), false),
+        ];
+        assert_eq!(
+            glieder(&faden, None, TimeOrder::NewestFirst),
+            [
+                Glied::Tag(am(22, 13)),
+                Glied::Karte(4),
+                Glied::Karte(3),
+                Glied::Tag(am(21, 12)),
+                Glied::Karte(2),
+                Glied::Tag(am(20, 13)),
+                Glied::Karte(1),
+                Glied::Karte(0),
+            ]
+        );
+    }
+
+    /// Both directions show the same messages and the same days, only
+    /// mirrored: the cards in exactly reverse order, one day line per day.
+    #[test]
+    fn both_orders_show_the_same_cards_and_days_mirrored() {
+        let faden: Vec<_> = [(18, 9), (18, 15), (19, 10), (20, 8), (20, 11), (20, 17)]
+            .iter()
+            .enumerate()
+            .map(|(stelle, (tag, stunde))| nachricht(&stelle.to_string(), am(*tag, *stunde), false))
+            .collect();
+        let cards = |order| -> Vec<usize> {
+            glieder(&faden, None, order)
+                .into_iter()
+                .filter_map(|glied| match glied {
+                    Glied::Karte(stelle) => Some(stelle),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut reversed = cards(TimeOrder::OldestFirst);
+        reversed.reverse();
+        assert_eq!(cards(TimeOrder::NewestFirst), reversed);
+        let days = |order| {
+            glieder(&faden, None, order)
+                .into_iter()
+                .filter(|glied| matches!(glied, Glied::Tag(_)))
+                .count()
+        };
+        assert_eq!(days(TimeOrder::OldestFirst), 3);
+        assert_eq!(days(TimeOrder::NewestFirst), 3);
+    }
+
+    /// Newest first, the bundle of older messages stands below the newer
+    /// ones — at the place of its newest message — and still swallows the
+    /// days inside it.
+    #[test]
+    fn newest_first_puts_the_bundle_below() {
+        let faden = [
+            nachricht("1", am(18, 12), false),
+            nachricht("2", am(19, 12), false),
+            nachricht("3", am(20, 12), false),
+            nachricht("4", am(20, 13), false),
+            nachricht("5", am(21, 12), false),
+        ];
+        assert_eq!(
+            glieder(&faden, Some(1..3), TimeOrder::NewestFirst),
+            [
+                Glied::Tag(am(21, 12)),
+                Glied::Karte(4),
+                Glied::Tag(am(20, 13)),
+                Glied::Karte(3),
+                Glied::Buendel(1..3),
+                Glied::Tag(am(18, 12)),
+                Glied::Karte(0),
+            ]
+        );
+    }
+
+    /// Newest first, the view rolls to the topmost unread message (the
+    /// newest unread one), together with its day line.
+    #[test]
+    fn newest_first_rolls_to_the_topmost_unread_with_its_day() {
+        let faden = [
+            nachricht("1", am(19, 12), false),
+            nachricht("2", am(20, 12), true),
+            nachricht("3", am(20, 13), true),
+            nachricht("4", am(21, 12), false),
+        ];
+        let glieder = glieder(&faden, None, TimeOrder::NewestFirst);
+        // Tag 21 · 4 · Tag 20 · 3 · 2 · Tag 19 · 1
+        assert_eq!(bildlaufziel(&faden, &glieder), Some(2));
+    }
+
+    /// Without unread messages the newest is the target — newest first,
+    /// that is the very top, day line included.
+    #[test]
+    fn newest_first_without_unread_rolls_to_the_top() {
+        let faden = [
+            nachricht("1", am(19, 12), false),
+            nachricht("2", am(20, 12), false),
+        ];
+        let glieder = glieder(&faden, None, TimeOrder::NewestFirst);
+        assert_eq!(bildlaufziel(&faden, &glieder), Some(0));
+    }
+
+    #[test]
+    fn time_order_survives_saving_and_reading() {
+        let dir = std::env::temp_dir().join(format!("rustymail-time-order-{}", std::process::id()));
+        let target = TimeOrder::file(dir.join("deep").to_str().expect("path"));
+        assert_eq!(TimeOrder::read_from(&target), TimeOrder::OldestFirst);
+        for order in [TimeOrder::NewestFirst, TimeOrder::OldestFirst] {
+            order.save_to(&target).expect("save");
+            assert_eq!(TimeOrder::read_from(&target), order);
+        }
+        assert!(!target.with_extension("new").exists());
+        std::fs::write(&target, "sideways\n").expect("write");
+        assert_eq!(TimeOrder::read_from(&target), TimeOrder::OldestFirst);
+        std::fs::remove_dir_all(&dir).expect("clean up");
     }
 
     #[test]
