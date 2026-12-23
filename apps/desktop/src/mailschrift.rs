@@ -13,7 +13,7 @@ use gpui_kit::component::IndexPath;
 use gpui_kit::component::searchable_list::SearchableVec;
 use gpui_kit::component::select::SelectState;
 use gpui_kit::{App, AppContext, Entity, SharedString, Window};
-use mail_html::{GenericFamily, DefaultFont};
+use mail_html::{DefaultFont, GenericFamily};
 
 /// Der erste Eintrag der Schriftauswahl: keine bestimmte Schrift.
 pub(crate) const SYSTEMSTANDARD: &str = "Systemstandard";
@@ -40,7 +40,10 @@ pub(crate) fn lesen_aus(ziel: &Path) -> DefaultFont {
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .map(str::to_owned);
-    DefaultFont { generic_family: gattung, font: schrift }
+    DefaultFont {
+        generic_family: gattung,
+        font: schrift,
+    }
 }
 
 /// Schreibt über eine Zwischendatei: Bricht das Schreiben ab, bleibt die

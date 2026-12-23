@@ -2565,9 +2565,7 @@ impl Postfach {
                 match liste {
                     // Während des Abgleichs wurde gefiltert, sortiert oder
                     // weitergeblättert.
-                    Ok(_)
-                        if !dies.anfrage_gilt(&angefragt) || dies.anfrage_zu_kurz(&angefragt) =>
-                    {
+                    Ok(_) if !dies.anfrage_gilt(&angefragt) || dies.anfrage_zu_kurz(&angefragt) => {
                         dies.liste_nachladen(window, cx)
                     }
                     Ok(liste) => {
@@ -3945,12 +3943,16 @@ impl Render for Postfach {
             .on_action(
                 cx.listener(|dies, _: &Rueckgaengig, window, cx| dies.rueckgaengig(window, cx)),
             )
-            .on_action(cx.listener(|dies, _: &multi_select::DeleteThreads, window, cx| {
-                dies.delete_threads(window, cx)
-            }))
-            .on_action(cx.listener(|dies, _: &multi_select::SelectAllThreads, _window, cx| {
-                dies.select_all_threads(cx)
-            }))
+            .on_action(
+                cx.listener(|dies, _: &multi_select::DeleteThreads, window, cx| {
+                    dies.delete_threads(window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|dies, _: &multi_select::SelectAllThreads, _window, cx| {
+                    dies.select_all_threads(cx)
+                }),
+            )
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             // Die Einstellungen haben ihre eigene Navigation (#11742).
@@ -4960,14 +4962,8 @@ impl Postfach {
                             }
                             verlauf::TimeOrder::NewestFirst => nummer == zuletzt,
                         };
-                        self.karte_offen(
-                            *stelle,
-                            nachricht,
-                            ist_letzte,
-                            (oben, unten),
-                            cx,
-                        )
-                        .into_any_element()
+                        self.karte_offen(*stelle, nachricht, ist_letzte, (oben, unten), cx)
+                            .into_any_element()
                     } else {
                         verlauf::schiene(
                             self.karte_zu(*stelle, nachricht, cx),

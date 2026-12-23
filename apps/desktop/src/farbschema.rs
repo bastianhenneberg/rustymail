@@ -290,7 +290,9 @@ mod tests {
                     let grund = schlechtester(t.background);
                     let zeiger = schlechtester(t.list_hover);
                     let aktiv = schlechtester(t.background.blend(t.list_active));
-                    println!("{name} {modus:?}: Grund {grund:.2}, Zeiger {zeiger:.2}, gewählt {aktiv:.2}");
+                    println!(
+                        "{name} {modus:?}: Grund {grund:.2}, Zeiger {zeiger:.2}, gewählt {aktiv:.2}"
+                    );
                     assert!(grund >= 3.0, "{name} {modus:?}: {grund:.2}");
                 }
             }

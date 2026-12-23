@@ -78,7 +78,11 @@ impl Postfach {
         });
         let empfang = self.zeichner.select(
             nachricht_id.clone(),
-            mail_html::SelectionStep::Start { x, y, clicks: klicks },
+            mail_html::SelectionStep::Start {
+                x,
+                y,
+                clicks: klicks,
+            },
         );
         self.auswahl_auffrischen(nachricht_id, empfang, window, cx);
     }
@@ -142,7 +146,12 @@ impl Postfach {
         .detach();
     }
 
-    fn zeiger_setzen(&mut self, nachricht_id: &str, ort: mail_html::HitTarget, cx: &mut Context<Self>) {
+    fn zeiger_setzen(
+        &mut self,
+        nachricht_id: &str,
+        ort: mail_html::HitTarget,
+        cx: &mut Context<Self>,
+    ) {
         let Some(original) = self.originale.get_mut(nachricht_id) else {
             return;
         };
