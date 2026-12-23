@@ -11,11 +11,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -25,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.rustymail.app.ui.Absenderkreis
@@ -96,13 +99,7 @@ private fun Kopf(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        if (zeile.anzahl > 1u) {
-            Text(
-                " ${zeile.anzahl}",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        if (zeile.anzahl > 1u) CountBadge(zeile.anzahl)
         Spacer(Modifier.width(8.dp))
         Text(
             kurzeZeit(zeile.letzteNachrichtAm),
@@ -177,3 +174,32 @@ private fun Weckzeit(bis: Long) {
         )
     }
 }
+
+/**
+ * How many messages a conversation has, right behind the names (#11776, as the
+ * desktop's #11760): a small box on the secondary container, so it reads as a
+ * count at a glance and not as part of a name. The core includes one's own
+ * replies from „Gesendet“, as many as the conversation shows.
+ */
+@Composable
+private fun CountBadge(count: UInt) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        shape = MaterialTheme.shapes.extraSmall,
+        modifier =
+            Modifier
+                .padding(start = 6.dp)
+                .semantics { contentDescription = "$count Nachrichten" },
+    ) {
+        Text(
+            count.toString(),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.widthIn(min = BADGE_MIN).padding(horizontal = 5.dp),
+        )
+    }
+}
+
+private val BADGE_MIN = 18.dp
