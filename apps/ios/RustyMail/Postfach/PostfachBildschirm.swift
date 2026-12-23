@@ -36,12 +36,21 @@ struct PostfachBildschirm: View {
                 }
             }
             ForEach(modell.zeilen, id: \.threadId) { zeile in
-                Button {
-                    oeffnen(zeile)
-                } label: {
-                    Zeile(zeile: zeile, entwurf: modell.istEntwuerfe)
+                Group {
+                    // While choosing, the row is no button: a button takes the tap
+                    // the list needs to choose it.
+                    if editing {
+                        Zeile(zeile: zeile, entwurf: modell.istEntwuerfe)
+                    } else {
+                        Button {
+                            oeffnen(zeile)
+                        } label: {
+                            Zeile(zeile: zeile, entwurf: modell.istEntwuerfe)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
-                .buttonStyle(.plain)
+                .tag(zeile.threadId)
                 // Der Punkt steht links im Rand, der Kreis dort, wo sonst der Text begänne.
                 .listRowInsets(EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 16))
                 .durchsichtigeZeile(farben.grund)
@@ -288,9 +297,7 @@ struct PostfachBildschirm: View {
     }
 
     private func oeffnen(_ zeile: ThreadZeile) {
-        guard let ordnerId = modell.ordnerId else { return }
-        // While selecting, a tap chooses; the list does that itself.
-        if editing { return }
+        guard let ordnerId = modell.ordnerId, !editing else { return }
         if modell.istEntwuerfe {
             app.schreiben = .entwurf(ordnerId: ordnerId, schluessel: zeile.threadId)
         } else {
