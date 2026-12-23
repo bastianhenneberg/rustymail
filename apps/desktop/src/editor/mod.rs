@@ -1155,6 +1155,19 @@ impl Schreibfeld {
         self.bewegen_senkrecht(ziel, false, cx);
     }
 
+    /// A wheel or touchpad scroll over the text stays here when the text has
+    /// room to scroll (#1978). GPUI hands the event on to every scroll area
+    /// below the pointer: without this the settings page or the compose
+    /// form scrolled along and pulled the editor away under the pointer.
+    /// This listener runs after the editor's own scrolling, so stopping
+    /// here only stops the areas around it.
+    fn keep_scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let delta = event.delta.pixel_delta(window.line_height());
+        if keeps_scroll(delta, self.scroll.max_offset()) {
+            cx.stop_propagation();
+        }
+    }
+
     fn seitenzeilen(&self) -> f32 {
         let hoehe = self.scroll.bounds().size.height;
         (hoehe / px(NORMAL * 1.5)).max(1.0) - 1.0
@@ -1638,6 +1651,7 @@ impl Render for Schreibfeld {
                     .w_full()
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
+                    .on_scroll(cx.listener(Self::keep_scroll))
                     .track_focus(&self.fokus)
                     // Die Tasten gelten nur hier, nicht im Verweisfeld darüber:
                     // Enter dort darf keinen Absatz in den Text setzen.
@@ -1695,6 +1709,16 @@ impl Render for Schreibfeld {
                     )),
             )
     }
+}
+
+/// Whether a scroll by `delta` belongs to the editor and not to the areas
+/// around it: the text overflows (`max_offset` of its scroll handle) and the
+/// gesture moves mostly vertically. Like the text areas of gpui-kit, text
+/// with room to scroll keeps the scroll even at its end, so reaching the
+/// end does not start moving the page; a gesture's start or end (no delta)
+/// stays too. Text that fits leaves every scroll to the page.
+fn keeps_scroll(delta: Point<Pixels>, max_offset: Point<Pixels>) -> bool {
+    max_offset.y > px(0.0) && delta.y.abs() >= delta.x.abs()
 }
 
 /// Der Absatz als Knoten für gpui-base, mit der Blocknummer als Schlüssel.
