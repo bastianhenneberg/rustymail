@@ -67,9 +67,12 @@ impl Element for Surface {
     ) -> Prepared {
         let selection_color = cx.theme().selection;
         let mark_color = cx.theme().caret;
+        let gap_color = cx.theme().warning.opacity(0.35);
         let (decoration, preserved_selection) = {
             let field = self.field.read(cx);
-            selection_as_decoration(field, selection_color)
+            let (mut decoration, preserved) = selection_as_decoration(field, selection_color);
+            field.mark_gaps(gap_color, &mut decoration);
+            (decoration, preserved)
         };
         let (_, paginate) = collect_leaf_geometry(decoration, || kind.prepaint(window, cx));
         let field = self.field.read(cx);
@@ -169,7 +172,7 @@ impl Element for Surface {
 
 /// Highlights per paragraph (keyed by the leaf), as `collect_leaf_geometry`
 /// takes them.
-type Decoration = HashMap<u64, Vec<(Range<usize>, Hsla)>>;
+pub(super) type Decoration = HashMap<u64, Vec<(Range<usize>, Hsla)>>;
 
 /// The selection as ranges per paragraph for `collect_leaf_geometry`, plus the
 /// fully selected preserved blocks (the surface paints those itself).

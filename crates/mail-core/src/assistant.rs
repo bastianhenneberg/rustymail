@@ -1,6 +1,6 @@
 //! The mailbox assistant in the core: setting, key, consent per
-//! account and the three actions (summarize, suggest a reply, suggest a
-//! folder).
+//! account and the actions: summarize, suggest a reply, suggest a folder, and
+//! for the human's own text proofread and rephrase.
 //!
 //! The app asks the model itself (Bastian, 2026-12-22). What goes out is
 //! built and validated by `mail-assistant`; who is asked sits behind the
@@ -172,6 +172,29 @@ pub enum AssistantAction {
     Summarize,
     Reply,
     Folder,
+}
+
+/// The direction of a rephrasing. A fixed list, no free field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+pub enum Tone {
+    Shorter,
+    Friendlier,
+    MoreFormal,
+    MoreCasual,
+    Clearer,
+}
+
+impl From<Tone> for mail_assistant::Tone {
+    fn from(tone: Tone) -> Self {
+        match tone {
+            Tone::Shorter => Self::Shorter,
+            Tone::Friendlier => Self::Friendlier,
+            Tone::MoreFormal => Self::MoreFormal,
+            Tone::MoreCasual => Self::MoreCasual,
+            Tone::Clearer => Self::Clearer,
+        }
+    }
 }
 
 /// A folder where the thread belongs in the model's view. It
@@ -749,6 +772,32 @@ impl Core {
         }
     }
 
+    /// Corrects spelling, grammar and punctuation of the human's own text.
+    /// Only `text` goes out, no mail. The result has exactly the lines of
+    /// `text`, blank ones included, so every line can go back to its place.
+    /// Changes nothing itself.
+    pub async fn assistant_proofread(
+        &self,
+        account_id: String,
+        text: String,
+    ) -> Result<String, AssistantError> {
+        self.assistant_own_text(&account_id, Action::Proofread { text })
+            .await
+    }
+
+    /// Puts the human's own text into other words. Otherwise like
+    /// [`Self::assistant_proofread`].
+    pub async fn assistant_rephrase(
+        &self,
+        account_id: String,
+        text: String,
+        tone: Tone,
+    ) -> Result<String, AssistantError> {
+        let tone = tone.into();
+        self.assistant_own_text(&account_id, Action::Rephrase { text, tone })
+            .await
+    }
+
     /// The state of the actions for a thread, without triggering anything.
     pub fn assistant_state(
         &self,
@@ -880,6 +929,36 @@ impl Core {
         }
     }
 
+    /// The chosen source, if this account may use it. The only way from an
+    /// action to a source.
+    fn permitted_source(&self, account_id: &str) -> Result<Arc<dyn Source>, AssistantError> {
+        let setting = self.assistant_setting()?;
+        if setting == AssistantSource::Off {
+            return Err(AssistantError::Off);
+        }
+        if self.assistant_consent(account_id.to_owned())?.is_none() {
+            return Err(AssistantError::NoConsent {
+                account_id: account_id.to_owned(),
+            });
+        }
+        self.assistant_source(&setting)
+    }
+
+    /// Proofread and rephrase. No entry in the ledger: the text belongs to an
+    /// open compose window, not to a thread, and only the window knows it.
+    async fn assistant_own_text(
+        &self,
+        account_id: &str,
+        action: Action,
+    ) -> Result<String, AssistantError> {
+        let source = self.permitted_source(account_id)?;
+        let kind = action.kind();
+        tracing::debug!(?kind, "Assistant starting");
+        let result = source.run(&action, &MailContent::default()).await;
+        tracing::debug!(?kind, succeeded = result.is_ok(), "Assistant done");
+        Ok(result?.lines.unwrap_or_default().join("\n"))
+    }
+
     async fn assistant_action(
         &self,
         folder_id: &str,
@@ -891,14 +970,7 @@ impl Core {
 
         // Permissions first, then everything else: without a source or without
         // consent not even the thread is put together.
-        let setting = self.assistant_setting()?;
-        if setting == AssistantSource::Off {
-            return Err(AssistantError::Off);
-        }
-        if self.assistant_consent(account_id.clone())?.is_none() {
-            return Err(AssistantError::NoConsent { account_id });
-        }
-        let source = self.assistant_source(&setting)?;
+        let source = self.permitted_source(&account_id)?;
 
         let run = Run::begin(
             &self.assistant_ledger,

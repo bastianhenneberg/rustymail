@@ -20,7 +20,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use mail_assistant::{Action, MailContent, Suggestion};
+use mail_assistant::{Action, ActionKind, MailContent, Suggestion};
 use reqwest::Url;
 use reqwest::header::CONTENT_TYPE;
 use serde::Deserialize;
@@ -242,7 +242,7 @@ impl Ollama {
 impl Source for Ollama {
     async fn run(&self, action: &Action, mail: &MailContent) -> Result<Suggestion, AssistantError> {
         let request = prepare(action, mail)?;
-        let payload = json!({
+        let mut payload = json!({
             "model": self.model,
             "messages": [
                 { "role": "system", "content": request.system },
@@ -251,6 +251,15 @@ impl Source for Ollama {
             "format": request.schema,
             "stream": false,
         });
+        // Own text comes back line by line; thinking first makes one wait ten
+        // times as long for the same corrections (qwen3:8b, 23.12.2026).
+        // Models that cannot think accept the switch (gemma3:12b, same day).
+        if matches!(
+            action.kind(),
+            ActionKind::Proofread | ActionKind::Rephrase
+        ) {
+            payload["think"] = json!(false);
+        }
         tracing::debug!(model = %self.model, kind = ?action.kind(), "Request to Ollama");
         let response = self
             .client

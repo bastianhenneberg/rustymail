@@ -1,0 +1,4 @@
+Auftrag: Korrigiere Rechtschreibung, Grammatik und Zeichensetzung.
+
+- Ändere nur, was falsch ist. Wortwahl, Stil, Ton und Satzbau bleiben, auch wenn du es anders schreiben würdest.
+- Ist nichts falsch, gib den Text unverändert zurück.

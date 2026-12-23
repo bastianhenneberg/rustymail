@@ -226,7 +226,7 @@ pub fn asking_ollama_models_in(language: Language) -> &'static str {
     }
 }
 
-/// Für welche Konten der Assistent Mails lesen darf. Er liest nur, wenn du in einem Gespräch „Zusammenfassen“ drückst.
+/// Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“ oder „Antwort vorschlagen“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“.
 pub fn assistant_accounts_hint() -> &'static str {
     assistant_accounts_hint_in(crate::language())
 }
@@ -234,8 +234,8 @@ pub fn assistant_accounts_hint() -> &'static str {
 /// [`assistant_accounts_hint`] in a given language.
 pub fn assistant_accounts_hint_in(language: Language) -> &'static str {
     match language {
-        Language::German => "Für welche Konten der Assistent Mails lesen darf. Er liest nur, wenn du in einem Gespräch „Zusammenfassen“ drückst.",
-        Language::English => "Which accounts the assistant may read mails of. It only reads when you press “Summarize” in a conversation.",
+        Language::German => "Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“ oder „Antwort vorschlagen“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“.",
+        Language::English => "Which accounts the assistant may work for. It reads a conversation only when you press “Summarize” or “Suggest reply”, and your own draft text only with “Proofread” and “Rephrase”.",
     }
 }
 
@@ -252,7 +252,7 @@ pub fn assistant_not_enabled_nothing_sent_in(language: Language) -> &'static str
     }
 }
 
-/// Fasst ein Gespräch auf Knopfdruck zusammen. Gilt für dieses Gerät; welche Konten er lesen darf, steht unten.
+/// Fasst Gespräche zusammen, schlägt Antworten vor, prüft die Rechtschreibung und formuliert um. Alles nur auf Knopfdruck. Gilt für dieses Gerät; welche Konten er lesen darf, steht unten.
 pub fn assistant_page_hint() -> &'static str {
     assistant_page_hint_in(crate::language())
 }
@@ -260,8 +260,60 @@ pub fn assistant_page_hint() -> &'static str {
 /// [`assistant_page_hint`] in a given language.
 pub fn assistant_page_hint_in(language: Language) -> &'static str {
     match language {
-        Language::German => "Fasst ein Gespräch auf Knopfdruck zusammen. Gilt für dieses Gerät; welche Konten er lesen darf, steht unten.",
-        Language::English => "Summarizes a conversation at the press of a button. Applies to this device; which accounts it may read is below.",
+        Language::German => "Fasst Gespräche zusammen, schlägt Antworten vor, prüft die Rechtschreibung und formuliert um. Alles nur auf Knopfdruck. Gilt für dieses Gerät; welche Konten er lesen darf, steht unten.",
+        Language::English => "Summarizes conversations, suggests replies, proofreads and rephrases. All only at the press of a button. Applies to this device; which accounts it may read is below.",
+    }
+}
+
+/// An Anthropic (USA) geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen und beim Antwortvorschlag das Gespräch, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.
+pub fn assistant_target_anthropic() -> &'static str {
+    assistant_target_anthropic_in(crate::language())
+}
+
+/// [`assistant_target_anthropic`] in a given language.
+pub fn assistant_target_anthropic_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "An Anthropic (USA) geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen und beim Antwortvorschlag das Gespräch, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.",
+        Language::English => "Anthropic (USA) receives only what you have processed at the press of a button: the conversation when summarizing and suggesting a reply, your own draft text when proofreading and rephrasing.",
+    }
+}
+
+/// Alles bleibt auf diesem Rechner (Ollama unter {address}). Gelesen wird nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen und beim Antwortvorschlag das Gespräch, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.
+pub fn assistant_target_ollama_here(address: impl std::fmt::Display) -> String {
+    assistant_target_ollama_here_in(crate::language(), address)
+}
+
+/// [`assistant_target_ollama_here`] in a given language.
+pub fn assistant_target_ollama_here_in(language: Language, address: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("Alles bleibt auf diesem Rechner (Ollama unter {address}). Gelesen wird nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen und beim Antwortvorschlag das Gespräch, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.", address = address),
+        Language::English => format!("Everything stays on this computer (Ollama at {address}). It reads only what you have processed at the press of a button: the conversation when summarizing and suggesting a reply, your own draft text when proofreading and rephrasing.", address = address),
+    }
+}
+
+/// An das Ollama unter {address} geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen und beim Antwortvorschlag das Gespräch, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.
+pub fn assistant_target_ollama_remote(address: impl std::fmt::Display) -> String {
+    assistant_target_ollama_remote_in(crate::language(), address)
+}
+
+/// [`assistant_target_ollama_remote`] in a given language.
+pub fn assistant_target_ollama_remote_in(language: Language, address: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("An das Ollama unter {address} geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen und beim Antwortvorschlag das Gespräch, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.", address = address),
+        Language::English => format!("The Ollama at {address} receives only what you have processed at the press of a button: the conversation when summarizing and suggesting a reply, your own draft text when proofreading and rephrasing.", address = address),
+    }
+}
+
+/// Über dein installiertes claude geht an Anthropic (USA) nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen und beim Antwortvorschlag das Gespräch, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext. Abgerechnet wird über dein Abo.
+pub fn assistant_target_subscription() -> &'static str {
+    assistant_target_subscription_in(crate::language())
+}
+
+/// [`assistant_target_subscription`] in a given language.
+pub fn assistant_target_subscription_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Über dein installiertes claude geht an Anthropic (USA) nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen und beim Antwortvorschlag das Gespräch, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext. Abgerechnet wird über dein Abo.",
+        Language::English => "Through your installed claude, Anthropic (USA) receives only what you have processed at the press of a button: the conversation when summarizing and suggesting a reply, your own draft text when proofreading and rephrasing. It is billed through your subscription.",
     }
 }
 
@@ -1467,6 +1519,21 @@ pub fn folders_of_in(language: Language, account: impl std::fmt::Display) -> Str
     }
 }
 
+/// An {count} Stelle geht Formatierung verloren. / An {count} Stellen geht Formatierung verloren.
+pub fn formatting_lost(count: u64) -> String {
+    formatting_lost_in(crate::language(), count)
+}
+
+/// [`formatting_lost`] in a given language.
+pub fn formatting_lost_in(language: Language, count: u64) -> String {
+    match (language, count == 1) {
+        (Language::German, true) => format!("An {count} Stelle geht Formatierung verloren.", count = count),
+        (Language::German, false) => format!("An {count} Stellen geht Formatierung verloren.", count = count),
+        (Language::English, true) => format!("Formatting is lost in {count} place.", count = count),
+        (Language::English, false) => format!("Formatting is lost in {count} places.", count = count),
+    }
+}
+
 /// Gefunden: {path}
 pub fn found_at(path: impl std::fmt::Display) -> String {
     found_at_in(crate::language(), path)
@@ -1490,6 +1557,21 @@ pub fn from_label_in(language: Language) -> &'static str {
     match language {
         Language::German => "Von",
         Language::English => "From",
+    }
+}
+
+/// {count} Lücke ausfüllen: {gaps} / {count} Lücken ausfüllen: {gaps}
+pub fn gaps_to_fill(count: u64, gaps: impl std::fmt::Display) -> String {
+    gaps_to_fill_in(crate::language(), count, gaps)
+}
+
+/// [`gaps_to_fill`] in a given language.
+pub fn gaps_to_fill_in(language: Language, count: u64, gaps: impl std::fmt::Display) -> String {
+    match (language, count == 1) {
+        (Language::German, true) => format!("{count} Lücke ausfüllen: {gaps}", count = count, gaps = gaps),
+        (Language::German, false) => format!("{count} Lücken ausfüllen: {gaps}", count = count, gaps = gaps),
+        (Language::English, true) => format!("{count} gap to fill in: {gaps}", count = count, gaps = gaps),
+        (Language::English, false) => format!("{count} gaps to fill in: {gaps}", count = count, gaps = gaps),
     }
 }
 
@@ -2720,6 +2802,19 @@ pub fn no_mails_with_attachment_in_in(language: Language, folder: impl std::fmt:
     }
 }
 
+/// Im Gespräch gibt es keine Nachricht von jemand anderem.
+pub fn no_message_to_answer() -> &'static str {
+    no_message_to_answer_in(crate::language())
+}
+
+/// [`no_message_to_answer`] in a given language.
+pub fn no_message_to_answer_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Im Gespräch gibt es keine Nachricht von jemand anderem.",
+        Language::English => "There is no message from someone else in this conversation.",
+    }
+}
+
 /// Keine Nachrichten in diesem Gespräch.
 pub fn no_messages_in_thread() -> &'static str {
     no_messages_in_thread_in(crate::language())
@@ -2733,6 +2828,19 @@ pub fn no_messages_in_thread_in(language: Language) -> &'static str {
     }
 }
 
+/// Keine Fehler gefunden.
+pub fn no_mistakes_found() -> &'static str {
+    no_mistakes_found_in(crate::language())
+}
+
+/// [`no_mistakes_found`] in a given language.
+pub fn no_mistakes_found_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Keine Fehler gefunden.",
+        Language::English => "No mistakes found.",
+    }
+}
+
 /// Noch keine Modelle abgerufen.
 pub fn no_models_fetched_yet() -> &'static str {
     no_models_fetched_yet_in(crate::language())
@@ -2743,6 +2851,19 @@ pub fn no_models_fetched_yet_in(language: Language) -> &'static str {
     match language {
         Language::German => "Noch keine Modelle abgerufen.",
         Language::English => "No models fetched yet.",
+    }
+}
+
+/// Es gibt noch keinen eigenen Text.
+pub fn no_own_text_yet() -> &'static str {
+    no_own_text_yet_in(crate::language())
+}
+
+/// [`no_own_text_yet`] in a given language.
+pub fn no_own_text_yet_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Es gibt noch keinen eigenen Text.",
+        Language::English => "There is no text of your own yet.",
     }
 }
 
@@ -2837,6 +2958,19 @@ pub fn not_enabled_for_account_in(language: Language) -> &'static str {
     }
 }
 
+/// Der Text ist gleich geblieben.
+pub fn nothing_rephrased() -> &'static str {
+    nothing_rephrased_in(crate::language())
+}
+
+/// [`nothing_rephrased`] in a given language.
+pub fn nothing_rephrased_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Der Text ist gleich geblieben.",
+        Language::English => "The text stayed the same.",
+    }
+}
+
 /// Benachrichtigungen gelten bis zum Beenden — speichern ging nicht: {error}
 pub fn notifications_not_saved(error: impl std::fmt::Display) -> String {
     notifications_not_saved_in(crate::language(), error)
@@ -2899,6 +3033,34 @@ pub fn ollama_hint_in(language: Language) -> &'static str {
     match language {
         Language::German => "Ein Ollama, das schon läuft — auf diesem Rechner oder einem anderen im Netz oder VPN. RustyMail startet und installiert nichts.",
         Language::English => "An Ollama that is already running — on this computer or another one in the network or VPN. RustyMail starts and installs nothing.",
+    }
+}
+
+/// Ist das Modell noch nicht geladen, lädt Ollama es zuerst; das kann eine Weile dauern.
+///
+/// Second sentence after suggesting_reply, proofreading and rephrasing.
+pub fn ollama_may_load_model() -> &'static str {
+    ollama_may_load_model_in(crate::language())
+}
+
+/// [`ollama_may_load_model`] in a given language.
+pub fn ollama_may_load_model_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Ist das Modell noch nicht geladen, lädt Ollama es zuerst; das kann eine Weile dauern.",
+        Language::English => "If the model is not loaded yet, Ollama loads it first; that can take a while.",
+    }
+}
+
+/// Als Antwort öffnen
+pub fn open_as_reply() -> &'static str {
+    open_as_reply_in(crate::language())
+}
+
+/// [`open_as_reply`] in a given language.
+pub fn open_as_reply_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Als Antwort öffnen",
+        Language::English => "Open as reply",
     }
 }
 
@@ -2977,6 +3139,19 @@ pub fn own_claude_path_in(language: Language) -> &'static str {
     match language {
         Language::German => "Eigener Pfad zu claude",
         Language::English => "Own path to claude",
+    }
+}
+
+/// Der Text ist zu lang für den Assistenten ({chars} Zeichen, höchstens {limit}).
+pub fn own_text_too_long(chars: u64, limit: u64) -> String {
+    own_text_too_long_in(crate::language(), chars, limit)
+}
+
+/// [`own_text_too_long`] in a given language.
+pub fn own_text_too_long_in(language: Language, chars: u64, limit: u64) -> String {
+    match language {
+        Language::German => format!("Der Text ist zu lang für den Assistenten ({chars} Zeichen, höchstens {limit}).", chars = chars, limit = limit),
+        Language::English => format!("The text is too long for the assistant ({chars} characters, at most {limit}).", chars = chars, limit = limit),
     }
 }
 
@@ -3153,6 +3328,49 @@ pub fn preserved_block_tooltip_in(language: Language) -> &'static str {
     }
 }
 
+/// Rechtschreibung
+///
+/// Button in the compose window.
+pub fn proofread() -> &'static str {
+    proofread_in(crate::language())
+}
+
+/// [`proofread`] in a given language.
+pub fn proofread_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Rechtschreibung",
+        Language::English => "Proofread",
+    }
+}
+
+/// Rechtschreibung, Grammatik und Zeichensetzung prüfen: die Markierung oder deinen ganzen Text
+pub fn proofread_tooltip() -> &'static str {
+    proofread_tooltip_in(crate::language())
+}
+
+/// [`proofread_tooltip`] in a given language.
+pub fn proofread_tooltip_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Rechtschreibung, Grammatik und Zeichensetzung prüfen: die Markierung oder deinen ganzen Text",
+        Language::English => "Check spelling, grammar and punctuation: the selection or your whole text",
+    }
+}
+
+/// {who} prüft die Rechtschreibung …
+///
+/// {who} as in summarizing.
+pub fn proofreading(who: impl std::fmt::Display) -> String {
+    proofreading_in(crate::language(), who)
+}
+
+/// [`proofreading`] in a given language.
+pub fn proofreading_in(language: Language, who: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("{who} prüft die Rechtschreibung …", who = who),
+        Language::English => format!("{who} is proofreading …", who = who),
+    }
+}
+
 /// Server und Zugang legt der Anbieter fest; ein Passwort gibt es für dieses Konto nicht.
 pub fn provider_sets_server() -> &'static str {
     provider_sets_server_in(crate::language())
@@ -3289,6 +3507,103 @@ pub fn remove_account_explanation_in(language: Language) -> &'static str {
     }
 }
 
+/// Umformulieren
+///
+/// Button in the compose window.
+pub fn rephrase() -> &'static str {
+    rephrase_in(crate::language())
+}
+
+/// [`rephrase`] in a given language.
+pub fn rephrase_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Umformulieren",
+        Language::English => "Rephrase",
+    }
+}
+
+/// Umformulieren:
+///
+/// Before the five directions.
+pub fn rephrase_how() -> &'static str {
+    rephrase_how_in(crate::language())
+}
+
+/// [`rephrase_how`] in a given language.
+pub fn rephrase_how_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Umformulieren:",
+        Language::English => "Rephrase:",
+    }
+}
+
+/// Anders formulieren: die Markierung oder deinen ganzen Text
+pub fn rephrase_tooltip() -> &'static str {
+    rephrase_tooltip_in(crate::language())
+}
+
+/// [`rephrase_tooltip`] in a given language.
+pub fn rephrase_tooltip_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Anders formulieren: die Markierung oder deinen ganzen Text",
+        Language::English => "Put into other words: the selection or your whole text",
+    }
+}
+
+/// {who} formuliert um …
+///
+/// {who} as in summarizing.
+pub fn rephrasing(who: impl std::fmt::Display) -> String {
+    rephrasing_in(crate::language(), who)
+}
+
+/// [`rephrasing`] in a given language.
+pub fn rephrasing_in(language: Language, who: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("{who} formuliert um …", who = who),
+        Language::English => format!("{who} is rephrasing …", who = who),
+    }
+}
+
+/// Antwortvorschlag
+pub fn reply_suggestion() -> &'static str {
+    reply_suggestion_in(crate::language())
+}
+
+/// [`reply_suggestion`] in a given language.
+pub fn reply_suggestion_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Antwortvorschlag",
+        Language::English => "Reply suggestion",
+    }
+}
+
+/// Inzwischen ist eine neue Nachricht im Gespräch. Bitte noch einmal vorschlagen lassen.
+pub fn reply_suggestion_outdated() -> &'static str {
+    reply_suggestion_outdated_in(crate::language())
+}
+
+/// [`reply_suggestion_outdated`] in a given language.
+pub fn reply_suggestion_outdated_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Inzwischen ist eine neue Nachricht im Gespräch. Bitte noch einmal vorschlagen lassen.",
+        Language::English => "A new message has arrived in the conversation. Please ask for a suggestion again.",
+    }
+}
+
+/// Der Vorschlag liegt bereit. Er wird ein Entwurf; gesendet wird erst, wenn du auf „Senden“ drückst.
+pub fn reply_suggestion_ready() -> &'static str {
+    reply_suggestion_ready_in(crate::language())
+}
+
+/// [`reply_suggestion_ready`] in a given language.
+pub fn reply_suggestion_ready_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Der Vorschlag liegt bereit. Er wird ein Entwurf; gesendet wird erst, wenn du auf „Senden“ drückst.",
+        Language::English => "The suggestion is ready. It becomes a draft; it is sent only when you press “Send”.",
+    }
+}
+
 /// Signatur speichern
 pub fn save_signature() -> &'static str {
     save_signature_in(crate::language())
@@ -3416,6 +3731,19 @@ pub fn searching_claude_in(language: Language) -> &'static str {
     match language {
         Language::German => "Suche claude …",
         Language::English => "Searching for claude …",
+    }
+}
+
+/// Markiert ist nur Zitat oder Signatur. Der Assistent ändert nur deinen eigenen Text.
+pub fn selection_not_own_text() -> &'static str {
+    selection_not_own_text_in(crate::language())
+}
+
+/// [`selection_not_own_text`] in a given language.
+pub fn selection_not_own_text_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Markiert ist nur Zitat oder Signatur. Der Assistent ändert nur deinen eigenen Text.",
+        Language::English => "Only quote or signature is selected. The assistant changes only your own text.",
     }
 }
 
@@ -3841,6 +4169,47 @@ pub fn specific_font_in(language: Language) -> &'static str {
     }
 }
 
+/// Antwort vorschlagen
+pub fn suggest_reply() -> &'static str {
+    suggest_reply_in(crate::language())
+}
+
+/// [`suggest_reply`] in a given language.
+pub fn suggest_reply_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Antwort vorschlagen",
+        Language::English => "Suggest reply",
+    }
+}
+
+/// Eine Antwort auf die letzte Nachricht der Gegenseite vorschlagen lassen. Gesendet wird nichts.
+pub fn suggest_reply_tooltip() -> &'static str {
+    suggest_reply_tooltip_in(crate::language())
+}
+
+/// [`suggest_reply_tooltip`] in a given language.
+pub fn suggest_reply_tooltip_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Eine Antwort auf die letzte Nachricht der Gegenseite vorschlagen lassen. Gesendet wird nichts.",
+        Language::English => "Have a reply to the other side’s last message suggested. Nothing is sent.",
+    }
+}
+
+/// {who} schreibt einen Antwortvorschlag …
+///
+/// {who} as in summarizing.
+pub fn suggesting_reply(who: impl std::fmt::Display) -> String {
+    suggesting_reply_in(crate::language(), who)
+}
+
+/// [`suggesting_reply`] in a given language.
+pub fn suggesting_reply_in(language: Language, who: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("{who} schreibt einen Antwortvorschlag …", who = who),
+        Language::English => format!("{who} is writing a reply suggestion …", who = who),
+    }
+}
+
 /// Das Gespräch zusammenfassen lassen
 pub fn summarize_tooltip() -> &'static str {
     summarize_tooltip_in(crate::language())
@@ -3908,6 +4277,45 @@ pub fn target_switched_on_at_in(language: Language, target: impl std::fmt::Displ
     }
 }
 
+/// Neu
+pub fn text_after() -> &'static str {
+    text_after_in(crate::language())
+}
+
+/// [`text_after`] in a given language.
+pub fn text_after_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Neu",
+        Language::English => "After",
+    }
+}
+
+/// Bisher
+pub fn text_before() -> &'static str {
+    text_before_in(crate::language())
+}
+
+/// [`text_before`] in a given language.
+pub fn text_before_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Bisher",
+        Language::English => "Before",
+    }
+}
+
+/// Der Text hat sich seit der Anfrage geändert. Es wurde nichts eingesetzt.
+pub fn text_changed_since() -> &'static str {
+    text_changed_since_in(crate::language())
+}
+
+/// [`text_changed_since`] in a given language.
+pub fn text_changed_since_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Der Text hat sich seit der Anfrage geändert. Es wurde nichts eingesetzt.",
+        Language::English => "The text has changed since the request. Nothing was put in.",
+    }
+}
+
 /// Reihenfolge gilt bis zum Beenden — speichern ging nicht: {error}
 pub fn time_order_not_saved(error: impl std::fmt::Display) -> String {
     time_order_not_saved_in(crate::language(), error)
@@ -3918,6 +4326,71 @@ pub fn time_order_not_saved_in(language: Language, error: impl std::fmt::Display
     match language {
         Language::German => format!("Reihenfolge gilt bis zum Beenden — speichern ging nicht: {error}", error = error),
         Language::English => format!("Order applies until you quit — saving failed: {error}", error = error),
+    }
+}
+
+/// klarer
+pub fn tone_clearer() -> &'static str {
+    tone_clearer_in(crate::language())
+}
+
+/// [`tone_clearer`] in a given language.
+pub fn tone_clearer_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "klarer",
+        Language::English => "clearer",
+    }
+}
+
+/// freundlicher
+pub fn tone_friendlier() -> &'static str {
+    tone_friendlier_in(crate::language())
+}
+
+/// [`tone_friendlier`] in a given language.
+pub fn tone_friendlier_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "freundlicher",
+        Language::English => "friendlier",
+    }
+}
+
+/// lockerer
+pub fn tone_more_casual() -> &'static str {
+    tone_more_casual_in(crate::language())
+}
+
+/// [`tone_more_casual`] in a given language.
+pub fn tone_more_casual_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "lockerer",
+        Language::English => "more casual",
+    }
+}
+
+/// förmlicher
+pub fn tone_more_formal() -> &'static str {
+    tone_more_formal_in(crate::language())
+}
+
+/// [`tone_more_formal`] in a given language.
+pub fn tone_more_formal_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "förmlicher",
+        Language::English => "more formal",
+    }
+}
+
+/// kürzer
+pub fn tone_shorter() -> &'static str {
+    tone_shorter_in(crate::language())
+}
+
+/// [`tone_shorter`] in a given language.
+pub fn tone_shorter_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "kürzer",
+        Language::English => "shorter",
     }
 }
 

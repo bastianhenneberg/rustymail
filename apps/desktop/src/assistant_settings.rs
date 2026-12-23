@@ -93,14 +93,14 @@ pub(crate) fn on_this_machine(address: &str) -> bool {
 pub(crate) fn target_sentence(source: &AssistantSource) -> Option<String> {
     match source {
         AssistantSource::Off => None,
-        AssistantSource::Anthropic { .. } => Some(mail_texts::target_anthropic().to_owned()),
+        AssistantSource::Anthropic { .. } => Some(mail_texts::assistant_target_anthropic().to_owned()),
         AssistantSource::ClaudeSubscription { .. } => {
-            Some(mail_texts::target_subscription().to_owned())
+            Some(mail_texts::assistant_target_subscription().to_owned())
         }
         AssistantSource::Ollama { address, .. } if on_this_machine(address) => {
-            Some(mail_texts::target_ollama_this_computer(address))
+            Some(mail_texts::assistant_target_ollama_here(address))
         }
-        AssistantSource::Ollama { address, .. } => Some(mail_texts::target_ollama_remote(address)),
+        AssistantSource::Ollama { address, .. } => Some(mail_texts::assistant_target_ollama_remote(address)),
     }
 }
 
@@ -1177,8 +1177,10 @@ mod tests {
         assert_eq!(
             target_sentence(&subscription()).as_deref(),
             Some(
-                "Der Text der Mails, die du zusammenfassen lässt, geht über dein installiertes \
-                 claude an Anthropic (USA), abgerechnet über dein Abo."
+                "Über dein installiertes claude geht an Anthropic (USA) nur, was du auf Knopfdruck \
+                 bearbeiten lässt: beim Zusammenfassen und beim Antwortvorschlag das Gespräch, \
+                 bei Rechtschreibung und Umformulieren dein eigener Entwurfstext. Abgerechnet \
+                 wird über dein Abo."
             )
         );
         assert_eq!(origin(&subscription()).as_deref(), Some("von Claude (Abo)"));
@@ -1227,27 +1229,34 @@ mod tests {
     #[test]
     fn target_sentence_names_where_the_text_goes() {
         assert_eq!(target_sentence(&AssistantSource::Off), None);
-        assert_eq!(
-            target_sentence(&AssistantSource::Anthropic {
-                model: "claude-sonnet-5-5".into()
-            })
-            .as_deref(),
-            Some("Der Text der Mails, die du zusammenfassen lässt, geht an Anthropic (USA).")
-        );
-        assert_eq!(
-            target_sentence(&ollama("http://127.0.0.1:11434")).as_deref(),
-            Some(
-                "Der Text der Mails, die du zusammenfassen lässt, bleibt auf diesem Rechner \
-                 (Ollama unter http://127.0.0.1:11434)."
-            )
-        );
-        assert_eq!(
-            target_sentence(&ollama("http://100.97.56.232:11434")).as_deref(),
-            Some(
-                "Der Text der Mails, die du zusammenfassen lässt, geht an das Ollama unter \
-                 http://100.97.56.232:11434."
-            )
-        );
+        let own = [
+            (
+                AssistantSource::Anthropic {
+                    model: "claude-sonnet-5-5".into(),
+                },
+                "An Anthropic (USA) geht nur, ",
+            ),
+            (
+                ollama("http://127.0.0.1:11434"),
+                "Alles bleibt auf diesem Rechner (Ollama unter http://127.0.0.1:11434).",
+            ),
+            (
+                ollama("http://100.97.56.232:11434"),
+                "An das Ollama unter http://100.97.56.232:11434 geht nur, ",
+            ),
+            (subscription(), "Über dein installiertes claude geht an Anthropic (USA)"),
+        ];
+        for (source, start) in own {
+            let sentence = target_sentence(&source).expect("sentence");
+            assert!(sentence.starts_with(start), "{sentence}");
+            // Which texts go out, for every action (keeper, 23.12.2026).
+            for what in [
+                "beim Zusammenfassen und beim Antwortvorschlag das Gespräch",
+                "bei Rechtschreibung und Umformulieren dein eigener Entwurfstext",
+            ] {
+                assert!(sentence.contains(what), "{sentence}");
+            }
+        }
     }
 
     /// No sentence promises anything about retention or training — nothing
@@ -1287,9 +1296,8 @@ mod tests {
         let claude = AssistantSource::Anthropic {
             model: "claude-sonnet-5-5".into(),
         };
-        assert_eq!(
-            stored_sentence(&claude, false),
-            "Gespeichert. Der Text der Mails, die du zusammenfassen lässt, geht an Anthropic (USA)."
+        assert!(
+            stored_sentence(&claude, false).starts_with("Gespeichert. An Anthropic (USA) geht nur, ")
         );
         assert!(stored_sentence(&claude, true).ends_with("schalte sie unten neu ein."));
     }

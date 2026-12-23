@@ -54,7 +54,7 @@ pub use account::{
 };
 pub use assistant::{
     AssistantAction, AssistantError, AssistantResult, AssistantSource, AssistantState,
-    FolderSuggestion, OllamaAddressInfo, SubscriptionDetection, SubscriptionLogin,
+    FolderSuggestion, OllamaAddressInfo, SubscriptionDetection, SubscriptionLogin, Tone,
     assistant_error_text,
 };
 #[cfg(feature = "test-support")]
@@ -66,8 +66,8 @@ pub use compose::{
     addresses_as_field, guess_media_type, read_addresses,
 };
 pub use compose_document::{
-    BlockKind, ComposeBlock, ComposeDocument, ComposeImage, EmbeddedImage, FontSize, InlineImage,
-    Insertion, Run, TextAlign, TextStyle,
+    BlockKind, ComposeBlock, ComposeDocument, ComposeImage, DiffKind, DiffPiece, EmbeddedImage,
+    FontSize, InlineImage, Insertion, Run, TextAlign, TextStyle, text_diff,
 };
 pub use core::{Core, CoreConfig};
 pub use draft::{Draft, DraftContent};

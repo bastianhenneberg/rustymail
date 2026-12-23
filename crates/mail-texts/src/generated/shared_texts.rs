@@ -2198,19 +2198,6 @@ pub fn target_ollama_remote_in(language: Language, address: impl std::fmt::Displ
     }
 }
 
-/// Der Text der Mails, die du zusammenfassen lässt, bleibt auf diesem Rechner (Ollama unter {address}).
-pub fn target_ollama_this_computer(address: impl std::fmt::Display) -> String {
-    target_ollama_this_computer_in(crate::language(), address)
-}
-
-/// [`target_ollama_this_computer`] in a given language.
-pub fn target_ollama_this_computer_in(language: Language, address: impl std::fmt::Display) -> String {
-    match language {
-        Language::German => format!("Der Text der Mails, die du zusammenfassen lässt, bleibt auf diesem Rechner (Ollama unter {address}).", address = address),
-        Language::English => format!("The text of the mails you have summarized stays on this computer (Ollama at {address}).", address = address),
-    }
-}
-
 /// Der Text der Mails, die du zusammenfassen lässt, geht über dein installiertes claude an Anthropic (USA), abgerechnet über dein Abo.
 pub fn target_subscription() -> &'static str {
     target_subscription_in(crate::language())
