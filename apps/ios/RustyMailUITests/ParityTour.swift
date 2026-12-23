@@ -90,7 +90,8 @@ final class ParityTour: XCTestCase {
         sleep(1)
         picture("98-auswahl-mehr-\(mode)", app)
         // Back out of the menu without acting, then end choosing.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.6)).tap()
+        sleep(1)
         app.buttons["auswahlFertig"].tap()
 
         // 6 — The context menu of a row.
@@ -98,8 +99,10 @@ final class ParityTour: XCTestCase {
         warten(app.buttons["Allen antworten"], 10, "Das Kontextmenü")
         sleep(1)
         picture("99-kontextmenue-\(mode)", app)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
+        // Close the menu on the dimmed list beside it, not in the status bar.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.8)).tap()
         sleep(1)
+        warten(app.buttons["einstellungen"], 10, "Das Postfach ohne Kontextmenü")
     }
 
     /// What is shown once, in light.
