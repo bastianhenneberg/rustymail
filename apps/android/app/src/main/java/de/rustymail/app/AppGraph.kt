@@ -29,6 +29,8 @@ import de.rustymail.app.kern.RustKern
 import de.rustymail.app.kern.RustLauscher
 import de.rustymail.app.kern.SystemAnzeige
 import de.rustymail.app.kern.Wache
+import de.rustymail.app.ui.ResourceTexts
+import de.rustymail.app.ui.Texts
 import de.rustymail.core.CoreException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -50,6 +52,9 @@ class AppGraph(
 ) {
     val ereignisse = Ereignisse()
 
+    /** What view models, notifications and the update say, in the app's language. */
+    val texts: Texts = ResourceTexts(kontext)
+
     /** Mail und Zugangsdaten beide ohne Sicherung: siehe Manifest. */
     val kern: KernQuelle =
         RustKern(
@@ -58,6 +63,7 @@ class AppGraph(
                 DateiTresor(
                     File(kontext.noBackupFilesDir, "tresor"),
                     KeystoreVersiegler(),
+                    texts,
                     melden = { Log.w("RustyMail", "Keystore-Vorgang gescheitert", it) },
                 ),
             hoerer = ereignisse,
@@ -119,8 +125,11 @@ class AppGraph(
                     io = io,
                     // Räumt dafür, wenn nötig, den Cache anderer Apps.
                     reservieren = kontext.getSystemService(StorageManager::class.java)::allocateBytes,
+                    texts = texts,
                 )::laden,
-            ablehnung = { apk -> withContext(io) { kontext.packageManager.ablehnung(apk, kontext.packageName) } },
+            ablehnung = { apk ->
+                withContext(io) { kontext.packageManager.ablehnung(texts, apk, kontext.packageName) }
+            },
             uebergeben = uebergabe::uebergeben,
         )
 
@@ -129,7 +138,7 @@ class AppGraph(
 
     /** Neue Post als Benachrichtigung, solange die App läuft, aber nicht vorn ist. */
     val postmelder =
-        Postmelder(benachrichtigungen, SystemAnzeige(kontext), { vorn }) { kontoId ->
+        Postmelder(texts, benachrichtigungen, SystemAnzeige(kontext), { vorn }) { kontoId ->
             try {
                 val konten = kern.kern().accounts()
                 if (konten.size > 1) konten.firstOrNull { it.id == kontoId }?.label else null

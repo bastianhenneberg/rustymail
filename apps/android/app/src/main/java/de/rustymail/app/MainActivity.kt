@@ -27,7 +27,7 @@ class MainActivity : ComponentActivity() {
     private val graph get() = (application as RustyMailApplication).graph
 
     private val navigation: AppViewModel by viewModels {
-        viewModelFactory { initializer { AppViewModel(graph.kern) } }
+        viewModelFactory { initializer { AppViewModel(graph.kern, graph.texts) } }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

@@ -3,6 +3,7 @@ package de.rustymail.app.ui
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import de.rustymail.app.R
 import de.rustymail.core.DraftFile
 
 /**
@@ -34,7 +35,7 @@ internal fun dateiLesen(
     val name =
         aufloeser.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { zeiger ->
             if (zeiger.moveToFirst()) zeiger.getString(0) else null
-        } ?: "datei"
+        } ?: kontext.getString(R.string.file_fallback_name)
     val inhalt =
         aufloeser.openInputStream(uri)?.use { strom ->
             val puffer = java.io.ByteArrayOutputStream()
@@ -68,7 +69,8 @@ internal fun fotoLesen(
                 "image/gif" -> "gif"
                 else -> datei.fileName.substringAfterLast('.', "")
             }
-        datei.copy(fileName = if (endung.isEmpty()) "Foto" else "Foto.$endung")
+        val foto = kontext.getString(R.string.photo_file_name)
+        datei.copy(fileName = if (endung.isEmpty()) foto else "$foto.$endung")
     }
 
 private const val STUECK = 64 * 1024

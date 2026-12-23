@@ -9,11 +9,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import de.rustymail.app.R
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZonedDateTime
-import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 
 /** Eine Weckzeit zur Auswahl: „Morgen früh · morgen 08:00". */
@@ -30,38 +31,52 @@ data class Vorschlag(
  * - **Nächste Woche** Montag 08:00 (auch an einem Montag: der nächste).
  * Sonntags ist „nächste Woche" morgen früh — dann steht es nur einmal da.
  */
-fun vorschlaege(jetzt: ZonedDateTime): List<Vorschlag> {
+fun vorschlaege(
+    texts: Texts,
+    jetzt: ZonedDateTime,
+): List<Vorschlag> {
     val heute = jetzt.toLocalDate()
     val liste = mutableListOf<Vorschlag>()
 
     fun dazu(
-        name: String,
+        name: Int,
         tag: LocalDate,
         stunde: Int,
     ) {
         val bis = tag.atTime(LocalTime.of(stunde, 0)).atZone(jetzt.zone)
         val ms = bis.toInstant().toEpochMilli()
-        if (bis.isAfter(jetzt) && liste.none { it.bis == ms }) liste += Vorschlag(name, wannLesbar(bis, jetzt), ms)
+        if (bis.isAfter(jetzt) && liste.none { it.bis == ms }) {
+            liste += Vorschlag(texts.get(name), wannLesbar(texts, bis, jetzt), ms)
+        }
     }
-    if (jetzt.hour < ABEND_BIS) dazu("Heute Abend", heute, ABEND)
-    dazu("Morgen früh", heute.plusDays(1), FRUEH)
-    dazu("Nächste Woche", heute.with(TemporalAdjusters.next(DayOfWeek.MONDAY)), FRUEH)
+    if (jetzt.hour < ABEND_BIS) dazu(R.string.this_evening, heute, ABEND)
+    dazu(R.string.tomorrow_morning, heute.plusDays(1), FRUEH)
+    val montag = heute.with(TemporalAdjusters.next(DayOfWeek.MONDAY))
+    dazu(R.string.next_week, montag, FRUEH)
     return liste
 }
 
 /** „18:00", „morgen 08:00" oder „Mo 21.12. 08:00". */
 internal fun wannLesbar(
+    texts: Texts,
     bis: ZonedDateTime,
     jetzt: ZonedDateTime,
 ): String {
-    val uhr = bis.format(DateTimeFormatter.ofPattern("HH:mm"))
+    val uhr = bis.format(texts.dateFormat(R.string.time_pattern))
     return when (bis.toLocalDate()) {
-        jetzt.toLocalDate() -> uhr
+        jetzt.toLocalDate() -> {
+            uhr
+        }
 
-        jetzt.toLocalDate().plusDays(1) -> "morgen $uhr"
+        jetzt.toLocalDate().plusDays(1) -> {
+            texts.get(R.string.tomorrow_at, uhr)
+        }
 
         // Der Wochentag in zwei Buchstaben ohne Punkt, wie auf dem Desktop („Mo 21.12.").
-        else -> WOCHENTAGE[bis.dayOfWeek.value - 1] + bis.format(DateTimeFormatter.ofPattern(" dd.MM. HH:mm"))
+        else -> {
+            val tag = texts.get(WOCHENTAGE[bis.dayOfWeek.value - 1])
+            "$tag ${bis.format(texts.dateFormat(R.string.weekday_day_time_pattern))}"
+        }
     }
 }
 
@@ -87,7 +102,8 @@ fun SchlummerMenue(
     waehlen: (bis: Long) -> Unit,
 ) {
     val kontext = LocalContext.current
-    val vorschlaege = remember(offen) { if (offen) vorschlaege(ZonedDateTime.now()) else emptyList() }
+    val texts = texts()
+    val vorschlaege = remember(offen, texts) { if (offen) vorschlaege(texts, ZonedDateTime.now()) else emptyList() }
     DropdownMenu(expanded = offen, onDismissRequest = schliessen) {
         vorschlaege.forEach { vorschlag ->
             DropdownMenuItem(
@@ -100,7 +116,7 @@ fun SchlummerMenue(
         }
         HorizontalDivider()
         DropdownMenuItem(
-            text = { Text("Datum wählen…") },
+            text = { Text(stringResource(R.string.pick_date)) },
             leadingIcon = { Icon(Symbole.Wecker, contentDescription = null) },
             onClick = {
                 schliessen()
@@ -119,7 +135,16 @@ fun SchlummerMenue(
     }
 }
 
-private val WOCHENTAGE = listOf("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
+private val WOCHENTAGE =
+    listOf(
+        R.string.weekday_short_monday,
+        R.string.weekday_short_tuesday,
+        R.string.weekday_short_wednesday,
+        R.string.weekday_short_thursday,
+        R.string.weekday_short_friday,
+        R.string.weekday_short_saturday,
+        R.string.weekday_short_sunday,
+    )
 private const val ABEND = 18
 private const val ABEND_BIS = 17
 private const val FRUEH = 8
