@@ -60,7 +60,7 @@ impl SourceChoice {
         match source {
             AssistantSource::Off => Self::Off,
             AssistantSource::Anthropic { .. } => Self::Claude,
-            AssistantSource::ClaudeAbo { .. } => Self::ClaudeSubscription,
+            AssistantSource::ClaudeSubscription { .. } => Self::ClaudeSubscription,
             AssistantSource::Ollama { .. } => Self::Ollama,
         }
     }
@@ -88,7 +88,7 @@ pub(crate) fn target_sentence(source: &AssistantSource) -> Option<String> {
     match source {
         AssistantSource::Off => None,
         AssistantSource::Anthropic { .. } => Some(format!("{START} geht an Anthropic (USA).")),
-        AssistantSource::ClaudeAbo { .. } => Some(format!(
+        AssistantSource::ClaudeSubscription { .. } => Some(format!(
             "{START} geht über dein installiertes claude an Anthropic (USA), abgerechnet über \
              dein Abo."
         )),
@@ -107,7 +107,7 @@ pub(crate) fn origin(source: &AssistantSource) -> Option<String> {
     match source {
         AssistantSource::Off => None,
         AssistantSource::Anthropic { .. } => Some("von Claude".into()),
-        AssistantSource::ClaudeAbo { .. } => Some("von Claude (Abo)".into()),
+        AssistantSource::ClaudeSubscription { .. } => Some("von Claude (Abo)".into()),
         AssistantSource::Ollama { model, .. } => Some(format!("von Ollama {model}")),
     }
 }
@@ -292,7 +292,8 @@ impl Mailbox {
                 match source {
                     Ok(source) => {
                         let ollama = matches!(source, AssistantSource::Ollama { .. });
-                        let subscription = matches!(source, AssistantSource::ClaudeAbo { .. });
+                        let subscription =
+                            matches!(source, AssistantSource::ClaudeSubscription { .. });
                         this.assistant_adopt_source(source, window, cx);
                         if fetch_models && ollama {
                             this.assistant_fetch_models(window, cx);
@@ -337,7 +338,7 @@ impl Mailbox {
             page.address_field
                 .update(cx, |field, cx| field.set_value(address, window, cx));
         }
-        if let AssistantSource::ClaudeAbo { path, model } = &source {
+        if let AssistantSource::ClaudeSubscription { path, model } = &source {
             for (field, value) in [
                 (
                     page.subscription_path_field.clone(),
@@ -362,7 +363,7 @@ impl Mailbox {
         let value = |field: &Entity<InputState>| {
             Some(field.read(cx).value().trim().to_owned()).filter(|value| !value.is_empty())
         };
-        AssistantSource::ClaudeAbo {
+        AssistantSource::ClaudeSubscription {
             path: value(&self.assistant.subscription_path_field),
             model: value(&self.assistant.subscription_model_field),
         }
@@ -1187,7 +1188,7 @@ mod tests {
     }
 
     fn subscription() -> AssistantSource {
-        AssistantSource::ClaudeAbo {
+        AssistantSource::ClaudeSubscription {
             path: None,
             model: None,
         }

@@ -598,7 +598,7 @@ German; see "What is NOT renamed".
 | `Symbole` (`EditorSymbole`, `MailSymbole`) | `Icons` (`EditorIcons`, `MailIcons`) | |
 | `Ziehen` | `Drag` | selection, dragging, undo and snooze of the list |
 | `Links`, `Eingabe` (editor actions) | `Left`, `Enter` | not `Input`: that is gpui-kit's key context |
-| `Quellwahl::ClaudeAbo` | `SourceChoice::ClaudeSubscription` | the core's `AssistantSource::ClaudeAbo` keeps its name until the core is renamed |
+| `Quellwahl::ClaudeAbo` | `SourceChoice::ClaudeSubscription` | the core's `AssistantSource::ClaudeAbo` is `ClaudeSubscription` since R5 |
 
 ### Words used throughout the desktop code
 
