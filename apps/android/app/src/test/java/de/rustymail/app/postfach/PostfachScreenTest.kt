@@ -11,7 +11,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -561,5 +563,14 @@ class PostfachScreenTest {
             )
         compose.setContent { PostfachScreen(entwuerfe, aktionen) }
         compose.onNodeWithText("An: Lena Sommer").assertIsDisplayed()
+    }
+
+    /** #11834: The arrow stands only at a conversation that has a reply. */
+    @Test
+    fun only_an_answered_row_carries_the_arrow() {
+        val zeilen = listOf(zeile("offen"), zeile("fertig").copy(answered = true))
+        compose.setContent { PostfachScreen(zustand.copy(zeilen = zeilen), aktionen) }
+        compose.onNode(hasText("Betreff fertig") and hasContentDescription("Beantwortet")).assertIsDisplayed()
+        compose.onNode(hasText("Betreff offen") and hasContentDescription("Beantwortet")).assertDoesNotExist()
     }
 }
