@@ -36,6 +36,7 @@ import de.rustymail.core.SignatureKind
 import de.rustymail.core.SortOrder
 import de.rustymail.core.ThreadPage
 import de.rustymail.core.ThreadSummary
+import de.rustymail.core.Tone
 import de.rustymail.core.Watch
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
@@ -355,6 +356,17 @@ class HintergrundKern(
         folderId: String,
         threadId: String,
     ): FolderSuggestion = auf { assistantSuggestFolder(folderId, threadId) }
+
+    override suspend fun assistantProofread(
+        accountId: String,
+        text: String,
+    ): String = auf { assistantProofread(accountId, text) }
+
+    override suspend fun assistantRephrase(
+        accountId: String,
+        text: String,
+        tone: Tone,
+    ): String = auf { assistantRephrase(accountId, text, tone) }
 
     override fun assistantState(
         folderId: String,
