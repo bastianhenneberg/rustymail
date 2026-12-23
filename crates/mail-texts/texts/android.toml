@@ -1,0 +1,655 @@
+# Texts only the Android app shows (#11774, I3). German is byte for byte what
+# stood in the Kotlin code at 327b5e5, unless the entry's note says otherwise.
+# Generated into apps/android/app/src/main/res/values{,-en}/strings.xml.
+#
+# A text a second platform needs as well stays here; I6 moves duplicates to
+# shared.toml.
+
+# ---------------------------------------------------------------- Language and formats
+
+[language_code]
+de = "de"
+en = "en"
+note = "Not shown. The language the resources chose; the app passes it to the core (set_language) and to its date and number formats. Never translate to anything but the folder's language."
+
+[time_pattern]
+de = "HH:mm"
+en = "HH:mm"
+note = "java.time pattern: a time in a list, 24 hours in both languages."
+
+[day_month_pattern]
+de = "d. MMM"
+en = "d MMM"
+note = "java.time pattern: a date this year in the list."
+
+[short_date_pattern]
+de = "dd.MM.yy"
+en = "dd/MM/yy"
+note = "java.time pattern: a date of an earlier year in the list."
+
+[long_date_time_pattern]
+de = "d. MMMM yyyy, HH:mm"
+en = "d MMMM yyyy, HH:mm"
+note = "java.time pattern: above a message, „15. Dezember 2026, 14:03“."
+
+[quote_date_pattern]
+de = "dd.MM.yyyy 'um' HH:mm"
+en = "d MMM yyyy 'at' HH:mm"
+note = "java.time pattern: the date in the line above a quote; goes into the mail, in the app's language."
+
+[day_this_year_pattern]
+de = "EEEE, d. MMMM"
+en = "EEEE, d MMMM"
+note = "java.time pattern: a day row in a conversation, „Montag, 21. Dezember“. Before: weekday and month names joined in code."
+
+[day_other_year_pattern]
+de = "EEEE, d. MMMM yyyy"
+en = "EEEE, d MMMM yyyy"
+note = "java.time pattern: a day row of an earlier year."
+
+[weekday_day_time_pattern]
+de = "dd.MM. HH:mm"
+en = "dd/MM HH:mm"
+note = "java.time pattern: after the short weekday in a snooze time, „Mo 21.12. 08:00“."
+
+[weekday_short_monday]
+de = "Mo"
+en = "Mon"
+note = "Before a snooze time, „Mo 21.12. 08:00“; two letters without a dot in German, as on the desktop."
+
+[weekday_short_tuesday]
+de = "Di"
+en = "Tue"
+
+[weekday_short_wednesday]
+de = "Mi"
+en = "Wed"
+
+[weekday_short_thursday]
+de = "Do"
+en = "Thu"
+
+[weekday_short_friday]
+de = "Fr"
+en = "Fri"
+
+[weekday_short_saturday]
+de = "Sa"
+en = "Sat"
+
+[weekday_short_sunday]
+de = "So"
+en = "Sun"
+
+# ---------------------------------------------------------------- Mailbox, search, navigation, shared UI, receipts (postfach/, suche/, navigation/, ui/, kern/Umzug.kt)
+
+[archived]
+de = "archiviert"
+en = "archived"
+note = "After a count: „1 Gespräch archiviert“ (thread_count + this). In the undo bar."
+
+[deleted]
+de = "gelöscht"
+en = "deleted"
+note = "After a count: „2 Gespräche gelöscht“ (thread_count + this). In the undo bar."
+
+[receipt_not_undoable]
+de = "{sentence} — nicht zurücknehmbar (ohne Message-ID)"
+en = "{sentence} — can't be undone (no Message-ID)"
+note = "{sentence} is e.g. „2 Gespräche gelöscht“. Before: sentence + suffix joined in code."
+
+[receipt_some_stay]
+de.one = "{sentence} — {without:n} davon ohne Message-ID, die bleiben"
+de.other = "{sentence} — {without:n} davon ohne Message-ID, die bleiben"
+en.one = "{sentence} — {without:n} of them has no Message-ID and stays"
+en.other = "{sentence} — {without:n} of them have no Message-ID and stay"
+plural = "without"
+note = "Undo would bring back all but these. Before: sentence + suffix joined in code. German kept as before in both forms."
+
+[folder_elsewhere]
+de = "anderswo"
+en = "elsewhere"
+note = "Stands for {folder} in „verschoben nach {folder}“ when the folder's name is unknown."
+
+
+[clear_selection]
+de = "Auswahl aufheben"
+en = "Clear selection"
+
+[snooze_ellipsis]
+de = "Schlummern …"
+en = "Snooze …"
+note = "Menu entry that opens the snooze times."
+
+[move_selected_ellipsis]
+de = "Verschieben …"
+en = "Move …"
+note = "Menu entry of the selection bar that opens the folder choice. With a space before the ellipsis, unlike move_ellipsis in a conversation."
+
+[drafts_discard_question]
+de.one = "{count:n} Entwurf verwerfen?"
+de.other = "{count:n} Entwürfe verwerfen?"
+en.one = "Discard {count:n} draft?"
+en.other = "Discard {count:n} drafts?"
+note = "For one draft the app says draft_discard_question; the singular here is new and not shown."
+
+[discarded_drafts_are_gone]
+de = "Verworfene Entwürfe sind weg, auch beim Server."
+en = "Discarded drafts are gone, on the server too."
+
+
+[no_drafts]
+de = "Keine Entwürfe."
+en = "No drafts."
+note = "The drafts folder is empty."
+
+[row_selected]
+de = "ausgewählt"
+en = "selected"
+note = "Screen reader: a row that is part of the selection."
+
+[unknown_participants]
+de = "(unbekannt)"
+en = "(unknown)"
+note = "A row whose conversation names nobody."
+
+
+[search_in_mail]
+de = "In der Post suchen"
+en = "Search your mail"
+note = "Placeholder of the search field."
+
+[nothing_found_on_device]
+de = "Nichts gefunden in der Post auf diesem Gerät."
+en = "Nothing found in the mail on this device."
+
+[nothing_found_on_server]
+de = "Nichts gefunden, auch nicht auf dem Server."
+en = "Nothing found, not on the server either."
+
+[searched_on_server_except]
+de = "Auch auf dem Server gesucht — nicht in {folders}."
+en = "Also searched on the server — not in {folders}."
+note = "{folders}: the folders the server search could not cover, comma-separated."
+
+
+[no_browser_for_login]
+de = "Auf diesem Gerät ist kein Browser, der die Anmeldeseite öffnet."
+en = "There is no browser on this device that opens the sign-in page."
+
+
+[photo_file_name]
+de = "Foto"
+en = "Photo"
+note = "File name of a picture from the photo picker, before its extension („Foto.jpg“). The core makes the alt text from it, which goes into the mail: in the app's language."
+
+[file_fallback_name]
+de = "datei"
+en = "file"
+note = "File name when the picked file has none. Goes into the mail as the attachment's name."
+
+# ---------------------------------------------------------------- Reading (lesen/)
+
+[no_app_opens_file]
+de = "Keine App auf dem Gerät öffnet „{name}“. Über „Teilen“ geht es an eine andere."
+en = "No app on this device opens “{name}”. Use “Share” to send it to another one."
+
+[attachment_not_stored]
+de = "Der Anhang ließ sich auf dem Gerät nicht ablegen."
+en = "The attachment could not be stored on this device."
+
+[sender_not_verified_images_off]
+de = "Absender nicht bestätigt, Bilder bleiben aus. Die Mail nennt {sender}, aber dein Mailserver konnte das nicht bestätigen."
+en = "Sender not verified, images stay off. The mail names {sender}, but your mail server could not confirm it."
+note = "Before: two literals joined with +."
+
+[back]
+de = "Zurück"
+en = "Back"
+note = "Arrow at the top left of a screen."
+
+[move_ellipsis]
+de = "Verschieben…"
+en = "Move…"
+note = "Menu item in a conversation; opens the folder choice."
+
+[link_open_question]
+de = "Link öffnen?"
+en = "Open link?"
+note = "Asked before a link in a mail leaves the app; the address stands below."
+
+[show_all]
+de = "Alle zeigen"
+en = "Show all"
+note = "Screen reader label of the row „3 weitere Nachrichten“."
+
+[more_messages]
+de.one = "{count:n} weitere Nachricht"
+de.other = "{count:n} weitere Nachrichten"
+en.one = "{count:n} more message"
+en.other = "{count:n} more messages"
+note = "A bundle of older read messages in a conversation. The singular is new: before there was only „{n} weitere Nachrichten“."
+
+[you_mark]
+de = "Du"
+en = "You"
+note = "Small mark beside the sender of one's own messages."
+
+[assistant_not_on_for_account]
+de = "Der Assistent ist für dieses Konto nicht eingeschaltet. Es wurde nichts verschickt."
+en = "The assistant is not switched on for this account. Nothing was sent."
+
+[api_key_rejected_check_settings]
+de = "Anthropic hat den API-Schlüssel abgelehnt. Bitte in den Einstellungen prüfen oder neu eintragen."
+en = "Anthropic rejected the API key. Please check it in the settings or enter it again."
+
+[to_settings]
+de = "Zu den Einstellungen"
+en = "Go to settings"
+note = "Button under a summary that failed for a reason the settings can fix."
+
+[summary_suggestion_origin]
+de = "Zusammenfassung · Vorschlag {origin}"
+en = "Summary · suggestion {origin}"
+note = "Label above a summary; {origin} is „von Claude“ / „by Claude“ (origin_claude, origin_ollama)."
+
+[summary_not_possible]
+de = "Zusammenfassung nicht möglich"
+en = "Summary not possible"
+
+[image_with_name]
+de = "Bild: {name}"
+en = "Image: {name}"
+note = "An image in the plain view, with its old name. Before: „Bild“ + „: “ + name."
+
+# ---------------------------------------------------------------- Writing (schreiben/)
+
+[close_compose]
+de = "Schliessen"
+en = "Close"
+note = "Closes the compose screen (the draft is kept). Spelt with ss as it was; shared [close] has „Schließen“."
+
+[to_field]
+de = "An"
+en = "To"
+note = "Label of the recipients field."
+
+[plain_text_loses_formatting]
+de = "Fett, Listen, Links und Bilder dieser Mail gehen dabei verloren. Der Text bleibt."
+en = "Bold, lists, links and images in this mail are lost. The text stays."
+
+[did_the_mail_go_out]
+de = "Ging die Mail raus?"
+en = "Did the mail go out?"
+
+[sending_broke_off_at]
+de = "Beim Versuch am {time} brach das Senden ab, und in „Gesendet“ liegt die Mail nicht. Ob sie angekommen ist, weiss niemand."
+en = "Sending broke off during the attempt on {time}, and the mail is not in “Sent”. Nobody knows whether it arrived."
+note = "{time} is a long date with time. Before: two literals joined with +."
+
+[not_saved_reason]
+de = "Nicht gesichert: {reason}"
+en = "Not saved: {reason}"
+note = "Snackbar when the draft could not be saved; {reason} is the core's error text."
+
+[kept_as_is]
+de = "Bleibt, wie es ist"
+en = "Stays as it is"
+note = "Under a block the editor cannot change (a kept piece of the original), e.g. a table."
+
+[text_below]
+de = "Text darunter"
+en = "Text below"
+note = "Button: adds a paragraph below a kept block."
+
+[color_default]
+de = "Standard"
+en = "Default"
+note = "Text colour menu: no colour of its own."
+
+[heading_level]
+de = "Überschrift {level:n}"
+en = "Heading {level:n}"
+
+[text_small]
+de = "Text klein"
+en = "Small text"
+
+[text_normal]
+de = "Text normal"
+en = "Normal text"
+
+[text_large]
+de = "Text groß"
+en = "Large text"
+
+[edit_link]
+de = "Link bearbeiten"
+en = "Edit link"
+
+[insert_link]
+de = "Link einfügen"
+en = "Insert link"
+
+[link_address_or_email]
+de = "Adresse oder E-Mail"
+en = "Address or email"
+note = "Label of the link target field."
+
+[not_a_link_address]
+de = "Das ist keine Adresse, die ein Link sein kann."
+en = "That is not an address a link can point to."
+
+# ---------------------------------------------------------------- Settings, setup, update, notifications, keyring (einstellungen/, einrichten/, aktualisierung/, kern/)
+
+[new_messages_count]
+de.one = "{count:n} neue Nachricht"
+de.other = "{count:n} neue Nachrichten"
+en.one = "{count:n} new message"
+en.other = "{count:n} new messages"
+note = "Title of a notification that collects several new mails. Before: only „{n} neue Nachrichten“ (never shown for one); the singular is new."
+
+[new_mail_channel_description]
+de = "Neue Mails im Eingang, solange die App nicht vorn ist"
+en = "New mail in the inbox while the app is not in front"
+note = "Description of the notification channel in Android's settings."
+
+[login_channel_description]
+de = "Solange die Anmeldung bei Google oder Microsoft im Browser läuft"
+en = "While signing in to Google or Microsoft in the browser"
+note = "Description of the notification channel „Anmeldung“ in Android's settings."
+
+[browser_login_running]
+de = "Anmeldung im Browser läuft"
+en = "Signing in through the browser"
+
+[browser_login_continues_in_app]
+de = "Nach der Zustimmung geht es in RustyMail weiter."
+en = "Once you agree, RustyMail carries on."
+
+
+[keyring_unreadable]
+de = "Zugangsdaten nicht lesbar: {detail}"
+en = "Credentials not readable: {detail}"
+note = "Reason behind the core's storage sentence. {detail} is a technical cause. Before: „Zugangsdaten nicht lesbar“ + „: “ + detail."
+
+[keyring_not_sealable]
+de = "Zugangsdaten nicht verschliessbar: {detail}"
+en = "Credentials could not be encrypted: {detail}"
+note = "Before: „Zugangsdaten nicht verschliessbar“ + „: “ + detail."
+
+[keyring_not_storable]
+de = "Zugangsdaten nicht speicherbar: {detail}"
+en = "Credentials could not be stored: {detail}"
+note = "Before: „Zugangsdaten nicht speicherbar“ + „: “ + detail."
+
+[file_not_deletable]
+de = "{file} nicht löschbar"
+en = "{file} could not be deleted"
+
+[file_not_replaceable]
+de = "{file} nicht ersetzbar"
+en = "{file} could not be replaced"
+
+
+[new_version]
+de = "Neue Version {version}"
+en = "New version {version}"
+
+[update_action]
+de = "Aktualisieren"
+en = "Update"
+
+[update_loading_percent]
+de = "Wird geladen: {percent:n} %"
+en = "Downloading: {percent:n} %"
+
+[update_waiting_for_confirmation]
+de = "Wartet auf deine Bestätigung. RustyMail schließt sich danach."
+en = "Waiting for you to confirm. RustyMail closes afterwards."
+
+[allow_installing]
+de = "Installieren erlauben"
+en = "Allow installing"
+
+[allow_installing_explained]
+de = "Damit RustyMail neue Versionen selbst installieren kann, braucht es einmal deine Erlaubnis. Schalte sie auf der nächsten Seite ein und geh zurück. Das Update lädt dann von selbst."
+en = "For RustyMail to install new versions itself, it needs your permission once. On the next page, turn it on and come back. The update then downloads by itself."
+note = "Before: two literals joined with +."
+
+[to_the_setting]
+de = "Zur Einstellung"
+en = "Go to setting"
+
+[not_now]
+de = "Nicht jetzt"
+en = "Not now"
+
+[update_not_allowed_yet]
+de = "RustyMail darf noch keine Apps installieren."
+en = "RustyMail is not allowed to install apps yet."
+
+[update_download_interrupted]
+de = "Der Download ist abgebrochen. Er braucht Internet, und RustyMail muss offen bleiben."
+en = "The download stopped. It needs internet, and RustyMail has to stay open."
+
+[update_download_not_github]
+de = "Der Download führt nicht zu GitHub und wurde nicht geladen."
+en = "The download does not lead to GitHub and was not loaded."
+
+[update_github_error]
+de = "GitHub liefert die Datei gerade nicht (Fehler {code:n})."
+en = "GitHub is not delivering the file right now (error {code:n})."
+
+[update_not_enough_space]
+de = "Für die neue Version ist zu wenig Speicher frei."
+en = "There is not enough free space for the new version."
+
+[update_file_not_an_app]
+de = "Die geladene Datei ist keine lesbare App. Bitte noch einmal versuchen."
+en = "The downloaded file is not a readable app. Please try again."
+
+[update_file_not_rustymail]
+de = "Die geladene Datei ist nicht RustyMail und wurde verworfen."
+en = "The downloaded file is not RustyMail and was discarded."
+
+[update_file_signed_differently]
+de = "Die geladene Datei ist anders unterschrieben als diese App und wurde verworfen."
+en = "The downloaded file is signed differently from this app and was discarded."
+
+[update_file_not_newer]
+de = "Die geladene Datei ist nicht neuer als diese App."
+en = "The downloaded file is not newer than this app."
+
+[update_android_refuses_file]
+de = "Android nimmt die neue Version nicht an. Ist genug Speicher frei?"
+en = "Android does not accept the new version. Is there enough free space?"
+
+[update_no_installer]
+de = "Auf diesem Gerät lassen sich keine Apps installieren."
+en = "Apps cannot be installed on this device."
+
+[update_blocked]
+de = "Dieses Gerät hat die Installation blockiert."
+en = "This device blocked the installation."
+
+[update_rejected]
+de = "Android hat die neue Version abgelehnt."
+en = "Android rejected the new version."
+
+
+[with_server_and_password]
+de = "Mit Server und Passwort"
+en = "With server and password"
+
+[check_and_create]
+de = "Prüfen und anlegen"
+en = "Check and create"
+
+[sign_in_with]
+de = "Mit {provider}"
+en = "With {provider}"
+note = "Button; {provider} is Google or Microsoft."
+
+[signing_in_with_in_browser]
+de = "Anmeldung bei {provider} im Browser …"
+en = "Signing in to {provider} in the browser …"
+
+[continues_after_consent]
+de = "Nach der Zustimmung geht es hier von selbst weiter."
+en = "Once you agree, it carries on here by itself."
+
+[reopen_page]
+de = "Seite wieder öffnen"
+en = "Open the page again"
+
+[imap_and_smtp]
+de = "IMAP und SMTP"
+en = "IMAP and SMTP"
+
+[email_address]
+de = "E-Mail-Adresse"
+en = "Email address"
+
+[sender_name_optional]
+de = "Name im Absender (freiwillig)"
+en = "Name as sender (optional)"
+
+[username_empty_address]
+de = "Benutzername (leer: die Adresse)"
+en = "Username (empty: the address)"
+
+
+[assistant_settings_hint]
+de = "Gespräche zusammenfassen mit Claude oder Ollama"
+en = "Summarize conversations with Claude or Ollama"
+
+[about_rustymail]
+de = "Über RustyMail"
+en = "About RustyMail"
+
+[version]
+de = "Version"
+en = "Version"
+
+[conversations]
+de = "Gespräche"
+en = "Conversations"
+note = "Heading in the settings above the reading order."
+
+[oldest_message_on_top]
+de = "Älteste Nachricht oben"
+en = "Oldest message on top"
+
+[newest_message_on_top]
+de = "Neueste Nachricht oben"
+en = "Newest message on top"
+
+[on_new_mail]
+de = "Bei neuer Post"
+en = "On new mail"
+
+[on_new_mail_explained]
+de = "Wenn die App nicht vorn ist: Absender und Betreff neuer Mails im Eingang."
+en = "When the app is not in front: sender and subject of new mail in the inbox."
+
+[notifications_not_allowed]
+de = "Android erlaubt RustyMail keine Benachrichtigungen."
+en = "Android does not allow RustyMail to show notifications."
+
+[allow]
+de = "Erlauben"
+en = "Allow"
+
+[edit_account]
+de = "Konto bearbeiten"
+en = "Edit account"
+
+[remove_account_explained]
+de = "Die App vergisst das Konto, seine Mails auf diesem Gerät und das Passwort. Beim Server bleibt alles, wie es ist."
+en = "The app forgets the account, its mail on this device and the password. On the server everything stays as it is."
+note = "Before: two literals joined with +."
+
+[account_name_in_app]
+de = "Name des Kontos in der App"
+en = "Name of the account in the app"
+
+[signed_in_via_browser]
+de = "Angemeldet über den Browser: Server und Anmeldung stellt der Anbieter."
+en = "Signed in via the browser: the provider takes care of server and sign-in."
+
+[login_works]
+de = "Anmeldung klappt."
+en = "Sign-in works."
+note = "After „Verbindung prüfen“ for a JMAP account. Before: „Anmeldung klappt“ + „.“."
+
+[login_works_in_and_out]
+de = "Anmeldung klappt: Posteingang und Postausgang."
+en = "Sign-in works: incoming and outgoing."
+note = "After „Verbindung prüfen“ for an IMAP account. Before: „Anmeldung klappt“ + „: Posteingang und Postausgang.“."
+
+
+[assistant_page_explained]
+de = "Fasst ein Gespräch auf Knopfdruck zusammen. Ohne Quelle ist RustyMail ein Mail-Client ohne Assistent."
+en = "Summarizes a conversation at the press of a button. Without a source RustyMail is a mail client without an assistant."
+note = "Before: two literals joined with +."
+
+[api_key_stored]
+de = "Ein API-Schlüssel ist hinterlegt."
+en = "An API key is stored."
+
+[api_key_stored_explained]
+de = "Er liegt im Schlüsselspeicher des Geräts und wird nicht angezeigt."
+en = "It is in the device's key store and is not shown."
+
+[ollama_has_no_models]
+de = "Dieses Ollama hat keine Modelle."
+en = "This Ollama has no models."
+
+[assistant_accounts_explained]
+de = "Für welche Konten der Assistent Mails lesen darf. Er liest nur, wenn du in einem Gespräch „Zusammenfassen“ drückst."
+en = "Which accounts the assistant may read mail from. It reads only when you press “Summarize” in a conversation."
+note = "Before: two literals joined with +."
+
+[consent_since]
+de = "Eingeschaltet am {date}."
+en = "Switched on since {date}."
+
+[choose_model]
+de = "Modell wählen"
+en = "Choose a model"
+
+[assistant_accounts_off_again]
+de = "Die Konten sind wieder ausgeschaltet; schalte sie unten neu ein."
+en = "The accounts are switched off again; switch them on below."
+note = "Same text as shared.toml [accounts_switched_off_again], which is not on android; I6 merges them. Follows the saved sentence."
+
+
+[write_formatted_explained]
+de = "Neue Mails beginnen mit Fett, Listen, Links und Bildern — sonst als reiner Text."
+en = "New mails start with bold, lists, links and images — otherwise as plain text."
+
+[signature_remote_images]
+de.one = "Die gespeicherte Signatur lädt {count:n} Bild(er) von einem fremden Server. Viele Empfänger blockieren das, und der Editor zeigt sie nicht — „Bilder übernehmen“ holt sie einmal und bettet sie ein."
+de.other = "Die gespeicherte Signatur lädt {count:n} Bild(er) von einem fremden Server. Viele Empfänger blockieren das, und der Editor zeigt sie nicht — „Bilder übernehmen“ holt sie einmal und bettet sie ein."
+en.one = "The saved signature loads {count:n} image from another server. Many recipients block that, and the editor does not show it — “Take over images” fetches it once and embeds it."
+en.other = "The saved signature loads {count:n} images from another server. Many recipients block that, and the editor does not show them — “Take over images” fetches them once and embeds them."
+note = "Before: three literals joined with +; German keeps „Bild(er)“ in both forms, so it reads as before."
+
+[signature_last_saved]
+de = "Zuletzt gespeichert, wie der Empfänger sie sieht:"
+en = "Last saved, as the recipient sees it:"
+
+[load_html_from_file]
+de = "Aus Datei laden"
+en = "Load from file"
+note = "Button; shared.toml [load_from_file] has „…“ and is not on android."
+
+[insert_html_explained]
+de = "Der Quelltext ersetzt die Signatur im Editor. Skripte, Formulare und fremdes CSS entfernt RustyMail; Tabellen bleiben, wie sie sind."
+en = "The source replaces the signature in the editor. RustyMail removes scripts, forms and foreign CSS; tables stay as they are."
+note = "Before: two literals joined with +."
+
+[signature_html]
+de = "HTML der Signatur"
+en = "HTML of the signature"
