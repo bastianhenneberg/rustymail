@@ -92,6 +92,8 @@ private struct Bildschirme: View {
             }
         case .imageApprovals:
             ImageApprovalsScreen(umgebung: umgebung)
+        case .assistant:
+            AssistantSettingsScreen(umgebung: umgebung)
         }
     }
 }

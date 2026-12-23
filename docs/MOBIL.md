@@ -184,7 +184,8 @@ apps/ios/build.sh --testserver nachzug  # Kreise, Stapel, Original, Farbschema; 
 apps/ios/build.sh --testserver sortierung  # Filtern und sortieren; vorher
                                         # docs/sortierung_testpost.py laufen lassen
 apps/ios/build.sh --testserver parity     # Zeitleiste, Zahl, Reihenfolge, Bilder, Anhänge,
-                                        # Auswahl, Mailschrift; vorher docs/parity_testpost.py
+                                        # Auswahl, Mailschrift, Assistent (schickt nichts);
+                                        # vorher docs/parity_testpost.py
 apps/ios/build.sh --testserver nachholen   # Ältere Mails nachholen; vorher
                                         # docs/nachholen_testpost.py, und auf dem Mac
                                         # docs/nachholen_vermittler.py vor GreenMail
@@ -258,9 +259,18 @@ Linux-Rechner per `ssh -R` durchgereicht) und das Passwort des Benutzers
   ungelesenen (sonst der neuesten) über `ScrollPosition`, einmal je Öffnen.
   „Älteste zuerst“/„Neueste zuerst“ und die Mailschrift gelten je Gerät und
   liegen als Dateien neben `darstellung` (`conversation_order`, `mailschrift`,
-  `ReadingPreferences`). Den Kreis je Nachricht und „Als Spam“ zieht die App
-  erst nach, wenn der Kern `absenderbild` und `ordner_fuer_rolle` exportiert —
-  in Swift nachgebaut wird beides nicht.
+  `ReadingPreferences`). Den Kreis je Nachricht liefert `sender_avatar`, den
+  Spam-Ordner für „Als Spam“ `folder_for_role` — in Swift nachgebaut wird
+  beides nicht.
+- Der Assistent (`Assistent/`): Einstellungen → Assistent wählt die Quelle
+  (Aus, Claude mit API-Schlüssel, Ollama unter einer Adresse im Netz; Claude
+  per Abo gibt es nur am Rechner) und je Konto die Einwilligung mit dem Satz,
+  wohin der Mailtext geht. Der Schlüssel geht in den Tresor des Kerns, also
+  den Schlüsselbund, und kommt nicht zurück. Im Gespräch fasst
+  „Zusammenfassen“ nur auf Knopfdruck zusammen; die Karte heisst „Vorschlag …
+  · bitte prüfen“ und lebt nur im Arbeitsspeicher des Kerns. Die
+  Einstellungsaufrufe des Kerns sind synchron (SQLite, Schlüsselbund):
+  `HintergrundKern` legt auch sie mit `@concurrent` vom Hauptthread.
 - Bilder: „Immer von … laden“ merkt den Absender im Kern
   (`bilderfreigabe_setzen`); Einstellungen → „Bilder automatisch laden“ nimmt
   die Freigabe zurück. Anhänge öffnet Quick Look, „Teilen“ holt die Datei

@@ -46,7 +46,7 @@ final class ParityTour: XCTestCase {
 
         // 3 — Settings → Lesen, and the timeline the other way round.
         app.buttons["einstellungen"].tap()
-        warten(app.buttons["reihenfolge"], 10, "Die Reihenfolge")
+        reveal(app.buttons["reihenfolge"], app)
         app.buttons["reihenfolge"].tap()
         warten(app.buttons["Neueste zuerst"], 10, "„Neueste zuerst“")
         app.buttons["Neueste zuerst"].tap()
@@ -60,6 +60,7 @@ final class ParityTour: XCTestCase {
         picture("94-zeitleiste-neueste-zuerst-\(mode)", app)
         back(app)
         app.buttons["einstellungen"].tap()
+        reveal(app.buttons["reihenfolge"], app)
         app.buttons["reihenfolge"].tap()
         app.buttons["Älteste zuerst"].tap()
         back(app)
@@ -79,11 +80,12 @@ final class ParityTour: XCTestCase {
         // 6 — Choosing several.
         app.buttons["auswaehlen"].tap()
         warten(app.buttons["auswahlFertig"], 10, "Die Auswahl")
-        self.row("Lena Sommer", app).tap()
-        self.row("Schlüsselübergabe", app).tap()
+        // While choosing, rows are cells, not buttons.
+        cell("Lena Sommer", app).tap()
+        cell("Schlüsselübergabe", app).tap()
         sleep(1)
-        XCTAssertTrue(app.navigationBars["2 ausgewählt"].exists, "Die Zahl der Gewählten im Titel")
         picture("97-auswahl-\(mode)", app)
+        XCTAssertTrue(app.navigationBars["2 ausgewählt"].exists, "Die Zahl der Gewählten im Titel")
         app.buttons["auswahlMehr"].tap()
         sleep(1)
         picture("98-auswahl-mehr-\(mode)", app)
@@ -112,6 +114,7 @@ final class ParityTour: XCTestCase {
         picture("101-bilder-freigegeben", app)
         back(app)
         app.buttons["einstellungen"].tap()
+        reveal(app.buttons["bilderfreigaben"], app)
         app.buttons["bilderfreigaben"].tap()
         let approved = app.staticTexts.matching(identifier: "freigabe").firstMatch
         warten(approved, 10, "Der freigegebene Absender")
@@ -120,6 +123,7 @@ final class ParityTour: XCTestCase {
         back(app)
 
         // 7 — The mail font, seen on a mail without one of its own.
+        reveal(app.buttons["mailschrift"], app)
         app.buttons["mailschrift"].tap()
         app.buttons["Mit Serifen"].tap()
         sleep(1)
@@ -154,6 +158,40 @@ final class ParityTour: XCTestCase {
         for _ in 0..<2 { app.collectionViews.firstMatch.swipeUp() }
         sleep(1)
         picture("107-signatur-art", app)
+        back(app)
+
+        // 8 — The assistant. Nothing goes out: first without consent, then
+        // Claude without a key.
+        app.buttons["einstellungen"].tap()
+        reveal(app.buttons["assistent"], app)
+        app.buttons["assistent"].tap()
+        warten(app.buttons["Claude"], 10, "Die Wahl der Quelle")
+        sleep(1)
+        picture("108-assistent-aus", app)
+        app.buttons["Claude"].tap()
+        warten(app.secureTextFields["schluessel"], 10, "Das Feld für den Schlüssel")
+        sleep(1)
+        picture("109-assistent-claude", app)
+        back(app)
+        row(Self.conversation, app).tap()
+        warten(app.buttons["zusammenfassen"], 20, "„Zusammenfassen“")
+        app.buttons["zusammenfassen"].tap()
+        warten(app.descendants(matching: .any)["zusammenfassungHinweis"].firstMatch, 20, "Der Hinweis ohne Einwilligung")
+        sleep(1)
+        picture("110-zusammenfassen-ohne-einwilligung", app)
+        app.buttons["zuAssistent"].tap()
+        let consent = app.switches.matching(identifier: "einwilligung").firstMatch
+        reveal(consent, app)
+        consent.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        sleep(1)
+        picture("111-assistent-konto-eingeschaltet", app)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        warten(app.buttons["zusammenfassen"], 20, "Zurück im Gespräch")
+        app.buttons["zusammenfassen"].tap()
+        warten(app.buttons["zuAssistent"], 20, "Der Fehler ohne Schlüssel")
+        sleep(1)
+        picture("112-zusammenfassen-ohne-schluessel", app)
+        back(app)
     }
 
     // MARK: Helpers
@@ -175,6 +213,21 @@ final class ParityTour: XCTestCase {
     @MainActor
     private func row(_ part: String, _ app: XCUIApplication) -> XCUIElement {
         app.collectionViews.buttons.containing(NSPredicate(format: "label CONTAINS %@", part)).firstMatch
+    }
+
+    @MainActor
+    private func cell(_ part: String, _ app: XCUIApplication) -> XCUIElement {
+        app.collectionViews.cells.containing(NSPredicate(format: "label CONTAINS %@", part)).firstMatch
+    }
+
+    /// Settings are longer than the screen: roll until the element can be tapped.
+    @MainActor
+    private func reveal(_ element: XCUIElement, _ app: XCUIApplication) {
+        _ = element.waitForExistence(timeout: 3)
+        for _ in 0..<6 where !(element.exists && element.isHittable) {
+            app.collectionViews.firstMatch.swipeUp()
+        }
+        warten(element, 5, "\(element)")
     }
 
     @MainActor

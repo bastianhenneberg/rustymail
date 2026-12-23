@@ -47,6 +47,20 @@ protocol KernDienst: Sendable {
     func bilderfreigabeEntfernen(absender: String) async throws
     func bilderfreigaben() async throws -> [String]
 
+    // The assistant (#11776): one source for every account, consent per account.
+    func assistentEinstellung() async throws -> Assistentquelle
+    func assistentEinstellen(quelle: Assistentquelle) async throws -> Assistentquelle
+    func assistentOllamaPruefen(adresse: String) async throws -> Ollamaangabe
+    func assistentOllamaModelle(adresse: String) async throws -> [String]
+    func assistentSchluesselSetzen(schluessel: String) async throws
+    func assistentSchluesselLoeschen() async throws
+    func assistentSchluesselVorhanden() async throws -> Bool
+    func assistentEinwilligung(kontoId: String) async throws -> Int64?
+    func assistentEinwilligen(kontoId: String, ja: Bool) async throws -> Int64?
+    func assistentZusammenfassen(ordnerId: String, threadId: String) async throws -> String
+    func assistentLage(ordnerId: String, threadId: String) async throws -> Assistentlage
+    func assistentLageVergessen(ordnerId: String, threadId: String) async throws
+
     func gespraecheWegraeumen(ordnerId: String, threadIds: [String], ziel: Ordnerrolle) async throws -> Verschiebung
     func gespraecheVerschieben(ordnerId: String, threadIds: [String], nachOrdnerId: String) async throws -> Verschiebung
     func schlummern(ordnerId: String, threadIds: [String], bis: Int64) async throws -> Verschiebung

@@ -11,6 +11,8 @@ enum Route: Hashable {
     case einrichten
     /// Senders whose images load without asking.
     case imageApprovals
+    /// The assistant's source and the accounts it may read.
+    case assistant
 }
 
 /// Womit die Schreibmaske beginnt. Sie liegt als Blatt über allem.

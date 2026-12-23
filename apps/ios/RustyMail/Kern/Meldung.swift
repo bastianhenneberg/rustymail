@@ -3,6 +3,7 @@
 /// Ein Fehler des Kerns als Satz für die Person. Jeder Fall des Kerns hat hier
 /// seinen Text; was sonst ankommt, ist ein Fehler der App und wird so benannt.
 func alsMeldung(_ fehler: any Error) -> String {
+    if let fehler = fehler as? Assistentfehler { return assistantMessage(fehler) }
     guard let fehler = fehler as? Fehler else {
         return "Unerwarteter Fehler in der App: \(type(of: fehler))"
     }

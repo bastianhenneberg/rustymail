@@ -237,4 +237,57 @@ final class HintergrundKern: KernDienst {
     @concurrent func sucheNachtragen(anzahl: UInt32) async throws -> UInt32 {
         try await kern.sucheNachtragen(anzahl: anzahl)
     }
+
+    // MARK: The assistant (#11776)
+
+    // Most of these are synchronous in the core (SQLite, the Keychain vault):
+    // `@concurrent` keeps them off the main thread all the same.
+
+    @concurrent func assistentEinstellung() async throws -> Assistentquelle {
+        try kern.assistentEinstellung()
+    }
+
+    @concurrent func assistentEinstellen(quelle: Assistentquelle) async throws -> Assistentquelle {
+        try kern.assistentEinstellen(quelle: quelle)
+    }
+
+    @concurrent func assistentOllamaPruefen(adresse: String) async throws -> Ollamaangabe {
+        try kern.assistentOllamaPruefen(adresse: adresse)
+    }
+
+    @concurrent func assistentOllamaModelle(adresse: String) async throws -> [String] {
+        try await kern.assistentOllamaModelle(adresse: adresse)
+    }
+
+    @concurrent func assistentSchluesselSetzen(schluessel: String) async throws {
+        try kern.assistentSchluesselSetzen(schluessel: schluessel)
+    }
+
+    @concurrent func assistentSchluesselLoeschen() async throws {
+        try kern.assistentSchluesselLoeschen()
+    }
+
+    @concurrent func assistentSchluesselVorhanden() async throws -> Bool {
+        try kern.assistentSchluesselVorhanden()
+    }
+
+    @concurrent func assistentEinwilligung(kontoId: String) async throws -> Int64? {
+        try kern.assistentEinwilligung(kontoId: kontoId)
+    }
+
+    @concurrent func assistentEinwilligen(kontoId: String, ja: Bool) async throws -> Int64? {
+        try kern.assistentEinwilligen(kontoId: kontoId, ja: ja)
+    }
+
+    @concurrent func assistentZusammenfassen(ordnerId: String, threadId: String) async throws -> String {
+        try await kern.assistentZusammenfassen(ordnerId: ordnerId, threadId: threadId)
+    }
+
+    @concurrent func assistentLage(ordnerId: String, threadId: String) async throws -> Assistentlage {
+        try kern.assistentLage(ordnerId: ordnerId, threadId: threadId)
+    }
+
+    @concurrent func assistentLageVergessen(ordnerId: String, threadId: String) async throws {
+        try kern.assistentLageVergessen(ordnerId: ordnerId, threadId: threadId)
+    }
 }

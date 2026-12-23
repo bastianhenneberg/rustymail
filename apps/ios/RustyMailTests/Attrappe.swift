@@ -456,6 +456,91 @@ struct FesteQuelle: KernQuelle {
     func kern() async throws -> any KernDienst {
         attrappe
     }
+
+    // MARK: The assistant (#11776)
+
+    var assistantSource: Assistentquelle = .aus
+    var assistantKey = false
+    var consents: [String: Int64] = [:]
+    var ollamaModels: [String] = []
+    /// What summarizing answers, or how it fails.
+    var summary = "Kurz gesagt."
+    var summaryFailure: Assistentfehler?
+    var situation = Assistentlage(zusammenfassung: nil, antwort: nil, ordner: nil)
+
+    func assistentEinstellung() async throws -> Assistentquelle {
+        try ruf("assistentEinstellung")
+        return assistantSource
+    }
+
+    /// Like the core: another target revokes every consent.
+    func assistentEinstellen(quelle: Assistentquelle) async throws -> Assistentquelle {
+        try ruf("assistentEinstellen")
+        if target(assistantSource) != target(quelle) { consents = [:] }
+        assistantSource = quelle
+        return quelle
+    }
+
+    private func target(_ quelle: Assistentquelle) -> String? {
+        switch quelle {
+        case .aus: nil
+        case .anthropic: "anthropic"
+        case .claudeAbo: "claude_abo"
+        case let .ollama(adresse, _): "ollama \(adresse)"
+        }
+    }
+
+    func assistentOllamaPruefen(adresse: String) async throws -> Ollamaangabe {
+        try ruf("assistentOllamaPruefen")
+        return Ollamaangabe(adresse: adresse.trimmingCharacters(in: .whitespaces), hinweis: nil)
+    }
+
+    func assistentOllamaModelle(adresse: String) async throws -> [String] {
+        try ruf("assistentOllamaModelle")
+        return ollamaModels
+    }
+
+    func assistentSchluesselSetzen(schluessel: String) async throws {
+        try ruf("assistentSchluesselSetzen")
+        assistantKey = true
+    }
+
+    func assistentSchluesselLoeschen() async throws {
+        try ruf("assistentSchluesselLoeschen")
+        assistantKey = false
+    }
+
+    func assistentSchluesselVorhanden() async throws -> Bool {
+        try ruf("assistentSchluesselVorhanden")
+        return assistantKey
+    }
+
+    func assistentEinwilligung(kontoId: String) async throws -> Int64? {
+        try ruf("assistentEinwilligung")
+        return consents[kontoId]
+    }
+
+    func assistentEinwilligen(kontoId: String, ja: Bool) async throws -> Int64? {
+        try ruf("assistentEinwilligen:\(ja)")
+        consents[kontoId] = ja ? 1_766_400_000_000 : nil
+        return consents[kontoId]
+    }
+
+    func assistentZusammenfassen(ordnerId: String, threadId: String) async throws -> String {
+        try ruf("assistentZusammenfassen")
+        if let summaryFailure { throw summaryFailure }
+        return summary
+    }
+
+    func assistentLage(ordnerId: String, threadId: String) async throws -> Assistentlage {
+        try ruf("assistentLage")
+        return situation
+    }
+
+    func assistentLageVergessen(ordnerId: String, threadId: String) async throws {
+        try ruf("assistentLageVergessen")
+        situation = Assistentlage(zusammenfassung: nil, antwort: nil, ordner: nil)
+    }
 }
 
 // MARK: Bausteine

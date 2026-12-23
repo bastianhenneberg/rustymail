@@ -19,11 +19,13 @@ struct GespraechBildschirm: View {
     /// Where the view stands; set once when the conversation has arrived.
     @State private var position = ScrollPosition(idType: String.self)
     @State private var jumped = false
+    @State private var summary: SummaryModel
 
     init(umgebung: Umgebung, ordnerId: String, threadId: String, betreff: String, markiert: Bool) {
         self.umgebung = umgebung
         self.betreff = betreff
         _bilder = State(initialValue: Mailbilder(quelle: umgebung.quelle))
+        _summary = State(initialValue: SummaryModel(quelle: umgebung.quelle, ordnerId: ordnerId, threadId: threadId))
         _modell = State(initialValue: GespraechModell(
             quelle: umgebung.quelle,
             ordnerId: ordnerId,
@@ -43,6 +45,8 @@ struct GespraechBildschirm: View {
                     .padding(.horizontal, 16)
                     .padding(.bottom, 4)
                     .accessibilityIdentifier("betreff")
+                SummaryCard(model: summary) { app.oeffnen(.assistant) }
+                    .id("summary")
                 ForEach(entries) { entry in
                     let above = entry.id != entries.first?.id
                     let below = entry.id != entries.last?.id
@@ -91,6 +95,14 @@ struct GespraechBildschirm: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                if summary.available {
+                    Button("Zusammenfassen", systemImage: "sparkles") {
+                        withAnimation { position.scrollTo(edge: .top) }
+                        Task { await summary.summarize() }
+                    }
+                    .disabled(summary.running || modell.nachrichten.isEmpty)
+                    .accessibilityIdentifier("zusammenfassen")
+                }
                 Button(modell.markiert ? "Markierung entfernen" : "Markieren", systemImage: modell.markiert ? "star.fill" : "star") {
                     Task { await modell.markieren() }
                 }
@@ -110,6 +122,12 @@ struct GespraechBildschirm: View {
                             Button(ziel.beschriftung) {
                                 Task { await modell.verschieben(nachOrdnerId: ziel.id) }
                             }
+                        }
+                    }
+                    // The core finds the spam folder, by role or by name.
+                    if let spam = folderForRole(folders: modell.ordner, role: .spam) {
+                        Button("Als Spam", systemImage: "xmark.bin") {
+                            Task { await modell.verschieben(nachOrdnerId: spam.id) }
                         }
                     }
                 }
@@ -140,6 +158,8 @@ struct GespraechBildschirm: View {
         }
         .task { await modell.laden() }
         .task { await modell.hoeren(umgebung.ereignisse.strom()) }
+        // Again on every return, e.g. from the assistant's settings.
+        .task { await summary.load() }
         // Which senders may load images at once; again when messages come in.
         .task(id: modell.nachrichten.map(\.id)) { await bilder.refresh(modell.nachrichten.map(\.id)) }
         .onChange(of: app.schreiben) { _, neu in
