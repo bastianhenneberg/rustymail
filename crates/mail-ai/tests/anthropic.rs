@@ -185,7 +185,7 @@ async fn injected_instruction_becomes_unusable() {
     let payload = fake.last_request().json();
     assert_eq!(
         payload["output_config"]["format"]["schema"]["properties"]["ordner"]["enum"],
-        json!(["Rechnungen", "Privat"])
+        json!(["Rechnungen", "Privat", "(keiner passt)"])
     );
 }
 

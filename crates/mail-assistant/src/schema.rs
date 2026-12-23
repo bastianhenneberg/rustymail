@@ -17,9 +17,15 @@ use serde_json::{Value, json};
 
 use crate::shape::Action;
 
+/// The entry of the folder list that means: none fits. An entry like the
+/// others and not `null`: qwen3:8b never chose `null` (0 of 9) and took the
+/// archive instead, this entry it chose every time (9 of 9, measured
+/// 23.12.2026). No folder passed in may have this name.
+pub const NO_FOLDER: &str = "(keiner passt)"; // i18n: keep — part of the prompt
+
 /// An object with exactly the one field of the action
 /// ([`crate::ActionKind::field`]). For a folder the value is restricted to
-/// the names passed in.
+/// the names passed in and [`NO_FOLDER`].
 pub fn schema(action: &Action) -> Value {
     let field = action.kind().field();
     // i18n: keep-start — descriptions the model reads, part of the prompt
@@ -35,8 +41,8 @@ pub fn schema(action: &Action) -> Value {
         }),
         Action::Folder { folder } => json!({
             "type": "string",
-            "enum": folder,
-            "description": "Genau einer der vorhandenen Ordner.",
+            "enum": folder.iter().map(String::as_str).chain([NO_FOLDER]).collect::<Vec<_>>(),
+            "description": "Genau einer der vorhandenen Ordner, oder dass keiner passt.",
         }),
         Action::Proofread { .. } | Action::Rephrase { .. } => json!({
             "type": "array",
@@ -111,13 +117,13 @@ mod tests {
     }
 
     #[test]
-    fn folder_only_from_the_list() {
+    fn folder_only_from_the_list_or_none() {
         let schema = schema(&Action::Folder {
             folder: vec!["Rechnungen".into(), "Privat".into()],
         });
         assert_eq!(
             schema["properties"]["ordner"]["enum"],
-            json!(["Rechnungen", "Privat"])
+            json!(["Rechnungen", "Privat", "(keiner passt)"])
         );
     }
 }

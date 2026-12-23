@@ -11,6 +11,7 @@ use std::fmt::Write as _;
 use serde_json::Value;
 
 use crate::markdown::{plain_text, plain_text_like};
+use crate::schema::NO_FOLDER;
 use crate::shape::{Action, Suggestion};
 
 /// A summary has at most this many characters. A longer one does not
@@ -50,7 +51,9 @@ fn unusable(reason: impl Into<String>) -> ShapeError {
 /// - The text is [`sanitized`](sanitize) and must not be empty afterwards.
 /// - Summary at most [`MAX_SUMMARY_CHARS`] characters, reply at most
 ///   [`MAX_REPLY_BYTES`] bytes.
-/// - A folder must be **verbatim** one of those passed in.
+/// - A folder must be one of those passed in; only upper and lower case may
+///   differ, and only if that leaves no doubt. [`NO_FOLDER`] means none
+///   fits and leaves the field empty; a missing field is an error.
 /// - Own text (proofread, rephrase) comes back with exactly as many lines
 ///   and the same image markers.
 /// - Markdown is taken out ([`plain_text`]): every app shows plain text.
@@ -107,16 +110,31 @@ pub fn validate(action: &Action, reply: &str) -> Result<Suggestion, ShapeError> 
             suggestion.reply = Some(text);
         }
         Action::Folder { folder } => {
-            // Verbatim, not sanitized and not case-insensitive: a folder
-            // whose name is merely similar is a different folder.
-            let Some(found) = folder.iter().find(|name| **name == raw) else {
+            let Some(found) = listed_folder(folder, &raw) else {
                 return Err(unusable(mail_texts::reason_folder_not_listed()));
             };
-            suggestion.folder = Some(found.clone());
+            suggestion.folder = (found != NO_FOLDER).then(|| found.to_owned());
         }
         Action::Proofread { .. } | Action::Rephrase { .. } => unreachable!("returned above"),
     }
     Ok(suggestion)
+}
+
+/// The entry of the list, [`NO_FOLDER`] included, that `raw` names. Verbatim first; Claude up to 5.5 may return an
+/// enum value in different upper and lower case (Anthropic's documentation,
+/// 23.12.2026), so that counts as well if exactly one folder matches.
+/// Nothing else is forgiven: a merely similar name is a different folder.
+fn listed_folder<'a>(folder: &'a [String], raw: &str) -> Option<&'a str> {
+    let names = || folder.iter().map(String::as_str).chain([NO_FOLDER]);
+    if let Some(found) = names().find(|name| *name == raw) {
+        return Some(found);
+    }
+    let lower = raw.to_lowercase();
+    let mut similar = names().filter(|name| name.to_lowercase() == lower);
+    match (similar.next(), similar.next()) {
+        (Some(found), None) => Some(found),
+        _ => None,
+    }
 }
 
 fn clean_text(raw: &str, field: &str) -> Result<String, ShapeError> {
@@ -364,10 +382,10 @@ mod tests {
     }
 
     #[test]
-    fn folder_must_match_the_list_verbatim() {
+    fn folder_must_be_in_the_list() {
         let suggestion = validate(&folder(), r#"{"ordner":"Privat"}"#).expect("valid");
         assert_eq!(suggestion.folder.as_deref(), Some("Privat"));
-        for wrong in ["Bank", "privat", "Privat ", "Privat\u{200B}", ""] {
+        for wrong in ["Bank", "Priva", "Privat ", "Privat\u{200B}", ""] {
             let reply = serde_json::json!({ "ordner": wrong }).to_string();
             assert!(
                 matches!(
@@ -376,6 +394,43 @@ mod tests {
                 ),
                 "{wrong:?}"
             );
+        }
+    }
+
+    /// Claude up to 5.5 may change the case of an enum value. The list's own
+    /// spelling comes back; two folders that differ only in case stay apart.
+    #[test]
+    fn folder_in_different_case_counts_only_without_doubt() {
+        let ask = |folder: &[&str], name: &str| {
+            let action = Action::Folder {
+                folder: folder.iter().map(|name| (*name).to_owned()).collect(),
+            };
+            validate(&action, &serde_json::json!({ "ordner": name }).to_string())
+                .map(|suggestion| suggestion.folder)
+        };
+        assert_eq!(
+            ask(&["Kunden / müller", "Privat"], "Kunden / Müller"),
+            Ok(Some("Kunden / müller".into()))
+        );
+        assert_eq!(ask(&["Bank", "bank"], "bank"), Ok(Some("bank".into())));
+        assert!(ask(&["Bank", "bank"], "BANK").is_err());
+    }
+
+    /// "None fits" has to be said, with the entry from the list: a missing
+    /// field, an empty or an invented name is not that.
+    #[test]
+    fn no_folder_fits_has_to_be_said() {
+        assert_eq!(
+            validate(&folder(), r#"{"ordner":"(keiner passt)"}"#),
+            Ok(Suggestion::default())
+        );
+        for wrong in [
+            "{}",
+            r#"{"ordner":""}"#,
+            r#"{"ordner":null}"#,
+            r#"{"ordner":"keiner"}"#,
+        ] {
+            assert!(validate(&folder(), wrong).is_err(), "{wrong}");
         }
     }
 

@@ -7,7 +7,7 @@
 
 use serde_json::Value;
 
-use crate::schema::schema;
+use crate::schema::{NO_FOLDER, schema};
 use crate::shape::{Action, ActionKind, MailContent, Message, Tone};
 use crate::validation::{ShapeError, sanitize};
 
@@ -121,7 +121,10 @@ pub fn request(action: &Action, mail: &MailContent, id: &str) -> Result<Request,
                 .map(|name| format!("- {name}"))
                 .collect::<Vec<_>>()
                 .join("\n");
-            FOLDER_PROMPT.replace("{ORDNER}", &list)
+            // The list last: a folder name containing "{KEINER}" stays as it is.
+            FOLDER_PROMPT
+                .replace("{KEINER}", NO_FOLDER)
+                .replace("{ORDNER}", &list)
         }
         Action::Proofread { .. } | Action::Rephrase { .. } => {
             unreachable!("returned above")
@@ -345,7 +348,7 @@ mod tests {
         assert!(
             folder
                 .system
-                .contains("- \"Rechnungen\"\n- \"Kunden/\\\"A\\\"\"")
+                .contains("- \"Rechnungen\"\n- \"Kunden/\\\"A\\\"\"\n- \"(keiner passt)\"\n")
         );
     }
 
