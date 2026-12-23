@@ -313,6 +313,10 @@ impl ImapBackend {
     }
 
     async fn log_in_with(&self, secret: &str) -> Result<ServerSession> {
+        #[cfg(feature = "test-support")]
+        crate::test_net::check(&self.access.host)
+            .map_err(|refused| ProtocolError::Unreachable(refused.to_string()))?;
+
         let mut tcp = TcpStream::connect((self.access.host.as_str(), self.access.port))
             .await
             .map_err(|error| {
@@ -544,6 +548,10 @@ impl ImapBackend {
         } else {
             builder
         };
+
+        #[cfg(feature = "test-support")]
+        crate::test_net::check(&target.host)
+            .map_err(|refused| ProtocolError::Unreachable(refused.to_string()))?;
 
         builder.connect().await.map_err(convert_smtp_error)
     }

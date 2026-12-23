@@ -18,6 +18,8 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+# The test net guard: no test reaches a foreign machine.
+mail-proto = { workspace = true, features = ["test-support"] }
 mail-parser.workspace = true
 # Timeouts pass in tests without waiting.
 tokio = { workspace = true, features = ["test-util"] }

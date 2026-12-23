@@ -36,11 +36,13 @@ pub async fn fetch(address: &str) -> Result<(Vec<u8>, String)> {
     )
     .map_err(ProtocolError::Unexpected)?;
 
-    let mut response = client
-        .get(address.trim())
-        .send()
-        .await
-        .map_err(|error| ProtocolError::Unreachable(error.to_string()))?;
+    let mut response = client.get(address.trim()).send().await.map_err(|error| {
+        #[cfg(feature = "test-support")]
+        if let Some(refused) = crate::test_net::refusal(&error) {
+            return ProtocolError::Unreachable(refused.to_string());
+        }
+        ProtocolError::Unreachable(error.to_string())
+    })?;
     if !response.status().is_success() {
         return Err(ProtocolError::Unexpected(format!(
             "HTTP {}",

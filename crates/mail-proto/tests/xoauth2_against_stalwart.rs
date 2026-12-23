@@ -25,9 +25,12 @@ use mail_proto::imap::ImapBackend;
 use mail_proto::{AccountBackend, AuthMethod, ServerAccess, TlsMode};
 
 fn access(secret: &str, auth_method: AuthMethod) -> ServerAccess {
+    let host = std::env::var("RUSTYMAIL_IMAP_HOST")
+        .expect("set RUSTYMAIL_IMAP_HOST — see the top of this file");
+    // Whoever sets the variable means this server.
+    mail_proto::test_net::allow_host(&host);
     ServerAccess {
-        host: std::env::var("RUSTYMAIL_IMAP_HOST")
-            .expect("set RUSTYMAIL_IMAP_HOST — see the top of this file"),
+        host,
         port: 993,
         username: std::env::var("RUSTYMAIL_IMAP_USER").expect("set RUSTYMAIL_IMAP_USER"),
         secret: secret.to_owned(),

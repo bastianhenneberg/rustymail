@@ -42,6 +42,9 @@ impl Device {
         )
         .expect("core");
         let user = setting("RUSTYMAIL_BACKFILL_USER");
+        let session = setting("RUSTYMAIL_BACKFILL_JMAP");
+        // Whoever sets the variable means this server.
+        mail_proto::test_net::allow_host(&session);
         let account = core
             .create_account(NewAccount {
                 sender_name: None,
@@ -55,7 +58,7 @@ impl Device {
                     tls_mode: TlsMode::Tls,
                     auth_method: AuthMethod::Password,
                     provider: None,
-                    jmap_session: Some(setting("RUSTYMAIL_BACKFILL_JMAP")),
+                    jmap_session: Some(session),
                     smtp_host: None,
                     smtp_port: None,
                 },

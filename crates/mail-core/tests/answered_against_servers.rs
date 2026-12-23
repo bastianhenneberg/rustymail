@@ -47,7 +47,10 @@ struct Server {
 }
 
 fn jmap_base() -> String {
-    std::env::var("RUSTYMAIL_ANSWERED_JMAP").expect("set RUSTYMAIL_ANSWERED_JMAP")
+    let base = std::env::var("RUSTYMAIL_ANSWERED_JMAP").expect("set RUSTYMAIL_ANSWERED_JMAP");
+    // Whoever sets the variable means this server.
+    mail_proto::test_net::allow_host(&base);
+    base
 }
 
 async fn imap() -> Server {

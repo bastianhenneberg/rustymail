@@ -244,6 +244,10 @@ async fn fetch_token(
 ) -> Result<serde_json::Value> {
     crate::tls::ensure_crypto_provider();
     let unreachable_error = |error: reqwest::Error| {
+        #[cfg(feature = "test-support")]
+        if let Some(refused) = crate::test_net::refusal(&error) {
+            return ProtocolError::Unreachable(refused.to_string());
+        }
         // `without_url`: the URL carries no token here, but it does not help
         // the reader of the message either.
         ProtocolError::Unreachable(mail_texts::proto_login_service(error.without_url()))

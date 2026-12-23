@@ -35,6 +35,8 @@ tokio-util.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+# Every test build of this crate has the test net guard (`src/test_net.rs`).
+mail-proto = { path = ".", features = ["test-support"] }
 # Captures everything in the test `no_secret_in_log`; same version as in the desktop app.
 tracing-subscriber = "0.3"
 tokio = { workspace = true, features = ["rt", "macros"] }

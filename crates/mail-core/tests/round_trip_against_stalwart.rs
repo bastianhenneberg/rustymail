@@ -64,8 +64,11 @@ impl EventListener for Deaf {
 }
 
 fn env() -> (String, String, String) {
+    let host = std::env::var("RUSTYMAIL_TEST_HOST").expect("set RUSTYMAIL_TEST_HOST");
+    // Whoever sets the variable means this server.
+    mail_proto::test_net::allow_host(&host);
     (
-        std::env::var("RUSTYMAIL_TEST_HOST").expect("set RUSTYMAIL_TEST_HOST"),
+        host,
         std::env::var("RUSTYMAIL_TEST_USER").expect("set RUSTYMAIL_TEST_USER"),
         std::env::var("RUSTYMAIL_TEST_PASS").expect("set RUSTYMAIL_TEST_PASS"),
     )

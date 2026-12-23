@@ -30,9 +30,12 @@ fn env_var(name: &str) -> String {
 }
 
 fn backend() -> ImapBackend {
+    let host = env_var("RUSTYMAIL_SUCHE_HOST");
+    // Whoever sets the variable means this server.
+    mail_proto::test_net::allow_host(&host);
     // Unverified certificate: every container issues its own.
     ImapBackend::new_unverified(ServerAccess {
-        host: env_var("RUSTYMAIL_SUCHE_HOST"),
+        host,
         port: env_var("RUSTYMAIL_SUCHE_PORT").parse().expect("Port"),
         username: env_var("RUSTYMAIL_SUCHE_BENUTZER"),
         secret: env_var("RUSTYMAIL_SUCHE_GEHEIMNIS"),

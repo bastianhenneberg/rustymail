@@ -37,6 +37,9 @@ async fn main() {
         .unwrap_or_else(|| "http://127.0.0.1:11434".into());
     let model = arguments.next().unwrap_or_else(|| "llama3.1:8b".into());
 
+    // Examples are test builds too; whoever names the address means it.
+    mail_proto::test_net::allow_host(&address);
+
     // The source first: it sets up TLS (ring, `mail_proto::tls`), which the
     // plain client for `/api/ps` needs too.
     let source = Ollama::new(&address, &model).expect("address");

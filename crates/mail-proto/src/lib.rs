@@ -22,6 +22,8 @@ pub mod oauth;
 pub mod reference;
 pub mod role;
 pub mod sasl;
+#[cfg(feature = "test-support")]
+pub mod test_net;
 pub mod timestamp;
 pub mod tls;
 

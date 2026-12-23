@@ -26,6 +26,8 @@ use mail_proto::{AccountBackend, AuthMethod, OutgoingServer, ServerAccess, TlsMo
 fn backend(port: u16, tls_mode: TlsMode) -> ImapBackend {
     let host = std::env::var("RUSTYMAIL_SMTP_HOST")
         .expect("set RUSTYMAIL_SMTP_HOST — see the top of this file");
+    // Whoever sets the variable means this server.
+    mail_proto::test_net::allow_host(&host);
 
     ImapBackend::new(ServerAccess {
         // The inbox is not touched here; only the sending path is checked.
