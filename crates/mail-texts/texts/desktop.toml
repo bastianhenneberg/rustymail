@@ -1374,3 +1374,21 @@ note = "Placeholder of the empty compose field."
 [preserved_block_tooltip]
 de = "Übernommen, wie es war (Tabelle oder Layout). Bleibt beim Senden unverändert; markieren und löschen nimmt es heraus."
 en = "Taken over as it was (table or layout). Stays unchanged when sent; selecting and deleting takes it out."
+
+# ---------------------------------------------------------------- Language choice
+
+[language_heading]
+de = "Sprache"
+en = "Language"
+
+[language_automatic]
+de = "Automatisch (System)"
+en = "Automatic (system)"
+
+[language_hint]
+de = "Automatisch folgt der Sprachliste des Systems; nennt sie weder Deutsch noch Englisch, gilt Deutsch."
+en = "Automatic follows the system's list of languages; if it names neither German nor English, German applies."
+
+[language_not_saved]
+de = "Sprache gilt bis zum Beenden — speichern ging nicht: {error}"
+en = "Language applies until you quit — saving failed: {error}"

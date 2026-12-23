@@ -1878,6 +1878,58 @@ pub fn keyring_unwritable_in(language: Language, reason: impl std::fmt::Display)
     }
 }
 
+/// Automatisch (System)
+pub fn language_automatic() -> &'static str {
+    language_automatic_in(crate::language())
+}
+
+/// [`language_automatic`] in a given language.
+pub fn language_automatic_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Automatisch (System)",
+        Language::English => "Automatic (system)",
+    }
+}
+
+/// Sprache
+pub fn language_heading() -> &'static str {
+    language_heading_in(crate::language())
+}
+
+/// [`language_heading`] in a given language.
+pub fn language_heading_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Sprache",
+        Language::English => "Language",
+    }
+}
+
+/// Automatisch folgt der Sprachliste des Systems; nennt sie weder Deutsch noch Englisch, gilt Deutsch.
+pub fn language_hint() -> &'static str {
+    language_hint_in(crate::language())
+}
+
+/// [`language_hint`] in a given language.
+pub fn language_hint_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Automatisch folgt der Sprachliste des Systems; nennt sie weder Deutsch noch Englisch, gilt Deutsch.",
+        Language::English => "Automatic follows the system's list of languages; if it names neither German nor English, German applies.",
+    }
+}
+
+/// Sprache gilt bis zum Beenden — speichern ging nicht: {error}
+pub fn language_not_saved(error: impl std::fmt::Display) -> String {
+    language_not_saved_in(crate::language(), error)
+}
+
+/// [`language_not_saved`] in a given language.
+pub fn language_not_saved_in(language: Language, error: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("Sprache gilt bis zum Beenden — speichern ging nicht: {error}", error = error),
+        Language::English => format!("Language applies until you quit — saving failed: {error}", error = error),
+    }
+}
+
 /// Weglassen
 pub fn leave_out() -> &'static str {
     leave_out_in(crate::language())

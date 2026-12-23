@@ -65,6 +65,7 @@ mod drag;
 mod editor;
 mod folder_tree;
 mod keyring_store;
+mod language_choice;
 mod legacy_cleanup;
 mod link;
 mod list_options;
@@ -223,13 +224,11 @@ fn main() -> std::process::ExitCode {
             .init();
     }
 
-    // Before any text: the language of the app and the core alike, from the
-    // system's list of preferred languages (German when it names neither).
-    // The subcommands speak it too.
-    let preferred: Vec<String> = sys_locale::get_locales().collect();
-    mail_core::set_language(mail_core::Language::from_preferred(
-        preferred.iter().map(String::as_str),
-    ));
+    // Before any text: the language of the app and the core alike — the
+    // choice in the settings, or the system's list of preferred languages
+    // (German when it names neither). The subcommands speak it too.
+    language_choice::LanguageChoice::read_from(&language_choice::LanguageChoice::file(&data_dir()))
+        .apply();
 
     // The core is tokio code: async-imap, reqwest and the timers expect a
     // tokio runtime. GPUI has its own executor and does not know tokio. So
@@ -1245,6 +1244,7 @@ struct Mailbox {
     bundle_open: bool,
     /// Which way the conversation runs, oldest or newest on top (#11775).
     time_order: timeline::TimeOrder,
+    language_choice: language_choice::LanguageChoice,
     /// Scrolling of the reading view: on opening, to where one reads on
     /// (`timeline::scroll_target_for`).
     timeline_scroll: ScrollHandle,
@@ -1423,6 +1423,9 @@ impl Mailbox {
             signature_open: HashSet::new(),
             bundle_open: false,
             time_order: timeline::TimeOrder::read_from(&timeline::TimeOrder::file(&data_dir())),
+            language_choice: language_choice::LanguageChoice::read_from(
+                &language_choice::LanguageChoice::file(&data_dir()),
+            ),
             timeline_scroll: ScrollHandle::new(),
             scroll_target: None,
             sent_due: false,
@@ -1886,6 +1889,32 @@ impl Mailbox {
             self.hint = Some(mail_texts::appearance_not_saved(error));
         }
         cx.notify();
+    }
+
+    /// The language from the settings (#11774): apply at once, then save.
+    /// What is drawn anew speaks it; texts kept in fields (placeholders, the
+    /// font list) are set again here.
+    fn choose_language(
+        &mut self,
+        choice: language_choice::LanguageChoice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.language_choice == choice {
+            return;
+        }
+        self.language_choice = choice;
+        choice.apply();
+        if let Err(error) = choice.save_to(&language_choice::LanguageChoice::file(&data_dir())) {
+            tracing::warn!(%error, "language not saved");
+            self.hint = Some(mail_texts::language_not_saved(error));
+        }
+        self.search_field.update(cx, |field, cx| {
+            field.set_placeholder(mail_texts::search_placeholder(shortcut!("F")), window, cx)
+        });
+        self.font_choice = None;
+        self.create_font_choice(window, cx);
+        cx.refresh_windows();
     }
 
     /// The order of a conversation from the settings (#11775): apply at

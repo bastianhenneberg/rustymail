@@ -714,6 +714,13 @@ impl Mailbox {
     }
 
     fn page_appearance(&self, cx: &mut Context<Self>) -> AnyElement {
+        let language = self.choice(
+            "language",
+            &crate::language_choice::LanguageChoice::all(),
+            self.language_choice,
+            cx,
+            |this, choice, window, cx| this.choose_language(choice, window, cx),
+        );
         let light_dark = self.choice(
             "darstellung",
             &ColorMode::all(),
@@ -787,6 +794,14 @@ impl Mailbox {
                         cx,
                     ))
                 }),
+            )
+            .child(
+                group(
+                    mail_texts::language_heading(),
+                    Some(mail_texts::language_hint()),
+                    cx,
+                )
+                .child(h_flex().child(language)),
             )
             .into_any_element()
     }
