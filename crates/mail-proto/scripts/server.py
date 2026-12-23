@@ -1,4 +1,4 @@
-"""Hilfen für anhaengen-gegen-server.sh: Ist ein IMAP-Server bereit, und die
+"""Hilfen für append-against-server.sh: Ist ein IMAP-Server bereit, und die
 Einrichtung eines frischen Stalwart über seine eigene Schnittstelle.
 
 Nach dem Vorbild von nanohive-mail tests/stalwart.py.

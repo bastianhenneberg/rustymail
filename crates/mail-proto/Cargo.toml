@@ -32,6 +32,6 @@ tokio-util.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-# Hört im Test `kein_geheimnis_im_log` alles ab; dieselbe Fassung wie im Desktop.
+# Hört im Test `no_secret_in_log` alles ab; dieselbe Fassung wie im Desktop.
 tracing-subscriber = "0.3"
 tokio = { workspace = true, features = ["rt", "macros"] }

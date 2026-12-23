@@ -17,7 +17,7 @@
 //! Die Server startet ein Skript, jeweils einen eigenen Container:
 //!
 //! ```sh
-//! crates/mail-proto/scripts/anhaengen-gegen-server.sh
+//! crates/mail-proto/scripts/append-against-server.sh
 //! ```
 //!
 //! Von Hand: `RUSTYMAIL_IMAPS=<port> RUSTYMAIL_BENUTZER=<name>
@@ -86,7 +86,7 @@ async fn count(backend: &ImapBackend, path: &str) -> usize {
 }
 
 #[tokio::test]
-#[ignore = "braucht einen Server, siehe scripts/anhaengen-gegen-server.sh"]
+#[ignore = "braucht einen Server, siehe scripts/append-against-server.sh"]
 async fn new_mail_in_the_selected_folder_does_not_disturb_the_append() {
     let device = backend();
     let other_device = backend();
@@ -126,7 +126,7 @@ async fn new_mail_in_the_selected_folder_does_not_disturb_the_append() {
 }
 
 #[tokio::test]
-#[ignore = "braucht einen Server, siehe scripts/anhaengen-gegen-server.sh"]
+#[ignore = "braucht einen Server, siehe scripts/append-against-server.sh"]
 async fn an_aborted_command_does_not_spoil_the_next_append() {
     let device = backend();
     let other_device = backend();

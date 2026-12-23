@@ -3,7 +3,7 @@
 # Dovecot und Stalwart, jeder in einem eigenen Container, der nur für diesen
 # Lauf lebt. Den gemeinsamen GreenMail fasst das Skript nicht an.
 #
-#   crates/mail-proto/scripts/anhaengen-gegen-server.sh [greenmail|dovecot|stalwart …]
+#   crates/mail-proto/scripts/append-against-server.sh [greenmail|dovecot|stalwart …]
 #
 # CONTAINER_ENGINE ist docker, wenn nichts anderes dasteht.
 set -euo pipefail
@@ -14,7 +14,7 @@ name=rustymail-anhaengen-$$
 server=("$@")
 [ ${#server[@]} -gt 0 ] || server=(greenmail dovecot stalwart)
 
-cargo test --locked -q -p mail-proto --features test-support --test anhaengen_gegen_server --no-run
+cargo test --locked -q -p mail-proto --features test-support --test append_against_server --no-run
 
 ort=$(mktemp -d)
 ende() {
@@ -49,7 +49,7 @@ rot=()
 pruefen() {
   echo "== $1"
   RUSTYMAIL_IMAPS=$2 RUSTYMAIL_BENUTZER=$3 RUSTYMAIL_GEHEIMNIS=$4 \
-    cargo test --locked -q -p mail-proto --features test-support --test anhaengen_gegen_server -- \
+    cargo test --locked -q -p mail-proto --features test-support --test append_against_server -- \
     --ignored --test-threads=1 || rot+=("$1")
 }
 
