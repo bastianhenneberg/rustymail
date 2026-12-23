@@ -410,6 +410,12 @@ kanal= seit= vorgaenger=`, `bestand= bis= offen= unklar=`), and the Message-ID
 | Absenderbild | SenderAvatar | |
 | neue Post | new mail | |
 | ziehen | drag | |
+| Mehrfachauswahl, Auswahl (Gesprächsliste) | multi-select, selection | Thunderbird: "select multiple messages" |
+| Auswahlleiste (über der Liste) | selection bar | |
+| Ziel (einer Aktion: Ordner + Gespräche) | ActionTarget, `target` | not the link target (`href`) |
+| Teilergebnis („2 von 3 …“) | BatchOutcome | |
+| Häkchen | checkmark | |
+| Werkzeugleiste | toolbar | |
 | Einstellungen | Settings | |
 | Benachrichtigung | Notification | |
 
