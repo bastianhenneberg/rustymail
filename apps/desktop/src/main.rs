@@ -5901,15 +5901,6 @@ impl Postfach {
             inhalt = inhalt.child(ablage);
         }
 
-        inhalt = inhalt.child(
-            v_flex()
-                .gap_2()
-                .px_6()
-                .py_4()
-                .child(self.schreibfeld_in_maske(maske, cx))
-                .children(self.hinweis.clone().map(|hinweis| leise(hinweis, cx))),
-        );
-
         let fusszeile = h_flex()
             .flex_shrink_0()
             .h(px(36.0))
@@ -5920,6 +5911,7 @@ impl Postfach {
             .border_color(cx.theme().border)
             .child(leise(concat!(taste!("Enter"), " sendet"), cx).text_xs())
             .child(div().flex_1())
+            .child(self.schreibweise_knopf(maske, cx))
             .child(
                 Button::new("verwerfen")
                     .ghost()
@@ -5940,12 +5932,12 @@ impl Postfach {
                 dies.schreiben_senden(window, cx)
             }))
             .child(leiste)
-            .child(
-                div()
-                    .id("spalte-schreiben")
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .child(inhalt),
+            .child(inhalt.flex_shrink_0())
+            .child(self.schreibfeld_in_maske(maske))
+            .children(
+                self.hinweis
+                    .clone()
+                    .map(|hinweis| div().px_6().py_1().child(leise(hinweis, cx))),
             )
             .child(fusszeile)
             .into_any_element()

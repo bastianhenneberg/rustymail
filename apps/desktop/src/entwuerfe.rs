@@ -279,47 +279,45 @@ impl Schreibmaske {
 
 impl Postfach {
     /// Das Textfeld der Maske mit dem Schalter „Formatiert / Nur Text“.
-    pub(crate) fn schreibfeld_in_maske(
+    /// The editor fills the compose form below the header (#11800): one
+    /// scroll, the editor's own. A fixed box inside a scrolling column
+    /// scrolled twice, and the caret followed only the inner one.
+    pub(crate) fn schreibfeld_in_maske(&self, maske: &Schreibmaske) -> AnyElement {
+        div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .px_3()
+            .pt_1()
+            .child(maske.text.clone())
+            .into_any_element()
+    }
+
+    /// "Nur Text" / "Formatiert schreiben", in the footer: a choice for the
+    /// whole mail, not a tool for the text.
+    pub(crate) fn schreibweise_knopf(
         &self,
         maske: &Schreibmaske,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Button {
         let nur_text = maske.text.read(cx).ist_nur_text();
         let feld = maske.text.clone();
-        v_flex()
-            .gap_1()
-            .child(
-                h_flex().justify_end().child(
-                    Button::new("schreibweise")
-                        .ghost()
-                        .xsmall()
-                        .label(if nur_text {
-                            "Formatiert schreiben"
-                        } else {
-                            "Nur Text"
-                        })
-                        .tooltip(if nur_text {
-                            "Mit Formatierung, Listen, Verweisen und Bildern"
-                        } else {
-                            "Ohne Formatierung — die Mail geht als reiner Text"
-                        })
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            feld.update(cx, |feld, cx| feld.nur_text_setzen(!nur_text, cx));
-                        })),
-                ),
-            )
-            .child(
-                div()
-                    .h(px(420.0))
-                    .w_full()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(cx.theme().input)
-                    .bg(cx.theme().background)
-                    .overflow_hidden()
-                    .child(maske.text.clone()),
-            )
-            .into_any_element()
+        Button::new("schreibweise")
+            .ghost()
+            .xsmall()
+            .label(if nur_text {
+                "Formatiert schreiben"
+            } else {
+                "Nur Text"
+            })
+            .tooltip(if nur_text {
+                "Mit Formatierung, Listen, Verweisen und Bildern"
+            } else {
+                "Ohne Formatierung — die Mail geht als reiner Text"
+            })
+            .on_click(cx.listener(move |_, _, _, cx| {
+                feld.update(cx, |feld, cx| feld.nur_text_setzen(!nur_text, cx));
+            }))
     }
 }
 
