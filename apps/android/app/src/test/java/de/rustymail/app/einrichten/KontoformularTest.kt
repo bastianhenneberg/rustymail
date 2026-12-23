@@ -1,5 +1,6 @@
 package de.rustymail.app.einrichten
 
+import de.rustymail.app.XmlTexts
 import de.rustymail.core.AccountSettings
 import de.rustymail.core.AuthMethod
 import de.rustymail.core.ConnectionSettings
@@ -16,6 +17,7 @@ class KontoformularTest {
         assertEquals("443", jmap.imapPort)
         val entwurf =
             entwurf(
+                XmlTexts.GERMAN,
                 jmap
                     .copy(
                         adresse = "rustymail-test@beispiel.de",
@@ -63,17 +65,17 @@ class KontoformularTest {
         val starttls = leseverschluesselungWaehlen(tls, starttls = true)
         assertEquals("143", starttls.imapPort)
         assertEquals(true, starttls.starttls)
-        assertEquals(TlsMode.STARTTLS, entwurf(starttls).connection.tlsMode)
+        assertEquals(TlsMode.STARTTLS, entwurf(XmlTexts.GERMAN, starttls).connection.tlsMode)
         val zurueck = leseverschluesselungWaehlen(starttls, starttls = false)
         assertEquals("993", zurueck.imapPort)
-        assertEquals(TlsMode.TLS, entwurf(zurueck).connection.tlsMode)
+        assertEquals(TlsMode.TLS, entwurf(XmlTexts.GERMAN, zurueck).connection.tlsMode)
         // Ein eigener Port bleibt stehen, die Wahl gilt trotzdem.
         val eigen = leseverschluesselungWaehlen(tls.copy(imapPort = "3143"), starttls = true)
         assertEquals("3143", eigen.imapPort)
-        assertEquals(TlsMode.STARTTLS, entwurf(eigen).connection.tlsMode)
+        assertEquals(TlsMode.STARTTLS, entwurf(XmlTexts.GERMAN, eigen).connection.tlsMode)
         // JMAP ist immer HTTPS, was immer im Formular steht.
         val jmap = protokollWechseln(eigen, MailProtocol.JMAP)
-        assertEquals(TlsMode.TLS, entwurf(jmap).connection.tlsMode)
+        assertEquals(TlsMode.TLS, entwurf(XmlTexts.GERMAN, jmap).connection.tlsMode)
     }
 
     private val einstellungen =
@@ -104,11 +106,12 @@ class KontoformularTest {
         assertEquals("abgleich", formular.benutzer)
         assertEquals("3993", formular.imapPort)
         assertEquals("", formular.passwort)
-        val aenderung = aenderung(formular.copy(imapPort = "993"), "Arbeit", AuthMethod.PASSWORD)
+        val aenderung = aenderung(XmlTexts.GERMAN, formular.copy(imapPort = "993"), "Arbeit", AuthMethod.PASSWORD)
         assertNull(aenderung.secret)
         assertEquals(993.toUShort(), aenderung.connection.port)
         assertEquals("10.0.2.2", aenderung.connection.smtpHost)
         assertEquals("Lena", aenderung.senderName)
-        assertEquals("neu", aenderung(formular.copy(passwort = "neu"), "Arbeit", AuthMethod.PASSWORD).secret)
+        val neu = aenderung(XmlTexts.GERMAN, formular.copy(passwort = "neu"), "Arbeit", AuthMethod.PASSWORD)
+        assertEquals("neu", neu.secret)
     }
 }

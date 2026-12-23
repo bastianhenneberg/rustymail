@@ -1,5 +1,8 @@
 package de.rustymail.app.kern
 
+import androidx.annotation.StringRes
+import de.rustymail.app.R
+import de.rustymail.app.ui.Texts
 import de.rustymail.core.CoreInterface
 import de.rustymail.core.FolderRole
 import de.rustymail.core.MoveReceipt
@@ -33,10 +36,10 @@ class Quittungen {
 /** Wohin Archivieren und Löschen gehen. */
 enum class Ziel(
     val rolle: FolderRole,
-    val verb: String,
+    @StringRes val verb: Int,
 ) {
-    ARCHIV(FolderRole.ARCHIVE, "archiviert"),
-    PAPIERKORB(FolderRole.TRASH, "gelöscht"),
+    ARCHIV(FolderRole.ARCHIVE, R.string.archived),
+    PAPIERKORB(FolderRole.TRASH, R.string.deleted),
 }
 
 /**
@@ -45,23 +48,29 @@ enum class Ziel(
  * Servern, die seine Rolle nicht nennen.
  */
 suspend fun CoreInterface.umziehen(
+    texts: Texts,
     ordnerId: String,
     threadIds: List<String>,
     ziel: Ziel,
-): Quittung = quittung(putThreadsAway(ordnerId, threadIds, ziel.rolle), ziel.verb)
+): Quittung = quittung(texts, putThreadsAway(ordnerId, threadIds, ziel.rolle), texts.get(ziel.verb))
 
 /** „1 Gespräch archiviert", „3 Gespräche verschoben nach Rechnungen". */
 fun quittung(
+    texts: Texts,
     verschiebung: MoveReceipt,
     was: String,
 ): Quittung {
-    val satz = "${anzahl(verschiebung.threads.toInt())} $was"
+    // Count and what happened, as two entries: „1 Gespräch“ + „archiviert“, „1 conversation“ + „archived“.
+    val satz = "${anzahl(texts, verschiebung.threads.toInt())} $was"
     val ohne = verschiebung.withoutId.toInt()
     return when {
-        verschiebung.messageIds.isEmpty() -> Quittung("$satz — nicht zurücknehmbar (ohne Message-ID)", null)
-        ohne > 0 -> Quittung("$satz — $ohne davon ohne Message-ID, die bleiben", verschiebung)
+        verschiebung.messageIds.isEmpty() -> Quittung(texts.get(R.string.receipt_not_undoable, satz), null)
+        ohne > 0 -> Quittung(texts.plural(R.plurals.receipt_some_stay, ohne, satz, ohne), verschiebung)
         else -> Quittung(satz, verschiebung)
     }
 }
 
-fun anzahl(gespraeche: Int): String = if (gespraeche == 1) "1 Gespräch" else "$gespraeche Gespräche"
+fun anzahl(
+    texts: Texts,
+    gespraeche: Int,
+): String = texts.plural(R.plurals.thread_count, gespraeche, gespraeche)

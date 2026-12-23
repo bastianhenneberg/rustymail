@@ -25,8 +25,12 @@ class SystemAnzeige(
 
     init {
         verwalter.createNotificationChannel(
-            NotificationChannel(KANAL, "Neue Post", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = "Neue Mails im Eingang, solange die App nicht vorn ist"
+            NotificationChannel(
+                KANAL,
+                kontext.getString(R.string.new_mail),
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = kontext.getString(R.string.new_mail_channel_description)
             },
         )
     }

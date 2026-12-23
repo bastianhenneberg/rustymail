@@ -2,9 +2,10 @@ package de.rustymail.app.einrichten
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import de.rustymail.app.R
 import de.rustymail.app.kern.Browserlauf
 import de.rustymail.app.kern.KernQuelle
-import de.rustymail.app.kern.alsMeldung
+import de.rustymail.app.ui.Texts
 import de.rustymail.core.AccountChange
 import de.rustymail.core.AccountSettings
 import de.rustymail.core.AuthMethod
@@ -70,7 +71,8 @@ data class EinrichtenZustand(
  */
 class EinrichtenViewModel(
     private val quelle: KernQuelle,
-    private val browserlauf: Browserlauf? = null,
+    private val browserlauf: Browserlauf?,
+    private val texts: Texts,
 ) : ViewModel() {
     private val zustandFluss = MutableStateFlow(EinrichtenZustand())
     val zustand: StateFlow<EinrichtenZustand> = zustandFluss.asStateFlow()
@@ -95,7 +97,7 @@ class EinrichtenViewModel(
                     // steht, und das Postfach sagt selbst, was los ist.
                     zustandFluss.update { it.copy(fertig = true) }
                 } catch (fehler: CoreException) {
-                    zustandFluss.update { it.copy(anbieterMeldung = fehler.alsMeldung()) }
+                    zustandFluss.update { it.copy(anbieterMeldung = texts.coreError(fehler)) }
                 } finally {
                     zustandFluss.update { it.copy(imBrowser = null, browserOeffnen = null, anmeldeseite = null) }
                 }
@@ -119,7 +121,7 @@ class EinrichtenViewModel(
     fun anlegen() {
         val entwurf =
             try {
-                entwurf(zustandFluss.value.formular)
+                entwurf(texts, zustandFluss.value.formular)
             } catch (fehler: CoreException.InvalidInput) {
                 zustandFluss.update { it.copy(meldung = fehler.reason) }
                 return
@@ -143,7 +145,7 @@ class EinrichtenViewModel(
                     }
                 }
             } catch (fehler: CoreException) {
-                abbrechen(fehler.alsMeldung())
+                abbrechen(texts.coreError(fehler))
             }
         }
     }
@@ -173,7 +175,7 @@ internal fun vorbelegen(
         feld: String,
         vorsilbe: String,
     ) = if (feld.isEmpty() || (alt.isNotEmpty() && feld == "$vorsilbe.$alt")) {
-        if (neu.isEmpty()) "" else "$vorsilbe.$neu"
+        if (neu.isEmpty()) "" else "$vorsilbe.$neu" // i18n: keep — a host name, not text
     } else {
         feld
     }
@@ -187,15 +189,18 @@ internal fun vorbelegen(
 private fun domain(adresse: String): String = adresse.substringAfter('@', "").trim()
 
 /** Das Formular als Entwurf für den Kern, oder [Fehler.Eingabe] mit dem Grund. */
-internal fun entwurf(formular: Kontoformular): NewAccount {
-    mangel(formular, passwortNoetig = true)?.let { throw CoreException.InvalidInput(it) }
+internal fun entwurf(
+    texts: Texts,
+    formular: Kontoformular,
+): NewAccount {
+    mangel(texts, formular, passwortNoetig = true)?.let { throw CoreException.InvalidInput(it) }
     val adresse = formular.adresse.trim()
     return NewAccount(
         label = adresse,
         address = adresse,
         senderName = formular.absendername.trim().ifEmpty { null },
         protocol = formular.protokoll,
-        connection = verbindung(formular, AuthMethod.PASSWORD),
+        connection = verbindung(texts, formular, AuthMethod.PASSWORD),
         secret = formular.passwort,
     )
 }
@@ -206,17 +211,18 @@ internal fun entwurf(formular: Kontoformular): NewAccount {
  * Anmeldung wird nicht still zum Passwort).
  */
 internal fun aenderung(
+    texts: Texts,
     formular: Kontoformular,
     beschriftung: String,
     anmeldeart: AuthMethod,
 ): AccountChange {
-    mangel(formular, passwortNoetig = false)?.let { throw CoreException.InvalidInput(it) }
+    mangel(texts, formular, passwortNoetig = false)?.let { throw CoreException.InvalidInput(it) }
     return AccountChange(
         label = beschriftung.trim(),
         address = formular.adresse.trim(),
         senderName = formular.absendername.trim().ifEmpty { null },
         protocol = formular.protokoll,
-        connection = verbindung(formular, anmeldeart),
+        connection = verbindung(texts, formular, anmeldeart),
         secret = formular.passwort.ifEmpty { null },
     )
 }
@@ -238,11 +244,12 @@ internal fun formular(einstellungen: AccountSettings): Kontoformular =
     }
 
 private fun verbindung(
+    texts: Texts,
     formular: Kontoformular,
     anmeldeart: AuthMethod,
 ): ConnectionSettings {
     val jmap = formular.protokoll == MailProtocol.JMAP
-    val port = port(formular.imapPort, if (jmap) "Server" else "Posteingang")
+    val port = port(texts, formular.imapPort, texts.get(if (jmap) R.string.server else R.string.incoming))
     return ConnectionSettings(
         host = formular.imapHost.trim(),
         port = port,
@@ -253,19 +260,20 @@ private fun verbindung(
         provider = null,
         // JMAP sendet über HTTP: Ein SMTP-Feld würde nur mitgespeichert, nie benutzt.
         smtpHost = if (jmap) null else formular.smtpHost.trim().ifEmpty { null },
-        smtpPort = if (jmap) null else port(formular.smtpPort, "Postausgang"),
+        smtpPort = if (jmap) null else port(texts, formular.smtpPort, texts.get(R.string.outgoing)),
     )
 }
 
 /** Was fehlt, damit es ein Entwurf wird — `null`, wenn nichts. */
 private fun mangel(
+    texts: Texts,
     formular: Kontoformular,
     passwortNoetig: Boolean,
 ): String? =
     when {
-        !formular.adresse.contains('@') -> "Die Adresse braucht ein @."
-        passwortNoetig && formular.passwort.isEmpty() -> "Ohne Passwort geht es nicht."
-        formular.imapHost.isBlank() -> "Ohne Server geht es nicht."
+        !formular.adresse.contains('@') -> texts.get(R.string.address_needs_at)
+        passwortNoetig && formular.passwort.isEmpty() -> texts.get(R.string.needs_password)
+        formular.imapHost.isBlank() -> texts.get(R.string.needs_server)
         else -> null
     }
 
@@ -305,6 +313,7 @@ private const val IMAPS_PORT = 993
 private const val SMTPS_PORT = 465
 
 private fun port(
+    texts: Texts,
     text: String,
     wofuer: String,
 ): UShort =
@@ -313,4 +322,4 @@ private fun port(
         .toIntOrNull()
         ?.takeIf { it in 1..UShort.MAX_VALUE.toInt() }
         ?.toUShort()
-        ?: throw CoreException.InvalidInput("Der Port für den $wofuer ist keine Zahl zwischen 1 und 65535.")
+        ?: throw CoreException.InvalidInput(texts.get(R.string.port_not_a_number, wofuer))

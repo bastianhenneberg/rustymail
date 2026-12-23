@@ -1,5 +1,7 @@
 package de.rustymail.app.kern
 
+import de.rustymail.app.R
+import de.rustymail.app.ui.Texts
 import de.rustymail.core.AssistantSource
 import java.net.URI
 import java.net.URISyntaxException
@@ -19,24 +21,25 @@ val CLAUDE_MODELS =
         "claude-haiku-5-5" to "Haiku 5.5",
     )
 
-private const val START = "Der Text der Mails, die du zusammenfassen lässt,"
-
 /** The sentence beside the consent: where the text of the mails goes. `null`: nowhere (off). */
-fun targetSentence(source: AssistantSource): String? =
+fun targetSentence(
+    texts: Texts,
+    source: AssistantSource,
+): String? =
     when (source) {
         is AssistantSource.Off -> {
             null
         }
 
         is AssistantSource.Anthropic -> {
-            "$START geht an Anthropic (USA)."
+            texts.get(R.string.target_anthropic)
         }
 
         is AssistantSource.Ollama -> {
             if (onThisDevice(source.address)) {
-                "$START bleibt auf diesem Gerät (Ollama unter ${source.address})."
+                texts.get(R.string.target_ollama_this_device, source.address)
             } else {
-                "$START geht an das Ollama unter ${source.address}."
+                texts.get(R.string.target_ollama_remote, source.address)
             }
         }
 
@@ -47,10 +50,13 @@ fun targetSentence(source: AssistantSource): String? =
     }
 
 /** Who wrote a suggestion, for the label above a summary. */
-fun origin(source: AssistantSource): String? =
+fun origin(
+    texts: Texts,
+    source: AssistantSource,
+): String? =
     when (source) {
-        is AssistantSource.Anthropic -> "von Claude"
-        is AssistantSource.Ollama -> "von Ollama ${source.model}"
+        is AssistantSource.Anthropic -> texts.get(R.string.origin_claude)
+        is AssistantSource.Ollama -> texts.get(R.string.origin_ollama, source.model)
         is AssistantSource.Off, is AssistantSource.ClaudeSubscription -> null
     }
 

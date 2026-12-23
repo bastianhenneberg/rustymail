@@ -2,6 +2,7 @@ package de.rustymail.app.aktualisierung
 
 import android.content.pm.PackageInstaller
 import android.content.pm.Signature
+import de.rustymail.app.XmlTexts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -15,13 +16,14 @@ class PaketTest {
     private val neuere = installiert.copy(code = 254)
 
     @Test
-    fun eine_neuere_fassung_mit_gleichem_zertifikat_geht_durch() = assertNull(ablehnung(neuere, installiert))
+    fun eine_neuere_fassung_mit_gleichem_zertifikat_geht_durch() =
+        assertNull(ablehnung(XmlTexts.GERMAN, neuere, installiert))
 
     @Test
     fun ein_fremder_paketname_wird_abgelehnt() =
         assertEquals(
             "Die geladene Datei ist nicht RustyMail und wurde verworfen.",
-            ablehnung(neuere.copy(name = "de.rustymail.app.testserver"), installiert),
+            ablehnung(XmlTexts.GERMAN, neuere.copy(name = "de.rustymail.app.testserver"), installiert),
         )
 
     @Test
@@ -29,7 +31,7 @@ class PaketTest {
         listOf(253L, 252L, 0L).forEach {
             assertEquals(
                 "Die geladene Datei ist nicht neuer als diese App.",
-                ablehnung(neuere.copy(code = it), installiert),
+                ablehnung(XmlTexts.GERMAN, neuere.copy(code = it), installiert),
             )
         }
 
@@ -38,7 +40,7 @@ class PaketTest {
         listOf(setOf(Signature("beef")), eigenes + Signature("beef"), emptySet()).forEach {
             assertEquals(
                 "Die geladene Datei ist anders unterschrieben als diese App und wurde verworfen.",
-                ablehnung(neuere.copy(zertifikate = it), installiert),
+                ablehnung(XmlTexts.GERMAN, neuere.copy(zertifikate = it), installiert),
             )
         }
 
@@ -46,26 +48,30 @@ class PaketTest {
     fun ohne_lesbare_zertifikate_geht_nichts_durch() =
         assertEquals(
             "Die geladene Datei ist anders unterschrieben als diese App und wurde verworfen.",
-            ablehnung(neuere.copy(zertifikate = emptySet()), installiert.copy(zertifikate = emptySet())),
+            ablehnung(
+                XmlTexts.GERMAN,
+                neuere.copy(zertifikate = emptySet()),
+                installiert.copy(zertifikate = emptySet()),
+            ),
         )
 
     @Test
     fun eine_unlesbare_datei_wird_abgelehnt() =
         assertEquals(
             "Die geladene Datei ist keine lesbare App. Bitte noch einmal versuchen.",
-            ablehnung(null, installiert),
+            ablehnung(XmlTexts.GERMAN, null, installiert),
         )
 
     @Test
     fun ein_nein_ist_kein_fehler() {
-        assertNull(installationsfehler(PackageInstaller.STATUS_FAILURE_ABORTED))
+        assertNull(installationsfehler(XmlTexts.GERMAN, PackageInstaller.STATUS_FAILURE_ABORTED))
         assertEquals(
             "Android hat die neue Version abgelehnt.",
-            installationsfehler(PackageInstaller.STATUS_FAILURE_CONFLICT),
+            installationsfehler(XmlTexts.GERMAN, PackageInstaller.STATUS_FAILURE_CONFLICT),
         )
         assertEquals(
             "Für die neue Version ist zu wenig Speicher frei.",
-            installationsfehler(PackageInstaller.STATUS_FAILURE_STORAGE),
+            installationsfehler(XmlTexts.GERMAN, PackageInstaller.STATUS_FAILURE_STORAGE),
         )
     }
 }

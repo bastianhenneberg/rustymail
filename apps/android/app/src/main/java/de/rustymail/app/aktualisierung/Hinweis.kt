@@ -23,7 +23,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.R
 
 /**
  * Nennt die neuere [fassung] und zeigt, wie weit sie ist. „Aktualisieren“ lädt
@@ -53,10 +55,11 @@ fun Aktualisierungshinweis(
     val einstellung =
         rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { weiter() }
     val paket = LocalContext.current.packageName
+    val ohneRecht = stringResource(R.string.update_not_allowed_yet)
 
     Hinweiszeile(
         fassung = fassung,
-        stand = if (verweigert) Installationsstand.Gescheitert(OHNE_RECHT) else stand,
+        stand = if (verweigert) Installationsstand.Gescheitert(ohneRecht) else stand,
         aktualisieren = { if (darf()) weiter() else erklaeren = true },
         abbrechen = abbrechen,
     )
@@ -90,16 +93,19 @@ private fun Hinweiszeile(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text("Neue Version $fassung", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    stringResource(R.string.new_version, fassung.toString()),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
                 Standzeile(stand)
             }
             when (stand) {
                 is Installationsstand.Laedt, Installationsstand.BeiAndroid -> {
-                    TextButton(onClick = abbrechen) { Text("Abbrechen") }
+                    TextButton(onClick = abbrechen) { Text(stringResource(R.string.cancel)) }
                 }
 
                 is Installationsstand.Gescheitert, Installationsstand.Ruht -> {
-                    TextButton(onClick = aktualisieren) { Text("Aktualisieren") }
+                    TextButton(onClick = aktualisieren) { Text(stringResource(R.string.update_action)) }
                 }
             }
         }
@@ -119,12 +125,11 @@ private fun Standzeile(stand: Installationsstand) {
             }
 
             is Installationsstand.Laedt -> {
-                "Wird geladen: ${stand.prozent} %" to farben.onSurfaceVariant
+                stringResource(R.string.update_loading_percent, stand.prozent) to farben.onSurfaceVariant
             }
 
             Installationsstand.BeiAndroid -> {
-                "Wartet auf deine Bestätigung. RustyMail schließt sich danach." to
-                    farben.onSurfaceVariant
+                stringResource(R.string.update_waiting_for_confirmation) to farben.onSurfaceVariant
             }
 
             is Installationsstand.Gescheitert -> {
@@ -141,17 +146,13 @@ private fun Erklaerung(
 ) {
     AlertDialog(
         onDismissRequest = zu,
-        title = { Text("Installieren erlauben") },
+        title = { Text(stringResource(R.string.allow_installing)) },
         text = {
-            Text(
-                "Damit RustyMail neue Versionen selbst installieren kann, braucht es einmal deine Erlaubnis. " +
-                    "Schalte sie auf der nächsten Seite ein und geh zurück. Das Update lädt dann von selbst.",
-            )
+            Text(stringResource(R.string.allow_installing_explained))
         },
-        confirmButton = { TextButton(onClick = zurEinstellung) { Text("Zur Einstellung") } },
-        dismissButton = { TextButton(onClick = zu) { Text("Nicht jetzt") } },
+        confirmButton = { TextButton(onClick = zurEinstellung) { Text(stringResource(R.string.to_the_setting)) } },
+        dismissButton = { TextButton(onClick = zu) { Text(stringResource(R.string.not_now)) } },
     )
 }
 
-private const val OHNE_RECHT = "RustyMail darf noch keine Apps installieren."
 private const val HUNDERT = 100f

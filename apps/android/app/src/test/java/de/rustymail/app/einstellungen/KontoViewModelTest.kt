@@ -4,6 +4,7 @@ package de.rustymail.app.einstellungen
 
 import de.rustymail.app.Hauptthread
 import de.rustymail.app.SchreibhilfeAttrappe
+import de.rustymail.app.XmlTexts
 import de.rustymail.app.lauf
 import de.rustymail.app.quelle
 import de.rustymail.app.unbenutzterKern
@@ -157,7 +158,7 @@ class KontoViewModelTest {
     @Test
     fun html_signatur_wird_importiert_bearbeitet_und_als_dokument_gespeichert() =
         runTest(haupt.dispatcher) {
-            val konto = KontoViewModel(quelle(kern), "k1", hilfe)
+            val konto = KontoViewModel(quelle(kern), "k1", hilfe, XmlTexts.GERMAN)
             testScheduler.advanceUntilIdle()
             assertEquals(SignatureKind.TEXT, konto.zustand.value.signaturart)
             konto.htmlImportieren("<p><b>Lena</b> Sommer</p><table><tr><td>Logo</td></tr></table><script>x()</script>")
@@ -199,7 +200,7 @@ class KontoViewModelTest {
                     html = "<p>Lena</p><img src=\"https://logo.example/a.png\">",
                     remoteImages = 1u,
                 )
-            val konto = KontoViewModel(quelle(kern), "k1", hilfe)
+            val konto = KontoViewModel(quelle(kern), "k1", hilfe, XmlTexts.GERMAN)
             testScheduler.advanceUntilIdle()
             val vorher = konto.zustand.value.editor
             assertEquals(
@@ -219,7 +220,7 @@ class KontoViewModelTest {
     fun die_schreibweise_kommt_vom_kern() =
         runTest(haupt.dispatcher) {
             formatiert = false
-            val konto = KontoViewModel(quelle(kern), "k1", hilfe)
+            val konto = KontoViewModel(quelle(kern), "k1", hilfe, XmlTexts.GERMAN)
             testScheduler.advanceUntilIdle()
             assertEquals(false, konto.zustand.value.formatiert)
         }
@@ -228,7 +229,7 @@ class KontoViewModelTest {
     @Test
     fun zurueck_auf_text_setzt_nur_die_art() =
         runTest(haupt.dispatcher) {
-            val konto = KontoViewModel(quelle(kern), "k1", hilfe)
+            val konto = KontoViewModel(quelle(kern), "k1", hilfe, XmlTexts.GERMAN)
             testScheduler.advanceUntilIdle()
             konto.signaturartWaehlen(SignatureKind.TEXT)
             konto.speichern()
@@ -241,7 +242,7 @@ class KontoViewModelTest {
     @Test
     fun speichern_schreibt_konto_und_signatur() =
         runTest(haupt.dispatcher) {
-            val konto = KontoViewModel(quelle(kern), "k1", hilfe)
+            val konto = KontoViewModel(quelle(kern), "k1", hilfe, XmlTexts.GERMAN)
             testScheduler.advanceUntilIdle()
             konto.beschriftungAendern("Testkonto")
             konto.signaturAendern("Viele Grüße\nLena")
@@ -259,7 +260,7 @@ class KontoViewModelTest {
     @Test
     fun pruefen_nimmt_das_formular_und_speichert_nichts() =
         runTest(haupt.dispatcher) {
-            val konto = KontoViewModel(quelle(kern), "k1", hilfe)
+            val konto = KontoViewModel(quelle(kern), "k1", hilfe, XmlTexts.GERMAN)
             testScheduler.advanceUntilIdle()
             konto.aendern { it.copy(imapHost = "neu.example") }
             konto.pruefen()
@@ -281,7 +282,7 @@ class KontoViewModelTest {
     fun ein_fehlschlag_nennt_den_grund() =
         runTest(haupt.dispatcher) {
             befund = Health.Broken("Passwort abgelehnt")
-            val konto = KontoViewModel(quelle(kern), "k1", hilfe)
+            val konto = KontoViewModel(quelle(kern), "k1", hilfe, XmlTexts.GERMAN)
             testScheduler.advanceUntilIdle()
             konto.pruefen()
             testScheduler.advanceUntilIdle()
@@ -291,7 +292,7 @@ class KontoViewModelTest {
     @Test
     fun wer_waehrend_der_pruefung_tippt_bekommt_kein_altes_ergebnis() =
         runTest(haupt.dispatcher) {
-            val konto = KontoViewModel(quelle(kern), "k1", hilfe)
+            val konto = KontoViewModel(quelle(kern), "k1", hilfe, XmlTexts.GERMAN)
             testScheduler.advanceUntilIdle()
             konto.pruefen()
             konto.aendern { it.copy(imapHost = "anders.example") }
@@ -307,7 +308,7 @@ class KontoViewModelTest {
         runTest(haupt.dispatcher) {
             anbieter = Provider.GOOGLE
             befund = Health.LoginRequired("Bitte neu anmelden")
-            val konto = KontoViewModel(quelle(kern), "k1", hilfe)
+            val konto = KontoViewModel(quelle(kern), "k1", hilfe, XmlTexts.GERMAN)
             testScheduler.advanceUntilIdle()
             konto.pruefen()
             testScheduler.advanceUntilIdle()
@@ -319,7 +320,7 @@ class KontoViewModelTest {
     @Test
     fun entfernen_entfernt() =
         runTest(haupt.dispatcher) {
-            val konto = KontoViewModel(quelle(kern), "k1", hilfe)
+            val konto = KontoViewModel(quelle(kern), "k1", hilfe, XmlTexts.GERMAN)
             testScheduler.advanceUntilIdle()
             konto.entfernen()
             testScheduler.advanceUntilIdle()

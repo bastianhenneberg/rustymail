@@ -5,6 +5,8 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.pm.Signature
 import android.os.Build
+import de.rustymail.app.R
+import de.rustymail.app.ui.Texts
 import java.io.File
 
 /** Was ein APK über sich sagt und womit es unterschrieben ist. */
@@ -21,24 +23,25 @@ data class Paket(
  * fremdem Namen eine zweite App anlegt.
  */
 fun ablehnung(
+    texts: Texts,
     geladen: Paket?,
     installiert: Paket,
 ): String? =
     when {
         geladen == null -> {
-            "Die geladene Datei ist keine lesbare App. Bitte noch einmal versuchen."
+            texts.get(R.string.update_file_not_an_app)
         }
 
         geladen.name != installiert.name -> {
-            "Die geladene Datei ist nicht RustyMail und wurde verworfen."
+            texts.get(R.string.update_file_not_rustymail)
         }
 
         geladen.zertifikate.isEmpty() || geladen.zertifikate != installiert.zertifikate -> {
-            "Die geladene Datei ist anders unterschrieben als diese App und wurde verworfen."
+            texts.get(R.string.update_file_signed_differently)
         }
 
         geladen.code <= installiert.code -> {
-            "Die geladene Datei ist nicht neuer als diese App."
+            texts.get(R.string.update_file_not_newer)
         }
 
         else -> {
@@ -48,10 +51,12 @@ fun ablehnung(
 
 /** [ablehnung] für eine Datei, verglichen mit der laufenden App [eigene]. */
 fun PackageManager.ablehnung(
+    texts: Texts,
     apk: File,
     eigene: String,
 ): String? =
     ablehnung(
+        texts,
         geladen = getPackageArchiveInfo(apk.path, zertifikateEinerDatei())?.paket(),
         installiert = getPackageInfo(eigene, PackageManager.GET_SIGNING_CERTIFICATES).paket(),
     )

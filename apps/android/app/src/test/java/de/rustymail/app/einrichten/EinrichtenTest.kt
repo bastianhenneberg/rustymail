@@ -3,6 +3,7 @@
 package de.rustymail.app.einrichten
 
 import de.rustymail.app.Hauptthread
+import de.rustymail.app.XmlTexts
 import de.rustymail.app.quelle
 import de.rustymail.app.unbenutzterKern
 import de.rustymail.core.CoreException
@@ -54,23 +55,36 @@ class EinrichtenTest {
 
     @Test
     fun aus_dem_formular_wird_ein_imap_entwurf_mit_adresse_als_benutzer() {
-        val entwurf = entwurf(ausgefuellt)
+        val entwurf = entwurf(XmlTexts.GERMAN, ausgefuellt)
         assertEquals("abgleich@localhost", entwurf.connection.username)
         assertEquals(3993.toUShort(), entwurf.connection.port)
         assertEquals(TlsMode.TLS, entwurf.connection.tlsMode)
         assertEquals(3465.toUShort(), entwurf.connection.smtpPort)
         assertNull(entwurf.senderName)
         // STARTTLS ist eine eigene Wahl, auch auf einem eigenen Port (GreenMail: 3143).
-        val starttls = entwurf(ausgefuellt.copy(imapPort = "3143", starttls = true)).connection
+        val starttls = entwurf(XmlTexts.GERMAN, ausgefuellt.copy(imapPort = "3143", starttls = true)).connection
         assertEquals(TlsMode.STARTTLS, starttls.tlsMode)
         assertEquals(3143.toUShort(), starttls.port)
     }
 
     @Test
     fun unbrauchbare_eingaben_sagen_warum() {
-        assertThrows(CoreException.InvalidInput::class.java) { entwurf(ausgefuellt.copy(adresse = "ohne-at")) }
-        assertThrows(CoreException.InvalidInput::class.java) { entwurf(ausgefuellt.copy(passwort = "")) }
-        assertThrows(CoreException.InvalidInput::class.java) { entwurf(ausgefuellt.copy(imapPort = "99999")) }
+        assertThrows(CoreException.InvalidInput::class.java) {
+            entwurf(XmlTexts.GERMAN, ausgefuellt.copy(adresse = "ohne-at"))
+        }
+        assertThrows(CoreException.InvalidInput::class.java) {
+            entwurf(XmlTexts.GERMAN, ausgefuellt.copy(passwort = ""))
+        }
+        val port =
+            assertThrows(CoreException.InvalidInput::class.java) {
+                entwurf(XmlTexts.GERMAN, ausgefuellt.copy(imapPort = "99999"))
+            }
+        assertEquals("Der Port für den Posteingang ist keine Zahl zwischen 1 und 65535.", port.reason)
+        val englisch =
+            assertThrows(CoreException.InvalidInput::class.java) {
+                entwurf(XmlTexts.ENGLISH, ausgefuellt.copy(adresse = "ohne-at"))
+            }
+        assertEquals("The address needs an @.", englisch.reason)
     }
 
     @Test
@@ -89,7 +103,7 @@ class EinrichtenTest {
                         return "k1"
                     }
                 }
-            val einrichten = EinrichtenViewModel(quelle(kern))
+            val einrichten = EinrichtenViewModel(quelle(kern), null, XmlTexts.GERMAN)
             einrichten.aendern { ausgefuellt }
             einrichten.anlegen()
             testScheduler.advanceUntilIdle()
@@ -114,7 +128,7 @@ class EinrichtenTest {
                         return "k1"
                     }
                 }
-            val einrichten = EinrichtenViewModel(quelle(kern))
+            val einrichten = EinrichtenViewModel(quelle(kern), null, XmlTexts.GERMAN)
             einrichten.aendern { ausgefuellt }
             einrichten.anlegen()
             testScheduler.advanceUntilIdle()

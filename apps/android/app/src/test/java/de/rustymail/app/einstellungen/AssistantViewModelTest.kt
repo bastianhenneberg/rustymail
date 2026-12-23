@@ -1,6 +1,7 @@
 package de.rustymail.app.einstellungen
 
 import de.rustymail.app.Hauptthread
+import de.rustymail.app.XmlTexts
 import de.rustymail.app.konto
 import de.rustymail.app.quelle
 import de.rustymail.app.unbenutzterKern
@@ -67,7 +68,9 @@ class AssistantViewModelTest {
         }
 
     private fun page() =
-        AssistantViewModel(quelle(kern), haupt.dispatcher) { "Satz des Kerns: ${it.javaClass.simpleName}" }
+        AssistantViewModel(quelle(kern), haupt.dispatcher, XmlTexts.GERMAN) {
+            "Satz des Kerns: ${it.javaClass.simpleName}"
+        }
 
     @Test
     fun claude_is_saved_at_once_and_the_key_goes_to_the_vault() =
