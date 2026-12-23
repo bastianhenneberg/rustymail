@@ -10,6 +10,8 @@ struct Blattkennung: Hashable {
     let breite: CGFloat
     /// Steigt, wenn der Zeichenprozess starb.
     var versuch = 0
+    /// The font for a mail that names none; another one is another sheet.
+    var font: GenericFamily = .sansSerif
 }
 
 /// Wie hoch ein bestimmtes Blatt geworden ist.
@@ -34,7 +36,7 @@ struct Mailblatt: UIViewRepresentable {
 
     func makeCoordinator() -> Blattwache {
         Blattwache(
-            html: blatt.html, fremdeErlaubt: blatt.fremdeErlaubt, anfangshoehe: anfang.hoehe, mailbreite: anfang.mailbreite,
+            html: blatt.html, fremdeErlaubt: blatt.fremdeErlaubt, font: blatt.font, anfangshoehe: anfang.hoehe, mailbreite: anfang.mailbreite,
             holen: holen, gemessen: gemessen, abgestuerzt: abgestuerzt, verweis: verweis
         )
     }
@@ -87,6 +89,7 @@ struct Mailblatt: UIViewRepresentable {
 final class Blattwache: NSObject, WKURLSchemeHandler, WKNavigationDelegate {
     private let html: String
     private let fremdeErlaubt: Bool
+    private let font: GenericFamily
     private let holen: (Abschottung.Anfrage) async -> Anhanginhalt?
     private let gemessen: (CGFloat, Int?) -> Void
     private let abgestuerzt: () -> Void
@@ -107,6 +110,7 @@ final class Blattwache: NSObject, WKURLSchemeHandler, WKNavigationDelegate {
     init(
         html: String,
         fremdeErlaubt: Bool,
+        font: GenericFamily = .sansSerif,
         anfangshoehe: CGFloat = 1,
         mailbreite: Int? = nil,
         holen: @escaping (Abschottung.Anfrage) async -> Anhanginhalt?,
@@ -116,6 +120,7 @@ final class Blattwache: NSObject, WKURLSchemeHandler, WKNavigationDelegate {
     ) {
         self.html = html
         self.fremdeErlaubt = fremdeErlaubt
+        self.font = font
         self.mailbreite = mailbreite
         self.holen = holen
         self.gemessen = gemessen
@@ -125,7 +130,7 @@ final class Blattwache: NSObject, WKURLSchemeHandler, WKNavigationDelegate {
     }
 
     func laden(_ ansicht: WKWebView) {
-        let dokument = Abschottung.vorbereiten(html, fremdeErlaubt: fremdeErlaubt, breite: mailbreite)
+        let dokument = Abschottung.vorbereiten(html, fremdeErlaubt: fremdeErlaubt, breite: mailbreite, font: font)
         ansicht.loadHTMLString(dokument, baseURL: Abschottung.dokumentAdresse)
     }
 

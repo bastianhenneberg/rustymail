@@ -20,8 +20,8 @@ enum GenericFamily: String, CaseIterable, Sendable {
     /// For the WebView: only where the mail sets no font itself.
     var css: String {
         switch self {
-        case .sansSerif: "-apple-system, sans-serif"
-        case .serif: "ui-serif, Georgia, serif"
+        case .sansSerif: "sans-serif"
+        case .serif: "serif"
         }
     }
 }

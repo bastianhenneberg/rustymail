@@ -146,6 +146,38 @@ final class HintergrundKern: KernDienst {
         try await kern.fremdesBild(adresse: adresse)
     }
 
+    @concurrent func anhang(anhangId: String) async throws -> Anhanginhalt {
+        try await kern.anhang(anhangId: anhangId)
+    }
+
+    @concurrent func bilderstand(nachrichtIds: [String]) async throws -> [Bilderstand] {
+        try await kern.bilderstand(nachrichtIds: nachrichtIds)
+    }
+
+    @concurrent func bilderfreigabeSetzen(absender: String) async throws {
+        try await kern.bilderfreigabeSetzen(absender: absender)
+    }
+
+    @concurrent func bilderfreigabeEntfernen(absender: String) async throws {
+        try await kern.bilderfreigabeEntfernen(absender: absender)
+    }
+
+    @concurrent func bilderfreigaben() async throws -> [String] {
+        try await kern.bilderfreigaben()
+    }
+
+    @concurrent func entwurfAnhaengen(entwurfId: String, dateien: [Datei]) async throws -> [AnhangAnsicht] {
+        try await kern.entwurfAnhaengen(entwurfId: entwurfId, dateien: dateien)
+    }
+
+    @concurrent func entwurfAnhangEntfernen(entwurfId: String, anhangId: String) async throws -> [AnhangAnsicht] {
+        try await kern.entwurfAnhangEntfernen(entwurfId: entwurfId, anhangId: anhangId)
+    }
+
+    @concurrent func signaturArtSetzen(kontoId: String, art: Signaturart) async throws -> Signatur {
+        try await kern.signaturArtSetzen(kontoId: kontoId, art: art)
+    }
+
     @concurrent func gespraecheWegraeumen(ordnerId: String, threadIds: [String], ziel: Ordnerrolle) async throws -> Verschiebung {
         try await kern.gespraecheWegraeumen(ordnerId: ordnerId, threadIds: threadIds, ziel: ziel)
     }

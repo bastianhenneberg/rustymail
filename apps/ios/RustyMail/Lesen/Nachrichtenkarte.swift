@@ -21,6 +21,8 @@ struct Nachrichtenkarte: View {
     /// The timeline line comes from above / goes on below.
     let above: Bool
     let below: Bool
+    /// The mail font from the settings, for mails that name none.
+    let font: GenericFamily
     @State private var schlicht = false
     @Environment(\.farben) private var farben
 
@@ -51,7 +53,7 @@ struct Nachrichtenkarte: View {
                     ProgressView().frame(maxWidth: .infinity).padding()
                 case let .da(regeln) where !schlicht:
                     Originalblatt(
-                        html: html, nachrichtId: nachricht.id, bilder: bilder, regeln: regeln,
+                        html: html, nachrichtId: nachricht.id, bilder: bilder, regeln: regeln, font: font,
                         versagt: { schlicht = true }, verweis: verweis
                     )
                 case .da, .fehlt:
@@ -72,6 +74,7 @@ struct Nachrichtenkarte: View {
 
     private var text: some View {
         Koerperansicht(koerper: koerper)
+            .fontDesign(font == .serif ? .serif : .default)
             .schemaschrift(farben)
             .tint(farben.verweis)
             // Right of the line, like the header.

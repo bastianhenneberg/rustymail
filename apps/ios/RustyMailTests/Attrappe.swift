@@ -289,6 +289,73 @@ actor Attrappe: KernDienst {
         return Anhanginhalt(dateiname: "x", medientyp: "text/html", inhalt: Data())
     }
 
+    // MARK: Images, attachments, signature kind (#11776)
+
+    /// Sender → approved, like the core's `bilderfreigaben`.
+    var imageApprovals: Set<String> = []
+    /// Message → what `bilderstand` reports for it; missing ones: no approval.
+    var imageStates: [String: Bilderstand] = [:]
+    /// What `entwurfAnhaengen` received, call by call.
+    private(set) var attached: [[Datei]] = []
+    var draftAttachments: [AnhangAnsicht] = []
+
+    func anhang(anhangId: String) async throws -> Anhanginhalt {
+        try ruf("anhang:\(anhangId)")
+        return Anhanginhalt(dateiname: "rechnung.pdf", medientyp: "application/pdf", inhalt: Data("%PDF".utf8))
+    }
+
+    func bilderstand(nachrichtIds: [String]) async throws -> [Bilderstand] {
+        try ruf("bilderstand")
+        return nachrichtIds.map { id in
+            imageStates[id] ?? Bilderstand(nachrichtId: id, absender: "", freigabe: .keine)
+        }
+    }
+
+    func bilderfreigabeSetzen(absender: String) async throws {
+        try ruf("bilderfreigabeSetzen:\(absender)")
+        imageApprovals.insert(absender.lowercased())
+    }
+
+    func bilderfreigabeEntfernen(absender: String) async throws {
+        try ruf("bilderfreigabeEntfernen:\(absender)")
+        imageApprovals.remove(absender.lowercased())
+    }
+
+    func bilderfreigaben() async throws -> [String] {
+        try ruf("bilderfreigaben")
+        return imageApprovals.sorted()
+    }
+
+    func entwurfAnhaengen(entwurfId: String, dateien: [Datei]) async throws -> [AnhangAnsicht] {
+        try ruf("entwurfAnhaengen")
+        attached.append(dateien)
+        draftAttachments += dateien.enumerated().map { offset, datei in
+            AnhangAnsicht(
+                id: "\(entwurfId)/\(draftAttachments.count + offset)", dateiname: datei.dateiname,
+                medientyp: datei.medientyp ?? "application/octet-stream", groesse: UInt64(datei.inhalt.count),
+                inline: false, contentId: nil
+            )
+        }
+        return draftAttachments
+    }
+
+    func entwurfAnhangEntfernen(entwurfId: String, anhangId: String) async throws -> [AnhangAnsicht] {
+        try ruf("entwurfAnhangEntfernen:\(anhangId)")
+        draftAttachments.removeAll { $0.id == anhangId }
+        return draftAttachments
+    }
+
+    func signaturArtSetzen(kontoId: String, art: Signaturart) async throws -> Signatur {
+        try ruf("signaturArtSetzen:\(art)")
+        let stand = try await signatur(kontoId: kontoId)
+        let neu = Signatur(
+            art: art, text: stand.text, html: stand.html, bilder: stand.bilder, textfassung: stand.textfassung,
+            fremdeBilder: stand.fremdeBilder, hinweise: []
+        )
+        signaturStand = neu
+        return neu
+    }
+
     /// Wie der Kern: Was umzieht, fehlt danach im Ordner.
     private func umziehen(_ ordnerId: String, _ threadIds: [String]) -> Verschiebung {
         zeilenJeOrdner[ordnerId]?.removeAll { threadIds.contains($0.threadId) }
