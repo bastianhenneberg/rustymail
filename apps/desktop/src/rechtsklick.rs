@@ -440,6 +440,7 @@ mod tests {
             gesamt: 0,
             ungelesen: 0,
             serverrolle: None,
+            parent_id: None,
         }
     }
 

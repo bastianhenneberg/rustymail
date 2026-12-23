@@ -110,6 +110,11 @@ pub struct Folder {
     /// name of the mailbox.
     pub name: String,
     pub delimiter: char,
+    /// The path of the folder this one sits in, as the server names it, or
+    /// `None` on the top level. IMAP: the path up to the last delimiter
+    /// (`Archiv/2025` → `Archiv`), whether or not that folder is listed;
+    /// JMAP: the Mailbox's `parentId`.
+    pub parent: Option<String>,
     pub total: u32,
     pub unread: u32,
     /// What the server itself says about the role (SPECIAL-USE for IMAP,

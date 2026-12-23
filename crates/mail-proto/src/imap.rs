@@ -926,6 +926,10 @@ impl AccountBackend for ImapBackend {
                     .delimiter()
                     .and_then(|d| d.chars().next())
                     .unwrap_or('/');
+                let parent = full_path
+                    .rsplit_once(delimiter)
+                    .map(|(parent, _)| parent.to_owned())
+                    .filter(|parent| !parent.is_empty());
                 folders.push(Folder {
                     name: full_path
                         .rsplit(delimiter)
@@ -934,6 +938,7 @@ impl AccountBackend for ImapBackend {
                         .to_owned(),
                     path: full_path,
                     delimiter,
+                    parent,
                     total: 0,
                     unread: 0,
                     role: role_from_attributes(entry.attributes()),

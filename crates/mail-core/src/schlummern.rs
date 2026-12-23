@@ -381,6 +381,7 @@ mod tests {
             path: pfad.into(),
             name: name.into(),
             delimiter: '/',
+            parent: None,
             total: 0,
             unread: 0,
             role: None,

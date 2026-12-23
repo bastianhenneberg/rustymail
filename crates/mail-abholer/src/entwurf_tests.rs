@@ -149,6 +149,7 @@ fn ordner(pfad: &str, rolle: &str) -> mail_proto::Folder {
         path: pfad.into(),
         name: pfad.into(),
         delimiter: '/',
+        parent: None,
         total: 0,
         unread: 0,
         role: Some(rolle.into()),

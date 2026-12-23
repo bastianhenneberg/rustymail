@@ -71,6 +71,7 @@ pub fn ordner_fuer_rolle(ordner: &[OrdnerAnsicht], rolle: Ordnerrolle) -> Option
             path: ansicht.pfad.clone(),
             name: ansicht.beschriftung.clone(),
             delimiter: '/',
+            parent: None,
             total: 0,
             unread: 0,
             // Die rohe Rolle des Servers zuerst: Nur sie kennt `all`.
@@ -348,6 +349,7 @@ mod tests {
             path: pfad.into(),
             name: pfad.into(),
             delimiter: '/',
+            parent: None,
             total: 0,
             unread: 0,
             role: None,
@@ -526,6 +528,7 @@ mod tests {
             gesamt: 0,
             ungelesen: 0,
             serverrolle: None,
+            parent_id: None,
         }
     }
 

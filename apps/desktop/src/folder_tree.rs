@@ -2,12 +2,9 @@
 //! step to the right of its account, and a subfolder one more step to the
 //! right of its parent, directly below it.
 //!
-//! The core does not hand the delimiter or a parent to the interface
-//! (`OrdnerAnsicht` has only `pfad` and `beschriftung`). For IMAP both are
-//! still there: the label is the last segment of the path, so the character
-//! in front of it is the delimiter (`Archiv/2025`, `2025` → `/`). JMAP
-//! addresses a mailbox by its id, the label is no suffix of it, and every
-//! folder stays on the first level — a parent for JMAP needs the core.
+//! The parent comes from the core (`OrdnerAnsicht::parent_id`): from JMAP
+//! `parentId`, for IMAP from path and delimiter, always a folder of the same
+//! list. Nothing is guessed here.
 
 use std::collections::HashMap;
 
@@ -19,53 +16,24 @@ use mail_core::OrdnerAnsicht;
 /// to read as "belongs to", small enough to leave long names their room.
 pub(crate) const INDENT_STEP: f32 = 12.0;
 
-/// The delimiter of an IMAP path, read from where the label starts, or
-/// `None` if the folder sits on the top level or is no IMAP path at all.
-fn delimiter(folder: &OrdnerAnsicht) -> Option<char> {
-    let parent_part = folder.pfad.strip_suffix(folder.beschriftung.as_str())?;
-    if folder.beschriftung.is_empty() {
-        return None;
-    }
-    let delimiter = parent_part.chars().next_back()?;
-    // A label that merely ends like the path ("Sent" in "MySent") is no
-    // segment: a delimiter is never a letter or a digit.
-    (!delimiter.is_alphanumeric()).then_some(delimiter)
-}
-
-/// The paths of all ancestors, nearest first: `a/b/c` → `a/b`, `a`.
-fn ancestors(folder: &OrdnerAnsicht) -> Vec<&str> {
-    let Some(delimiter) = delimiter(folder) else {
-        return Vec::new();
-    };
-    let mut paths = Vec::new();
-    let mut rest = folder.pfad.as_str();
-    while let Some((parent, _)) = rest.rsplit_once(delimiter) {
-        if parent.is_empty() {
-            break;
-        }
-        paths.push(parent);
-        rest = parent;
-    }
-    paths
-}
-
 /// The folders in the order they are shown, each with its level (0 is
 /// directly under the account). `sorted` comes in the order the sidebar
-/// wants among siblings; a folder moves directly below its nearest parent
-/// that is in the list, and its own subfolders follow it. A folder whose
-/// parents are all missing (not subscribed, say) stays on its own level 0.
+/// wants among siblings; a folder moves directly below its parent, and its
+/// own subfolders follow it. A folder whose parent is not in the list stays
+/// on level 0 rather than disappear.
 pub(crate) fn tree<'a>(sorted: &[&'a OrdnerAnsicht]) -> Vec<(&'a OrdnerAnsicht, usize)> {
     let position: HashMap<&str, usize> = sorted
         .iter()
         .enumerate()
-        .map(|(index, folder)| (folder.pfad.as_str(), index))
+        .map(|(index, folder)| (folder.id.as_str(), index))
         .collect();
     let mut children: Vec<Vec<usize>> = vec![Vec::new(); sorted.len()];
     let mut roots = Vec::new();
     for (index, folder) in sorted.iter().enumerate() {
-        let parent = ancestors(folder)
-            .into_iter()
-            .find_map(|path| position.get(path).copied())
+        let parent = folder
+            .parent_id
+            .as_deref()
+            .and_then(|parent| position.get(parent).copied())
             .filter(|parent| *parent != index);
         match parent {
             Some(parent) => children[parent].push(index),
@@ -73,9 +41,16 @@ pub(crate) fn tree<'a>(sorted: &[&'a OrdnerAnsicht]) -> Vec<(&'a OrdnerAnsicht, 
         }
     }
 
+    // A walk from the roots: a cycle (which no server should send) is never
+    // reached from a root and cannot loop here, but its folders would be
+    // lost — they are added at the end on level 0.
     let mut shown = Vec::with_capacity(sorted.len());
+    let mut seen = vec![false; sorted.len()];
     let mut stack: Vec<(usize, usize)> = roots.into_iter().rev().map(|root| (root, 0)).collect();
     while let Some((index, level)) = stack.pop() {
+        if std::mem::replace(&mut seen[index], true) {
+            continue;
+        }
         shown.push((sorted[index], level));
         stack.extend(
             children[index]
@@ -84,6 +59,13 @@ pub(crate) fn tree<'a>(sorted: &[&'a OrdnerAnsicht]) -> Vec<(&'a OrdnerAnsicht, 
                 .map(|child| (*child, level + 1)),
         );
     }
+    shown.extend(
+        sorted
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !seen[*index])
+            .map(|(_, folder)| (*folder, 0)),
+    );
     shown
 }
 
@@ -92,15 +74,16 @@ mod tests {
     use super::*;
     use mail_core::Ordnerrolle;
 
-    fn folder(path: &str, label: &str) -> OrdnerAnsicht {
+    fn folder(id: &str, parent: Option<&str>) -> OrdnerAnsicht {
         OrdnerAnsicht {
-            id: format!("k/{path}"),
-            pfad: path.into(),
-            beschriftung: label.into(),
+            id: id.into(),
+            pfad: id.into(),
+            beschriftung: id.into(),
             rolle: Ordnerrolle::Sonstiger,
             gesamt: 0,
             ungelesen: 0,
             serverrolle: None,
+            parent_id: parent.map(str::to_owned),
         }
     }
 
@@ -108,26 +91,26 @@ mod tests {
         let sorted: Vec<&OrdnerAnsicht> = folders.iter().collect();
         tree(&sorted)
             .into_iter()
-            .map(|(folder, level)| (folder.pfad.clone(), level))
+            .map(|(folder, level)| (folder.id.clone(), level))
             .collect()
     }
 
     fn expected(rows: &[(&str, usize)]) -> Vec<(String, usize)> {
         rows.iter()
-            .map(|(path, level)| ((*path).to_owned(), *level))
+            .map(|(id, level)| ((*id).to_owned(), *level))
             .collect()
     }
 
     #[test]
     fn subfolders_move_below_their_parent_one_level_deeper() {
         let folders = [
-            folder("INBOX", "INBOX"),
-            folder("2025", "2025"),
-            folder("Archiv", "Archiv"),
-            folder("Archiv/2025", "2025"),
-            folder("Archiv/2025/Q1", "Q1"),
-            folder("Archiv/2024", "2024"),
-            folder("Projekte", "Projekte"),
+            folder("INBOX", None),
+            folder("2025", None),
+            folder("Archiv", None),
+            folder("Archiv/2025", Some("Archiv")),
+            folder("Archiv/2025/Q1", Some("Archiv/2025")),
+            folder("Archiv/2024", Some("Archiv")),
+            folder("Projekte", None),
         ];
         assert_eq!(
             shown(&folders),
@@ -143,46 +126,39 @@ mod tests {
         );
     }
 
-    /// Dovecot and Courier separate with a dot.
+    /// JMAP ids say nothing about the tree: only `parent_id` does, and a
+    /// child sorted before its parent still lands below it.
     #[test]
-    fn a_dot_is_a_delimiter_too() {
+    fn jmap_ids_follow_parent_id_even_when_sorted_before_the_parent() {
         let folders = [
-            folder("INBOX", "INBOX"),
-            folder("INBOX.Rechnungen", "Rechnungen"),
+            folder("m1", None),
+            folder("m9", Some("m7")),
+            folder("m7", None),
         ];
         assert_eq!(
             shown(&folders),
-            expected(&[("INBOX", 0), ("INBOX.Rechnungen", 1)])
+            expected(&[("m1", 0), ("m7", 0), ("m9", 1)])
         );
     }
 
-    /// A missing parent does not hide the child; a missing middle level
-    /// hangs it on the nearest ancestor that is there.
+    /// A parent that is not in the list does not hide the child.
     #[test]
-    fn missing_parents_are_skipped() {
-        let folders = [
-            folder("Kunden", "Kunden"),
-            folder("Kunden/Alt/Meier", "Meier"),
-            folder("Weg/Einzeln", "Einzeln"),
-        ];
+    fn a_missing_parent_leaves_the_folder_on_the_first_level() {
+        let folders = [folder("Kunden", None), folder("Weg/Einzeln", Some("Weg"))];
         assert_eq!(
             shown(&folders),
-            expected(&[("Kunden", 0), ("Kunden/Alt/Meier", 1), ("Weg/Einzeln", 0)])
+            expected(&[("Kunden", 0), ("Weg/Einzeln", 0)])
         );
     }
 
-    /// JMAP: the path is an id, the label no segment of it.
+    /// No server should send a cycle; if one does, nothing gets lost.
     #[test]
-    fn without_a_path_every_folder_stays_on_the_first_level() {
+    fn a_cycle_loses_no_folder() {
         let folders = [
-            folder("a1", "Posteingang"),
-            folder("b7", "Archiv"),
-            folder("c3", "MySent"),
-            folder("MySent", "Sent"),
+            folder("a", Some("b")),
+            folder("b", Some("a")),
+            folder("c", None),
         ];
-        assert_eq!(
-            shown(&folders),
-            expected(&[("a1", 0), ("b7", 0), ("c3", 0), ("MySent", 0)])
-        );
+        assert_eq!(shown(&folders), expected(&[("c", 0), ("a", 0), ("b", 0)]));
     }
 }

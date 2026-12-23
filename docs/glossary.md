@@ -122,6 +122,7 @@ Persisted names stay byte for byte, otherwise existing devices lose their data:
 | Rolle | Role | |
 | Pfad | path | |
 | Trenner | delimiter | IMAP hierarchy delimiter |
+| Elternordner | parent (folder) | `Folder.parent` is the server path, `OrdnerAnsicht.parent_id` the folder id in the same list; JMAP `parentId` |
 | gesamt | total | |
 | Kennung, Kennungen | id, ids | server-side id of a message (UID or `Email/id`); where a struct already has a local `id`: `server_id` |
 | Kennungsliste | IdList | |

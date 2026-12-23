@@ -505,7 +505,7 @@ impl AccountBackend for JmapBackend {
                 json!({
                     "accountId": account,
                     "ids": null,
-                    "properties": ["id", "name", "role", "totalEmails", "unreadEmails"]
+                    "properties": ["id", "name", "parentId", "role", "totalEmails", "unreadEmails"]
                 }),
             )
             .await?;
@@ -532,6 +532,10 @@ impl AccountBackend for JmapBackend {
                     path: id,
                     name,
                     delimiter: '/',
+                    parent: entry
+                        .get("parentId")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
                     total: entry
                         .get("totalEmails")
                         .and_then(Value::as_u64)
@@ -2366,5 +2370,49 @@ mod tests {
         let (base_url, _) = fake_server(Arc::new(|_, _| json!({}))).await;
         let backend = JmapBackend::new(base_url, "u".into(), "p".into());
         assert!(backend.notifier("egal").await.expect("no error").is_none());
+    }
+
+    /// The folder tree: `Mailbox/get` asks for `parentId`, and the folder
+    /// carries it as `parent` — `null` on the top level.
+    #[tokio::test]
+    async fn folders_carry_the_parent_id() {
+        let (base_url, transcript) = fake_server(Arc::new(|_, _| {
+            json!({ "list": [
+                { "id": "m1", "name": "Posteingang", "parentId": null, "role": "inbox",
+                  "totalEmails": 3, "unreadEmails": 1 },
+                { "id": "m7", "name": "Archiv", "parentId": null, "role": "archive",
+                  "totalEmails": 0, "unreadEmails": 0 },
+                { "id": "m9", "name": "2025", "parentId": "m7", "role": null,
+                  "totalEmails": 0, "unreadEmails": 0 },
+                { "id": "m11", "name": "Q1", "parentId": "m9",
+                  "totalEmails": 0, "unreadEmails": 0 }
+            ]})
+        }))
+        .await;
+        let backend = JmapBackend::new(base_url, "a".into(), "b".into());
+        let folders = backend.folders().await.expect("folders");
+
+        let parents: Vec<(&str, Option<&str>)> = folders
+            .iter()
+            .map(|folder| (folder.path.as_str(), folder.parent.as_deref()))
+            .collect();
+        assert_eq!(
+            parents,
+            [
+                ("m1", None),
+                ("m7", None),
+                ("m9", Some("m7")),
+                ("m11", Some("m9"))
+            ]
+        );
+        let transcript = transcript.lock().unwrap();
+        let (method, request) = &transcript[0];
+        assert_eq!(method, "Mailbox/get");
+        assert!(
+            request["properties"]
+                .as_array()
+                .expect("properties")
+                .contains(&json!("parentId"))
+        );
     }
 }
