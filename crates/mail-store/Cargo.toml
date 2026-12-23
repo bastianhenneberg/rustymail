@@ -7,5 +7,8 @@ license.workspace = true
 
 [dependencies]
 rusqlite.workspace = true
+# The reasons a person reads, German and English (mail-texts has no
+# dependencies of its own).
+mail-texts.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

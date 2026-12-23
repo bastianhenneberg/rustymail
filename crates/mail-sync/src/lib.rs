@@ -115,7 +115,7 @@ pub enum PendingOperation {
     #[serde(rename = "Zurueckholen")]
     MoveBack {
         message_id: String,
-        #[serde(rename = "von_ordner_id")]
+        #[serde(rename = "von_ordner_id")] // i18n: keep — stored serde name
         from_folder_id: String,
         #[serde(rename = "nach_ordner_id")]
         to_folder_id: String,

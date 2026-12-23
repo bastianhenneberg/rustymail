@@ -1776,7 +1776,7 @@ type Mark = (NodeId, &'static str, String);
 const STACK: &str = "data-rustymail-stapel";
 const CELL: &str = "data-rustymail-zelle";
 const HEIGHT: &str = "data-rustymail-hoehe";
-const NO_IMAGE: &str = "data-rustymail-ohne-bild";
+const NO_IMAGE: &str = "data-rustymail-ohne-bild"; // i18n: keep — HTML attribute
 const ALT_TEXT: &str = "data-rustymail-alt-text";
 const REPLACED: &str = "data-rustymail-ersetzt";
 const SEPARATE: &str = "data-rustymail-getrennt";
@@ -2471,7 +2471,9 @@ impl NetProvider for NoNetwork {
         {
             css_list.0.push(address.clone());
         }
+        // i18n: keep-start — goes to Blitz's net callback, which drops it
         reply.error(address, "Kein Netz in der Mailansicht".to_owned());
+        // i18n: keep-end
     }
 }
 
