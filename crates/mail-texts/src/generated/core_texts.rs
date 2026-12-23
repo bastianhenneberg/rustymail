@@ -425,19 +425,6 @@ pub fn attachments_too_big_in(language: Language, size: impl std::fmt::Display, 
     }
 }
 
-/// Die Mitte antwortet nicht: {reason}
-pub fn error_hub_unresponsive(reason: impl std::fmt::Display) -> String {
-    error_hub_unresponsive_in(crate::language(), reason)
-}
-
-/// [`error_hub_unresponsive`] in a given language.
-pub fn error_hub_unresponsive_in(language: Language, reason: impl std::fmt::Display) -> String {
-    match language {
-        Language::German => format!("Die Mitte antwortet nicht: {reason}", reason = reason),
-        Language::English => format!("The hub does not respond: {reason}", reason = reason),
-    }
-}
-
 /// Anmeldung abgelehnt: {reason}
 pub fn error_login_rejected(reason: impl std::fmt::Display) -> String {
     error_login_rejected_in(crate::language(), reason)

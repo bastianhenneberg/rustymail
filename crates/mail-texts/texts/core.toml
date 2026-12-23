@@ -20,10 +20,6 @@ en = "Login rejected: {reason}"
 de = "Unerwartete Antwort vom Server: {reason}"
 en = "Unexpected response from the server: {reason}"
 
-[error_hub_unresponsive]
-de = "Die Mitte antwortet nicht: {reason}"
-en = "The hub does not respond: {reason}"
-
 [error_store]
 de = "Lokaler Speicher: {reason}"
 en = "Local storage: {reason}"

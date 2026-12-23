@@ -24,11 +24,6 @@ pub enum CoreError {
     #[error("{}", mail_texts::error_unexpected(.reason))]
     Unexpected { reason: String },
 
-    /// The hub (AI Brain) does not respond. The last good state still holds,
-    /// but writes to it have to wait.
-    #[error("{}", mail_texts::error_hub_unresponsive(.reason))]
-    HubUnresponsive { reason: String },
-
     /// Local store broken or not writable.
     #[error("{}", mail_texts::error_store(.reason))]
     Store { reason: String },
