@@ -3,6 +3,7 @@
 package de.rustymail.app.einrichten
 
 import de.rustymail.app.Hauptthread
+import de.rustymail.app.XmlTexts
 import de.rustymail.app.kern.Browserlauf
 import de.rustymail.app.kern.Lauscher
 import de.rustymail.app.quelle
@@ -78,6 +79,7 @@ class BrowseranmeldungTest {
                 { freigegeben++ }
             },
         ),
+        XmlTexts.GERMAN,
     )
 
     @Test

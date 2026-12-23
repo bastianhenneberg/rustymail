@@ -24,15 +24,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.R
 import de.rustymail.app.ui.Absenderkreis
 import de.rustymail.app.ui.Symbole
 import de.rustymail.app.ui.kurzeZeit
+import de.rustymail.app.ui.texts
 import de.rustymail.app.ui.wannLesbar
 import de.rustymail.app.ui.zusatzfarben
 import de.rustymail.core.ThreadSummary
@@ -48,13 +52,15 @@ internal fun Zeile(
     lang: () -> Unit = {},
     oeffnen: () -> Unit,
 ) {
+    val auswaehlen = stringResource(R.string.select)
+    val ausgewaehlt = stringResource(R.string.row_selected)
     Row(
         Modifier
             .fillMaxWidth()
             .background(
                 if (gewaehlt) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
-            ).combinedClickable(onClick = oeffnen, onLongClick = lang, onLongClickLabel = "Auswählen")
-            .semantics { if (gewaehlt) contentDescription = "ausgewählt" }
+            ).combinedClickable(onClick = oeffnen, onLongClick = lang, onLongClickLabel = auswaehlen)
+            .semantics { if (gewaehlt) contentDescription = ausgewaehlt }
             .padding(start = 6.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.Top,
     ) {
@@ -93,7 +99,13 @@ private fun Kopf(
     val gewicht = if (zeile.unread) FontWeight.Bold else FontWeight.Normal
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
-            text = beteiligte(zeile, entwurf),
+            text =
+                beteiligte(
+                    zeile,
+                    entwurf,
+                    stringResource(R.string.draft),
+                    stringResource(R.string.unknown_participants),
+                ),
             fontWeight = gewicht,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -102,7 +114,7 @@ private fun Kopf(
         if (zeile.count > 1u) CountBadge(zeile.count)
         Spacer(Modifier.width(8.dp))
         Text(
-            kurzeZeit(zeile.lastMessageAt),
+            kurzeZeit(texts(), zeile.lastMessageAt),
             style = MaterialTheme.typography.labelMedium,
             fontWeight = gewicht,
             color = with(MaterialTheme.colorScheme) { if (zeile.unread) primary else onSurfaceVariant },
@@ -125,7 +137,7 @@ private fun Betreff(zeile: ThreadSummary) {
         if (zeile.hasAttachment) {
             Icon(
                 Symbole.Anhang,
-                contentDescription = "Mit Anhang",
+                contentDescription = stringResource(R.string.filter_with_attachment),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(16.dp),
             )
@@ -133,7 +145,7 @@ private fun Betreff(zeile: ThreadSummary) {
         if (zeile.flagged) {
             Icon(
                 Icons.Filled.Star,
-                contentDescription = "Markiert",
+                contentDescription = stringResource(R.string.filter_flagged),
                 tint = zusatzfarben.stern,
                 modifier = Modifier.size(16.dp),
             )
@@ -144,13 +156,15 @@ private fun Betreff(zeile: ThreadSummary) {
 private fun beteiligte(
     zeile: ThreadSummary,
     entwurf: Boolean,
+    entwurfWort: String,
+    unbekannt: String,
 ): String {
     val namen = zeile.participants.joinToString(", ")
     return when {
         // Der Kern nennt Entwürfe schon „An: …", wie auf dem Desktop.
-        entwurf -> namen.ifEmpty { "Entwurf" }
+        entwurf -> namen.ifEmpty { entwurfWort }
 
-        namen.isEmpty() -> "(unbekannt)"
+        namen.isEmpty() -> unbekannt
 
         else -> namen
     }
@@ -168,7 +182,7 @@ private fun Weckzeit(bis: Long) {
             modifier = Modifier.size(14.dp),
         )
         Text(
-            "bis ${wannLesbar(Instant.ofEpochMilli(bis).atZone(jetzt.zone), jetzt)}",
+            stringResource(R.string.until, wannLesbar(texts(), Instant.ofEpochMilli(bis).atZone(jetzt.zone), jetzt)),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.tertiary,
         )
@@ -183,6 +197,7 @@ private fun Weckzeit(bis: Long) {
  */
 @Composable
 private fun CountBadge(count: UInt) {
+    val beschreibung = pluralStringResource(R.plurals.message_count, count.toInt(), count.toInt())
     Surface(
         color = MaterialTheme.colorScheme.secondaryContainer,
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -190,7 +205,7 @@ private fun CountBadge(count: UInt) {
         modifier =
             Modifier
                 .padding(start = 6.dp)
-                .semantics { contentDescription = "$count Nachrichten" },
+                .semantics { contentDescription = beschreibung },
     ) {
         Text(
             count.toString(),

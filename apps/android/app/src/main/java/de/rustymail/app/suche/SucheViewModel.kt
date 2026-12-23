@@ -3,7 +3,7 @@ package de.rustymail.app.suche
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import de.rustymail.app.kern.KernQuelle
-import de.rustymail.app.kern.alsMeldung
+import de.rustymail.app.ui.Texts
 import de.rustymail.core.CoreException
 import de.rustymail.core.SearchHit
 import kotlinx.coroutines.Job
@@ -43,6 +43,7 @@ data class SucheZustand(
 class SucheViewModel(
     private val quelle: KernQuelle,
     private val kontoId: String,
+    private val texts: Texts,
 ) : ViewModel() {
     private val zustandFluss = MutableStateFlow(SucheZustand())
     val zustand: StateFlow<SucheZustand> = zustandFluss.asStateFlow()
@@ -74,7 +75,7 @@ class SucheViewModel(
                         it.copy(treffer = ergebnis.hits, sucht = false, meldung = null)
                     }
                 } catch (fehler: CoreException) {
-                    zustandFluss.update { it.copy(sucht = false, meldung = fehler.alsMeldung()) }
+                    zustandFluss.update { it.copy(sucht = false, meldung = texts.coreError(fehler)) }
                 }
             }
     }
@@ -98,7 +99,7 @@ class SucheViewModel(
                         )
                     }
                 } catch (fehler: CoreException) {
-                    zustandFluss.update { it.copy(suchtAufDemServer = false, meldung = fehler.alsMeldung()) }
+                    zustandFluss.update { it.copy(suchtAufDemServer = false, meldung = texts.coreError(fehler)) }
                 }
             }
     }

@@ -1,6 +1,7 @@
 package de.rustymail.app.lesen
 
 import de.rustymail.app.Hauptthread
+import de.rustymail.app.XmlTexts
 import de.rustymail.app.quelle
 import de.rustymail.app.unbenutzterKern
 import de.rustymail.core.AssistantException
@@ -47,7 +48,7 @@ class SummaryViewModelTest {
         }
 
     private fun summary() =
-        SummaryViewModel(quelle(kern), Gespraechsort("k1/INBOX", "t1"), haupt.dispatcher) {
+        SummaryViewModel(quelle(kern), Gespraechsort("k1/INBOX", "t1"), haupt.dispatcher, XmlTexts.GERMAN) {
             "Kern: ${it.javaClass.simpleName}"
         }
 
@@ -58,7 +59,7 @@ class SummaryViewModelTest {
             testScheduler.advanceUntilIdle()
             assertTrue(summary.state.value.available)
             summary.summarize()
-            assertEquals(Summary.Running("von Ollama qwen3:8b", ollama = true), summary.state.value.shown)
+            assertEquals(Summary.Running("Ollama qwen3:8b", ollama = true), summary.state.value.shown)
             testScheduler.advanceUntilIdle()
             assertEquals(
                 Summary.Done("Lena und Jonas planen das Sommerfest.", "von Ollama qwen3:8b"),
@@ -122,4 +123,22 @@ class SummaryViewModelTest {
             testScheduler.advanceUntilIdle()
             assertEquals(Summary.Done("Schon da.", "von Ollama qwen3:8b"), summary.state.value.shown)
         }
+
+    /** In English the app's own sentences are English, the wait included. */
+    @Test
+    fun english_hints_are_english() {
+        val en = XmlTexts.ENGLISH
+        assertEquals(
+            Summary.Hint("The assistant is not switched on for this account. Nothing was sent."),
+            display(en, AssistantException.NoConsent("k1")) { "core" },
+        )
+        assertEquals(
+            Summary.Failed("Too many requests to the model. Please try again in about 30 seconds.", toSettings = false),
+            display(en, AssistantException.TooManyRequests(30u)) { "core" },
+        )
+        assertEquals(
+            "Ollama qwen3:8b is summarizing …",
+            runningSentence(en, Summary.Running("Ollama qwen3:8b", ollama = false)),
+        )
+    }
 }

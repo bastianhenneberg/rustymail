@@ -35,16 +35,16 @@ class AnmeldeDienst : Service() {
     ): Int {
         val verwalter = getSystemService(NotificationManager::class.java)
         verwalter.createNotificationChannel(
-            NotificationChannel(KANAL, "Anmeldung", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "Solange die Anmeldung bei Google oder Microsoft im Browser läuft"
+            NotificationChannel(KANAL, getString(R.string.login), NotificationManager.IMPORTANCE_LOW).apply {
+                description = getString(R.string.login_channel_description)
             },
         )
         val meldung =
             Notification
                 .Builder(this, KANAL)
                 .setSmallIcon(R.drawable.ic_neue_post)
-                .setContentTitle("Anmeldung im Browser läuft")
-                .setContentText("Nach der Zustimmung geht es in RustyMail weiter.")
+                .setContentTitle(getString(R.string.browser_login_running))
+                .setContentText(getString(R.string.browser_login_continues_in_app))
                 .setOngoing(true)
                 .build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {

@@ -10,7 +10,9 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.R
 import de.rustymail.app.ui.zusatzfarben
 
 /** „Senden“ in der Kopfleiste; in „Bienenstock“ auf Honig wie am Desktop. */
@@ -36,7 +38,7 @@ internal fun Sendeknopf(
         if (laeuft) {
             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
         } else {
-            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Senden")
+            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = stringResource(R.string.send))
         }
     }
 }

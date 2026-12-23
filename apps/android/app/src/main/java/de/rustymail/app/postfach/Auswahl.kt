@@ -39,8 +39,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.R
 import de.rustymail.app.kern.Ziel
 import de.rustymail.app.ui.SchlummerMenue
 import de.rustymail.app.ui.Symbole
@@ -60,29 +63,29 @@ internal fun Auswahlleiste(
     var verwerfen by remember { mutableStateOf(false) }
     var mehr by remember { mutableStateOf(false) }
     TopAppBar(
-        title = { Text("${zustand.auswahl.size} ausgewählt") },
+        title = { Text(pluralStringResource(R.plurals.selected_count, zustand.auswahl.size, zustand.auswahl.size)) },
         navigationIcon = {
             IconButton(onClick = aktionen::auswahlAufheben) {
-                Icon(Icons.Filled.Close, contentDescription = "Auswahl aufheben")
+                Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.clear_selection))
             }
         },
         actions = {
             if (zustand.istEntwuerfe) {
                 IconButton(onClick = { verwerfen = true }) {
-                    Icon(Icons.Filled.Delete, contentDescription = "Verwerfen")
+                    Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.discard))
                 }
             } else {
                 // As in Android's mail apps: the frequent ones as icons, the rest behind ⋮.
                 IconButton(onClick = { aktionen.wegraeumen(gewaehlt, Ziel.ARCHIV) }) {
-                    Icon(Symbole.Archiv, contentDescription = "Archivieren")
+                    Icon(Symbole.Archiv, contentDescription = stringResource(R.string.archive))
                 }
                 IconButton(onClick = { aktionen.wegraeumen(gewaehlt, Ziel.PAPIERKORB) }) {
-                    Icon(Icons.Filled.Delete, contentDescription = "Löschen")
+                    Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
                 }
                 ReadToggle(zustand, gewaehlt, aktionen)
                 Box {
                     IconButton(onClick = { mehr = true }) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = "Mehr")
+                        Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more))
                     }
                     Mehrmenue(zustand, mehr, { mehr = false }, aktionen) { was ->
                         when (was) {
@@ -99,19 +102,37 @@ internal fun Auswahlleiste(
         Ordnerwahl(zustand.ordner, zustand.ordnerId, { ordnerWahl = false }) { aktionen.verschieben(gewaehlt, it) }
     }
     if (verwerfen) {
-        AlertDialog(
-            onDismissRequest = { verwerfen = false },
-            title = { Text(if (gewaehlt.size == 1) "Entwurf verwerfen?" else "${gewaehlt.size} Entwürfe verwerfen?") },
-            text = { Text("Verworfene Entwürfe sind weg, auch beim Server.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    verwerfen = false
-                    aktionen.entwuerfeVerwerfen(gewaehlt)
-                }) { Text("Verwerfen") }
-            },
-            dismissButton = { TextButton(onClick = { verwerfen = false }) { Text("Abbrechen") } },
-        )
+        DiscardDraftsDialog(gewaehlt.size, close = { verwerfen = false }) { aktionen.entwuerfeVerwerfen(gewaehlt) }
     }
+}
+
+/** Asks before drafts go: discarded drafts are gone, on the server too. */
+@Composable
+private fun DiscardDraftsDialog(
+    count: Int,
+    close: () -> Unit,
+    discard: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = close,
+        title = {
+            Text(
+                if (count == 1) {
+                    stringResource(R.string.draft_discard_question)
+                } else {
+                    pluralStringResource(R.plurals.drafts_discard_question, count, count)
+                },
+            )
+        },
+        text = { Text(stringResource(R.string.discarded_drafts_are_gone)) },
+        confirmButton = {
+            TextButton(onClick = {
+                close()
+                discard()
+            }) { Text(stringResource(R.string.discard)) }
+        },
+        dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.cancel)) } },
+    )
 }
 
 /** Unread among the chosen: set them seen (open envelope); otherwise set all unread. */
@@ -124,9 +145,9 @@ private fun ReadToggle(
     val anyUnread = zustand.zeilen.any { it.threadId in zustand.auswahl && it.unread }
     IconButton(onClick = { aktionen.setSeen(gewaehlt, seen = anyUnread) }) {
         if (anyUnread) {
-            Icon(Icons.Outlined.MailOutline, contentDescription = "Als gelesen markieren")
+            Icon(Icons.Outlined.MailOutline, contentDescription = stringResource(R.string.mark_read))
         } else {
-            Icon(Icons.Filled.Email, contentDescription = "Als ungelesen markieren")
+            Icon(Icons.Filled.Email, contentDescription = stringResource(R.string.mark_unread))
         }
     }
 }
@@ -154,10 +175,12 @@ private fun Mehrmenue(
         })
     }
     DropdownMenu(expanded = offen, onDismissRequest = schliessen) {
-        eintrag(if (allFlagged) "Markierung entfernen" else "Markieren") { aktionen.setFlagged(gewaehlt, !allFlagged) }
-        eintrag("Schlummern …") { weiter(Weiter.SCHLUMMERN) }
-        eintrag("Verschieben …") { weiter(Weiter.VERSCHIEBEN) }
-        if (spam != null) eintrag("Als Spam") { aktionen.verschieben(gewaehlt, spam.id) }
+        eintrag(stringResource(if (allFlagged) R.string.unflag else R.string.flag)) {
+            aktionen.setFlagged(gewaehlt, !allFlagged)
+        }
+        eintrag(stringResource(R.string.snooze_ellipsis)) { weiter(Weiter.SCHLUMMERN) }
+        eintrag(stringResource(R.string.move_selected_ellipsis)) { weiter(Weiter.VERSCHIEBEN) }
+        if (spam != null) eintrag(stringResource(R.string.mark_spam)) { aktionen.verschieben(gewaehlt, spam.id) }
     }
 }
 
@@ -171,7 +194,7 @@ internal fun Ordnerwahl(
 ) {
     AlertDialog(
         onDismissRequest = schliessen,
-        title = { Text("Verschieben nach") },
+        title = { Text(stringResource(R.string.move_to)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 ordner.filter { it.id != aktuell && it.role != FolderRole.DRAFTS }.forEach { ziel ->
@@ -190,7 +213,7 @@ internal fun Ordnerwahl(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = schliessen) { Text("Abbrechen") } },
+        confirmButton = { TextButton(onClick = schliessen) { Text(stringResource(R.string.cancel)) } },
     )
 }
 
@@ -212,11 +235,21 @@ internal fun Wischbar(
             val (farbe, symbol, text, rechts) =
                 when (zustand.dismissDirection) {
                     SwipeToDismissBoxValue.EndToStart -> {
-                        Hintergrund(MaterialTheme.colorScheme.errorContainer, Icons.Filled.Delete, "Löschen", true)
+                        Hintergrund(
+                            MaterialTheme.colorScheme.errorContainer,
+                            Icons.Filled.Delete,
+                            stringResource(R.string.delete),
+                            true,
+                        )
                     }
 
                     else -> {
-                        Hintergrund(MaterialTheme.colorScheme.tertiaryContainer, Symbole.Archiv, "Archivieren", false)
+                        Hintergrund(
+                            MaterialTheme.colorScheme.tertiaryContainer,
+                            Symbole.Archiv,
+                            stringResource(R.string.archive),
+                            false,
+                        )
                     }
                 }
             Row(

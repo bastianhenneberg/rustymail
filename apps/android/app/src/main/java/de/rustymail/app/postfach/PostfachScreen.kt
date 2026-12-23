@@ -49,10 +49,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.R
 import de.rustymail.app.ui.Meldungsleiste
 import de.rustymail.app.ui.melden
 import de.rustymail.app.ui.zusatzfarben
@@ -128,8 +130,8 @@ private fun Schreibknopf(
         onClick = schreiben,
         expanded = offen,
         // Das Symbol trägt den Namen: Den Text nimmt Material der Vorlesehilfe immer weg.
-        icon = { Icon(Icons.Filled.Edit, contentDescription = "Schreiben") },
-        text = { Text("Schreiben") },
+        icon = { Icon(Icons.Filled.Edit, contentDescription = stringResource(R.string.compose)) },
+        text = { Text(stringResource(R.string.compose)) },
     )
 }
 
@@ -146,9 +148,10 @@ private fun Meldungen(
             aktionen.meldungGezeigt()
         }
     }
+    val rueckgaengig = stringResource(R.string.undo)
     zustand.quittung?.let { quittung ->
         LaunchedEffect(quittung) {
-            val aktion = if (quittung.verschiebung != null) "Rückgängig" else null
+            val aktion = if (quittung.verschiebung != null) rueckgaengig else null
             when (leiste.melden(quittung.text, aktion)) {
                 SnackbarResult.ActionPerformed -> aktionen.rueckgaengig(quittung)
 
@@ -175,11 +178,13 @@ private fun Kopfleiste(
             )
         },
         navigationIcon = {
-            IconButton(onClick = schubladeOeffnen) { Icon(Icons.Filled.Menu, contentDescription = "Ordner") }
+            IconButton(onClick = schubladeOeffnen) {
+                Icon(Icons.Filled.Menu, contentDescription = stringResource(R.string.folders))
+            }
         },
         actions = {
             IconButton(onClick = aktionen::suchen, enabled = zustand.kontoId != null) {
-                Icon(Icons.Filled.Search, contentDescription = "Suchen")
+                Icon(Icons.Filled.Search, contentDescription = stringResource(R.string.search_action))
             }
             Listenmenue(zustand, aktionen)
         },
@@ -348,7 +353,7 @@ private fun Schubladenfuss(
 ) {
     Column(Modifier.padding(vertical = 8.dp)) {
         NavigationDrawerItem(
-            label = { Text("Konto hinzufügen") },
+            label = { Text(stringResource(R.string.add_account)) },
             icon = { Icon(Icons.Filled.Add, contentDescription = null) },
             selected = false,
             onClick = {
@@ -358,7 +363,7 @@ private fun Schubladenfuss(
             modifier = Modifier.padding(horizontal = 12.dp),
         )
         NavigationDrawerItem(
-            label = { Text("Einstellungen") },
+            label = { Text(stringResource(R.string.settings)) },
             icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
             selected = false,
             onClick = {
@@ -377,7 +382,7 @@ private fun Kontozeile(konto: AccountInfo) {
         val zustand =
             when (val gesundheit = konto.health) {
                 is Health.Broken -> gesundheit.reason
-                is Health.LoginRequired -> "Neu anmelden: ${gesundheit.reason}"
+                is Health.LoginRequired -> stringResource(R.string.relogin_reason, gesundheit.reason)
                 is Health.Degraded -> gesundheit.reason
                 else -> null
             }

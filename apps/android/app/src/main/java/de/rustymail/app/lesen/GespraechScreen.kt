@@ -40,10 +40,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import de.rustymail.app.R
 import de.rustymail.app.postfach.Ordnerwahl
 import de.rustymail.app.ui.Meldungsleiste
 import de.rustymail.app.ui.SchlummerMenue
@@ -151,37 +153,45 @@ private fun Kopfleiste(
         title = {},
         navigationIcon = {
             IconButton(onClick = aktionen::zurueck) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
             }
         },
         actions = {
             IconButton(onClick = aktionen::markieren) {
                 Icon(
                     Icons.Filled.Star,
-                    contentDescription = if (markiert) "Markierung entfernen" else "Markieren",
+                    contentDescription = stringResource(if (markiert) R.string.unflag else R.string.flag),
                     tint = if (markiert) zusatzfarben.stern else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            IconButton(onClick = aktionen::archivieren) { Icon(Symbole.Archiv, contentDescription = "Archivieren") }
-            IconButton(onClick = aktionen::loeschen) { Icon(Icons.Filled.Delete, contentDescription = "Löschen") }
+            IconButton(onClick = aktionen::archivieren) {
+                Icon(Symbole.Archiv, contentDescription = stringResource(R.string.archive))
+            }
+            IconButton(onClick = aktionen::loeschen) {
+                Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.delete))
+            }
             Box {
-                IconButton(onClick = { schlummern = true }) { Icon(Symbole.Wecker, contentDescription = "Schlummern") }
+                IconButton(onClick = { schlummern = true }) {
+                    Icon(Symbole.Wecker, contentDescription = stringResource(R.string.snooze))
+                }
                 SchlummerMenue(schlummern, { schlummern = false }, aktionen::schlummern)
             }
-            IconButton(onClick = { menue = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Mehr") }
+            IconButton(onClick = { menue = true }) {
+                Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.more))
+            }
             DropdownMenu(expanded = menue, onDismissRequest = { menue = false }) {
                 if (summarize) {
-                    DropdownMenuItem(text = { Text("Zusammenfassen") }, onClick = {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.summarize)) }, onClick = {
                         menue = false
                         aktionen.summarize()
                     })
                 }
-                DropdownMenuItem(text = { Text("Verschieben…") }, onClick = {
+                DropdownMenuItem(text = { Text(stringResource(R.string.move_ellipsis)) }, onClick = {
                     menue = false
                     aktionen.ordnerHolen()
                     ordnerWahl = true
                 })
-                DropdownMenuItem(text = { Text("Als ungelesen markieren") }, onClick = {
+                DropdownMenuItem(text = { Text(stringResource(R.string.mark_unread)) }, onClick = {
                     menue = false
                     aktionen.ungelesen()
                 })
@@ -203,11 +213,13 @@ private fun Antwortleiste(
     aktionen: GespraechAktionen,
 ) {
     BottomAppBar {
-        Antwortknopf("Antworten", Symbole.Antworten) { aktionen.schreiben(ComposeKind.REPLY, ziel) }
-        Antwortknopf("Allen antworten", Symbole.AllenAntworten) {
+        Antwortknopf(stringResource(R.string.reply), Symbole.Antworten) { aktionen.schreiben(ComposeKind.REPLY, ziel) }
+        Antwortknopf(stringResource(R.string.reply_all), Symbole.AllenAntworten) {
             aktionen.schreiben(ComposeKind.REPLY_ALL, ziel)
         }
-        Antwortknopf("Weiterleiten", Symbole.Weiterleiten) { aktionen.schreiben(ComposeKind.FORWARD, ziel) }
+        Antwortknopf(stringResource(R.string.forward), Symbole.Weiterleiten) {
+            aktionen.schreiben(ComposeKind.FORWARD, ziel)
+        }
     }
 }
 
@@ -256,14 +268,14 @@ internal fun LinkRueckfrage(
     val oeffner = LocalUriHandler.current
     AlertDialog(
         onDismissRequest = schliessen,
-        title = { Text("Link öffnen?") },
+        title = { Text(stringResource(R.string.link_open_question)) },
         text = { Text(ziel) },
         confirmButton = {
             TextButton(onClick = {
                 schliessen()
                 oeffner.openUri(ziel)
-            }) { Text("Öffnen") }
+            }) { Text(stringResource(R.string.open)) }
         },
-        dismissButton = { TextButton(onClick = schliessen) { Text("Abbrechen") } },
+        dismissButton = { TextButton(onClick = schliessen) { Text(stringResource(R.string.cancel)) } },
     )
 }

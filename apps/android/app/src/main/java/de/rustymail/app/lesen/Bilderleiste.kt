@@ -11,8 +11,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import de.rustymail.app.R
 import de.rustymail.core.RemoteContentPermission
 
 /**
@@ -32,26 +34,25 @@ internal fun Bilderleiste(
         Leiste(
             when (freigabe) {
                 RemoteContentPermission.UNVERIFIED -> {
-                    "Absender nicht bestätigt, Bilder bleiben aus. Die Mail nennt $absender, " +
-                        "aber dein Mailserver konnte das nicht bestätigen."
+                    stringResource(R.string.sender_not_verified_images_off, absender)
                 }
 
                 else -> {
-                    "Bilder gesperrt: Sie verraten dem Absender, wann du liest."
+                    stringResource(R.string.images_blocked)
                 }
             },
         ) {
-            TextButton(onClick = { bilder.erlauben(nachrichtId) }) { Text("Bilder laden") }
+            TextButton(onClick = { bilder.erlauben(nachrichtId) }) { Text(stringResource(R.string.load_images)) }
             if (freigabe == RemoteContentPermission.NOT_ALLOWED && absender.isNotEmpty()) {
                 TextButton(onClick = { bilder.freigeben(absender, immer = true) }) {
-                    Text("Immer von $absender laden")
+                    Text(stringResource(R.string.always_load_from, absender))
                 }
             }
         }
     } else if (freigabe == RemoteContentPermission.ALLOWED) {
-        Leiste("Bilder von $absender laden automatisch.") {
+        Leiste(stringResource(R.string.images_load_automatically_from, absender)) {
             TextButton(onClick = { bilder.freigeben(absender, immer = false) }) {
-                Text("Nicht mehr automatisch laden")
+                Text(stringResource(R.string.stop_loading_automatically))
             }
         }
     }

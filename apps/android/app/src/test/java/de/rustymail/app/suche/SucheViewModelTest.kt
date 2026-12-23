@@ -3,6 +3,7 @@
 package de.rustymail.app.suche
 
 import de.rustymail.app.Hauptthread
+import de.rustymail.app.XmlTexts
 import de.rustymail.app.quelle
 import de.rustymail.app.unbenutzterKern
 import de.rustymail.app.zeile
@@ -63,7 +64,7 @@ class SucheViewModelTest {
     @Test
     fun beim_server_wird_nur_auf_wunsch_gesucht() =
         runTest(haupt.dispatcher) {
-            val suche = SucheViewModel(quelle(kern), "k1")
+            val suche = SucheViewModel(quelle(kern), "k1", texts = XmlTexts.GERMAN)
             suche.eingeben("werk")
             testScheduler.advanceUntilIdle()
             assertEquals(emptyList<String>(), beimServer)
@@ -93,7 +94,7 @@ class SucheViewModelTest {
     @Test
     fun die_antwort_des_servers_bleibt_auch_wenn_die_lokale_spaeter_kommt() =
         runTest(haupt.dispatcher) {
-            val suche = SucheViewModel(quelle(kern), "k1")
+            val suche = SucheViewModel(quelle(kern), "k1", texts = XmlTexts.GERMAN)
             // Sofort Enter, bevor die Tipppause um ist.
             suche.eingeben("werk")
             suche.aufDemServerSuchen()
@@ -105,7 +106,7 @@ class SucheViewModelTest {
     @Test
     fun ohne_eingabe_fragt_niemand_den_server() =
         runTest(haupt.dispatcher) {
-            val suche = SucheViewModel(quelle(kern), "k1")
+            val suche = SucheViewModel(quelle(kern), "k1", texts = XmlTexts.GERMAN)
             suche.aufDemServerSuchen()
             testScheduler.advanceUntilIdle()
             assertEquals(emptyList<String>(), beimServer)
@@ -114,7 +115,7 @@ class SucheViewModelTest {
     @Test
     fun beim_tippen_wird_nur_nach_der_pause_gesucht() =
         runTest(haupt.dispatcher) {
-            val suche = SucheViewModel(quelle(kern), "k1")
+            val suche = SucheViewModel(quelle(kern), "k1", texts = XmlTexts.GERMAN)
             suche.eingeben("w")
             suche.eingeben("we")
             suche.eingeben("werk")
@@ -130,7 +131,7 @@ class SucheViewModelTest {
     @Test
     fun eine_geleerte_eingabe_leert_die_treffer() =
         runTest(haupt.dispatcher) {
-            val suche = SucheViewModel(quelle(kern), "k1")
+            val suche = SucheViewModel(quelle(kern), "k1", texts = XmlTexts.GERMAN)
             suche.eingeben("werk")
             testScheduler.advanceUntilIdle()
             suche.eingeben("")

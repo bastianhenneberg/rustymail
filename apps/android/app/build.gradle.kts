@@ -106,6 +106,12 @@ android {
         resValues = true
     }
 
+    androidResources {
+        // values = German (resources.properties), values-en = English; from
+        // these Android 13+ offers the app's own language in its settings.
+        generateLocaleConfig = true
+    }
+
     testOptions {
         // Robolectric zeichnet die Compose-Tests auf der JVM mit den Ressourcen der App.
         unitTests.isIncludeAndroidResources = true

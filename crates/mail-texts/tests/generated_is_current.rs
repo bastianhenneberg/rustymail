@@ -7,11 +7,11 @@ mod generator;
 
 use std::path::{Path, PathBuf};
 
-/// Whether Android's `strings.xml` is generated into the app. Off until the
-/// Android step (I3) moves the app onto it: Lint builds with
-/// `UnusedResources` as an error, so a file the app does not use yet would
-/// break the build.
-const ANDROID_LIVE: bool = false;
+/// Whether Android's `strings.xml` is generated into the app. On since the
+/// Android step (I3) moved the app onto it. Lint builds with
+/// `UnusedResources` as an error: an entry for Android the app does not use
+/// breaks its build.
+const ANDROID_LIVE: bool = true;
 
 /// Whether `Localizable.xcstrings` and `T.swift` are generated into the iOS
 /// app. Off until the iOS step (I4) adds them to the project.

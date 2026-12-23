@@ -3,6 +3,7 @@
 package de.rustymail.app.lesen
 
 import de.rustymail.app.Hauptthread
+import de.rustymail.app.XmlTexts
 import de.rustymail.app.nachricht
 import de.rustymail.app.quelle
 import de.rustymail.app.unbenutzterKern
@@ -72,7 +73,13 @@ class GespraechViewModelTest {
         }
 
     private fun gespraech() =
-        GespraechViewModel(quelle(kern), Gespraechsort("k1/INBOX", "t1"), ereignisse, falter = { emptyMap() })
+        GespraechViewModel(
+            quelle(kern),
+            Gespraechsort("k1/INBOX", "t1"),
+            ereignisse,
+            falter = { emptyMap() },
+            texts = XmlTexts.GERMAN,
+        )
 
     private fun fertig(
         ordnerId: String,

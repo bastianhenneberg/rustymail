@@ -21,10 +21,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import de.rustymail.app.R
 import de.rustymail.app.ui.Symbole
+import de.rustymail.app.ui.texts
 import de.rustymail.core.AttachmentInfo
 
 /** The attachments below the header: tap opens, the arrow shares — as in Android's own mail apps. */
@@ -54,13 +57,16 @@ internal fun Attachments(
                             overflow = TextOverflow.MiddleEllipsis,
                         )
                         Text(
-                            groesse(anhang.size),
+                            groesse(texts(), anhang.size),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     IconButton(onClick = { actions.shareAttachment(anhang) }) {
-                        Icon(Icons.Filled.Share, contentDescription = "${anhang.fileName} teilen")
+                        Icon(
+                            Icons.Filled.Share,
+                            contentDescription = stringResource(R.string.share_file, anhang.fileName),
+                        )
                     }
                 }
             }

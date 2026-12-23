@@ -20,6 +20,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import de.rustymail.app.materialDismiss
 import de.rustymail.app.nachricht
 import de.rustymail.core.AttachmentInfo
 import de.rustymail.core.Block
@@ -194,7 +195,7 @@ class GespraechScreenTest {
         val zustand = GespraechZustand(laedt = false, meldung = "Keine Verbindung")
         compose.setContent { GespraechScreen("Betreff", zustand, aktionen, bilder) }
         compose.onNodeWithText("Keine Verbindung").assertExists()
-        compose.onNodeWithContentDescription("Dismiss").performClick()
+        compose.onNodeWithContentDescription(materialDismiss()).performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Keine Verbindung").assertDoesNotExist()
         assertEquals(1, gezeigt)
@@ -264,12 +265,12 @@ class GespraechScreenTest {
 
     /** „Weiterleite/n“: So brach die Leiste auf schmalen Telefonen um (#1935). */
     @Test
-    @Config(qualifiers = "w320dp-h640dp")
+    @Config(qualifiers = "+w320dp-h640dp")
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun die_antwortleiste_bleibt_bei_320_dp_einzeilig() = leisteMitSchrift(1f)
 
     @Test
-    @Config(qualifiers = "w320dp-h640dp")
+    @Config(qualifiers = "+w320dp-h640dp")
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun auch_mit_grosser_systemschrift() = leisteMitSchrift(2f)
 

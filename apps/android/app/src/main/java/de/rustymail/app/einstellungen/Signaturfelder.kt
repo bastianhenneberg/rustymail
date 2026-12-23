@@ -28,7 +28,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.R
 import de.rustymail.app.lesen.Signaturblatt
 import de.rustymail.app.schreiben.editor.Editorflaeche
 import de.rustymail.app.schreiben.editor.Schreibeditor
@@ -51,18 +54,23 @@ internal fun Signaturfelder(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Formatiert schreiben", style = MaterialTheme.typography.bodyLarge)
+                Text(stringResource(R.string.write_formatted), style = MaterialTheme.typography.bodyLarge)
                 Text(
-                    "Neue Mails beginnen mit Fett, Listen, Links und Bildern — sonst als reiner Text.",
+                    stringResource(R.string.write_formatted_explained),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Switch(checked = zustand.formatiert, onCheckedChange = aktionen::formatiertWaehlen)
         }
-        Text("Signatur", style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.signature), style = MaterialTheme.typography.titleMedium)
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            listOf(SignatureKind.TEXT to "Text", SignatureKind.HTML to "Formatiert").forEachIndexed {
+            val arten =
+                listOf(
+                    SignatureKind.TEXT to stringResource(R.string.text),
+                    SignatureKind.HTML to stringResource(R.string.formatted),
+                )
+            arten.forEachIndexed {
                 stelle,
                 (art, name),
                 ->
@@ -78,7 +86,7 @@ internal fun Signaturfelder(
             OutlinedTextField(
                 value = zustand.signatur,
                 onValueChange = aktionen::signaturAendern,
-                label = { Text("Unter jeder neuen Mail (leer: keine)") },
+                label = { Text(stringResource(R.string.signature_hint)) },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
             )
         } else if (editor != null) {
@@ -99,22 +107,20 @@ private fun FormatierteSignatur(
             editor,
             beiHtml = aktionen::htmlImportieren,
             modifier = Modifier.padding(horizontal = 12.dp).heightIn(min = 120.dp),
-            beschriftung = "Signatur",
+            beschriftung = stringResource(R.string.signature),
         )
     }
     val fremde = zustand.htmlSignatur?.remoteImages ?: 0u
     Importknoepfe(frei = !zustand.signaturLaeuft, fremde = fremde, aktionen)
     if (fremde > 0u) {
         Text(
-            "Die gespeicherte Signatur lädt $fremde Bild(er) von einem fremden Server. Viele Empfänger " +
-                "blockieren das, und der Editor zeigt sie nicht — „Bilder übernehmen“ holt sie einmal und " +
-                "bettet sie ein.",
+            pluralStringResource(R.plurals.signature_remote_images, fremde.toInt(), fremde.toInt()),
             style = MaterialTheme.typography.bodySmall,
         )
     }
     zustand.hinweise.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
     zustand.htmlSignatur?.let {
-        Text("Zuletzt gespeichert, wie der Empfänger sie sieht:", style = MaterialTheme.typography.bodySmall)
+        Text(stringResource(R.string.signature_last_saved), style = MaterialTheme.typography.bodySmall)
         Signaturblatt(it)
     }
 }
@@ -132,11 +138,15 @@ private fun Importknoepfe(
             uri?.let { dateiLesen(kontext, it) }?.let { aktionen.htmlImportieren(it.content.decodeToString()) }
         }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = { einfuegenZeigen = true }, enabled = frei) { Text("HTML einfügen") }
-        OutlinedButton(onClick = { htmlWahl.launch("text/html") }, enabled = frei) { Text("Aus Datei laden") }
+        OutlinedButton(onClick = { einfuegenZeigen = true }, enabled = frei) {
+            Text(stringResource(R.string.insert_html))
+        }
+        OutlinedButton(onClick = { htmlWahl.launch("text/html") }, enabled = frei) {
+            Text(stringResource(R.string.load_html_from_file))
+        }
         if (fremde > 0u) {
             OutlinedButton(onClick = aktionen::bilderUebernehmen, enabled = frei) {
-                Text("Bilder übernehmen ($fremde)")
+                Text(stringResource(R.string.take_over_images, fremde.toInt()))
             }
         }
     }
@@ -160,26 +170,27 @@ private fun HtmlEinfuegen(
     var html by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = abbrechen,
-        title = { Text("HTML einfügen") },
+        title = { Text(stringResource(R.string.insert_html)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Der Quelltext ersetzt die Signatur im Editor. Skripte, Formulare und fremdes CSS entfernt " +
-                        "RustyMail; Tabellen bleiben, wie sie sind.",
+                    stringResource(R.string.insert_html_explained),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 OutlinedTextField(
                     value = html,
                     onValueChange = { html = it },
-                    label = { Text("HTML der Signatur") },
+                    label = { Text(stringResource(R.string.signature_html)) },
                     textStyle = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 240.dp),
                 )
             }
         },
         confirmButton = {
-            TextButton(onClick = { uebernehmen(html) }, enabled = html.isNotBlank()) { Text("Übernehmen") }
+            TextButton(onClick = { uebernehmen(html) }, enabled = html.isNotBlank()) {
+                Text(stringResource(R.string.apply))
+            }
         },
-        dismissButton = { TextButton(onClick = abbrechen) { Text("Abbrechen") } },
+        dismissButton = { TextButton(onClick = abbrechen) { Text(stringResource(R.string.cancel)) } },
     )
 }

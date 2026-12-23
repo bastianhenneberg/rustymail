@@ -22,7 +22,7 @@ internal class Wortdatei(
     fun schreiben(wort: String) {
         try {
             datei.parentFile?.mkdirs()
-            val zwischen = File(datei.path + ".neu")
+            val zwischen = File(datei.path + ".neu") // i18n: keep — file name
             zwischen.writeText(wort)
             if (!zwischen.renameTo(datei)) zwischen.delete()
         } catch (_: IOException) {

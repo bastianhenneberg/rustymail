@@ -1,5 +1,7 @@
 package de.rustymail.app.aktualisierung
 
+import de.rustymail.app.R
+import de.rustymail.app.ui.Texts
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.awaitCancellation
@@ -28,6 +30,7 @@ class ApkLaden(
     private val ordner: File,
     private val io: CoroutineDispatcher,
     private val reservieren: (FileDescriptor, Long) -> Unit,
+    private val texts: Texts,
     private val oeffnen: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
 ) {
     /** Meldet den Stand in Prozent. Scheitert nur mit [Aktualisierungsfehler]. */
@@ -47,9 +50,10 @@ class ApkLaden(
             } catch (fehler: Aktualisierungsfehler) {
                 throw fehler
             } catch (fehler: IOException) {
-                // „Abbrechen“ trennt die Verbindung; das ist kein Netzfehler.
+                // „Abbrechen“ trennt die Verbindung; das ist kein Netzfehler. Ist die App
+                // hinten, nimmt Android ihr nach Sekunden das Netz (gemessen mit Android 16).
                 ensureActive()
-                throw Aktualisierungsfehler(ABGEBROCHEN, fehler)
+                throw Aktualisierungsfehler(texts.get(R.string.update_download_interrupted), fehler)
             } finally {
                 if (!fertig) ziel.delete()
             }
@@ -65,7 +69,7 @@ class ApkLaden(
         var spruenge = 0
         while (adresse != null) {
             if (!beiGitHub(adresse) || spruenge++ > SPRUENGE) {
-                throw Aktualisierungsfehler("Der Download führt nicht zu GitHub und wurde nicht geladen.")
+                throw Aktualisierungsfehler(texts.get(R.string.update_download_not_github))
             }
             adresse = abrufen(adresse, ziel, fortschritt)
         }
@@ -122,7 +126,7 @@ class ApkLaden(
             }
 
             else -> {
-                throw Aktualisierungsfehler("GitHub liefert die Datei gerade nicht (Fehler $code).")
+                throw Aktualisierungsfehler(texts.get(R.string.update_github_error, code))
             }
         }
     }
@@ -133,7 +137,7 @@ class ApkLaden(
         fortschritt: (Int) -> Unit,
     ) {
         val laenge = verbindung.contentLengthLong
-        if (laenge <= 0) throw IOException("Antwort ohne Länge")
+        if (laenge <= 0) throw IOException("Antwort ohne Länge") // i18n: keep — never shown, becomes the interruption
         var geladen = 0L
         verbindung.inputStream.use { quelle ->
             ziel.outputStream().use { senke ->
@@ -149,7 +153,7 @@ class ApkLaden(
                 }
             }
         }
-        if (geladen != laenge) throw IOException("$geladen von $laenge Bytes")
+        if (geladen != laenge) throw IOException("$geladen von $laenge Bytes") // i18n: keep — never shown, as above
     }
 
     private fun platzHalten(
@@ -158,12 +162,10 @@ class ApkLaden(
     ) = try {
         reservieren(datei, laenge)
     } catch (fehler: IOException) {
-        throw Aktualisierungsfehler("Für die neue Version ist zu wenig Speicher frei.", fehler)
+        throw Aktualisierungsfehler(texts.get(R.string.update_not_enough_space), fehler)
     }
 
     private companion object {
-        // Ist die App hinten, nimmt Android ihr nach Sekunden das Netz (gemessen mit Android 16).
-        const val ABGEBROCHEN = "Der Download ist abgebrochen. Er braucht Internet, und RustyMail muss offen bleiben."
         const val FRIST_MS = 15_000
         const val STUECK = 64 * 1024
         const val HUNDERT = 100

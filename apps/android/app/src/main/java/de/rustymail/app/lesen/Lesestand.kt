@@ -2,14 +2,11 @@ package de.rustymail.app.lesen
 
 import de.rustymail.app.kern.Gesendetabruf
 import de.rustymail.app.kern.KernQuelle
-import de.rustymail.app.kern.alsMeldung
 import de.rustymail.core.CoreException
 import de.rustymail.core.Event
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -20,7 +17,8 @@ class Lesestand(
     private val ort: Gespraechsort,
     private val falter: Falter,
     private val bilder: Mailbilder,
-    private val bereich: CoroutineScope,
+    /** Starts work in the screen's scope; a core error becomes the screen's message there. */
+    private val starten: (suspend () -> Unit) -> Unit,
 ) {
     /** Laden und Nachziehen nacheinander: Eine ältere Antwort darf keine neuere überschreiben. */
     private val reihe = Mutex()
@@ -73,7 +71,7 @@ class Lesestand(
 
     /** Zurück aus der Schreibmaske: die eben gesendete Antwort aus „Gesendet“ holen; das Ereignis zieht nach. */
     fun eigeneHolen() {
-        bereich.launch { Gesendetabruf(quelle).holen(ort.kontoId) }
+        starten { Gesendetabruf(quelle).holen(ort.kontoId) }
     }
 
     /** Auf- und zuklappen. Eine ungelesene Nachricht, die dabei aufgeht, gilt als gelesen. */
@@ -82,13 +80,9 @@ class Lesestand(
         val stand = zustand.value
         val neue = stand.nachrichten.filter { it.unread && it.id in stand.stapel.offen }.map { it.id }
         if (neue.isEmpty()) return
-        bereich.launch {
-            try {
-                quelle.kern().setMessagesSeen(ort.ordnerId, ort.threadId, neue, true)
-                gelesen(neue.toSet())
-            } catch (fehler: CoreException) {
-                zustand.update { it.copy(meldung = fehler.alsMeldung()) }
-            }
+        starten {
+            quelle.kern().setMessagesSeen(ort.ordnerId, ort.threadId, neue, true)
+            gelesen(neue.toSet())
         }
     }
 

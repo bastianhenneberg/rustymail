@@ -1,5 +1,7 @@
 package de.rustymail.app.kern
 
+import de.rustymail.app.R
+import de.rustymail.app.ui.Texts
 import de.rustymail.core.Event
 import de.rustymail.core.NewMessage
 import kotlinx.coroutines.CoroutineScope
@@ -53,6 +55,7 @@ interface Anzeige {
  * Kommt die App nach vorn, ist alles gesehen — die Liste zeigt es.
  */
 class Postmelder(
+    private val texts: Texts,
     private val einstellung: Benachrichtigungen,
     private val anzeige: Anzeige,
     private val vorn: () -> Boolean,
@@ -81,7 +84,7 @@ class Postmelder(
         val gemeldet =
             Gemeldet(neu.accountId, neu.folderId, vorher + neu.messages.filter { it.localId !in bekannt })
         ungesehen[neu.accountId] = gemeldet
-        val (ueberschrift, text) = meldung(kontoName(neu.accountId), gemeldet.nachrichten)
+        val (ueberschrift, text) = meldung(texts, kontoName(neu.accountId), gemeldet.nachrichten)
         anzeige.zeigen(gemeldet, ueberschrift, text)
     }
 
@@ -101,6 +104,7 @@ class Postmelder(
          * Desktop (`benachrichtigung::meldung`).
          */
         fun meldung(
+            texts: Texts,
             konto: String?,
             nachrichten: List<NewMessage>,
         ): Pair<String, String> {
@@ -109,16 +113,19 @@ class Postmelder(
             val eine = nachrichten.singleOrNull()
             if (eine != null) {
                 ueberschrift = eine.from
-                text = betreff(eine)
+                text = betreff(texts, eine)
             } else {
-                ueberschrift = "${nachrichten.size} neue Nachrichten"
-                val zeilen = nachrichten.take(ZEILEN).map { "${it.from}: ${betreff(it)}" }
+                ueberschrift = texts.plural(R.plurals.new_messages_count, nachrichten.size, nachrichten.size)
+                val zeilen = nachrichten.take(ZEILEN).map { "${it.from}: ${betreff(texts, it)}" }
                 val rest = nachrichten.size - ZEILEN
-                text = (if (rest > 0) zeilen + "… und $rest weitere" else zeilen).joinToString("\n")
+                text = (if (rest > 0) zeilen + texts.get(R.string.and_more, rest) else zeilen).joinToString("\n")
             }
             return (if (konto != null) "$ueberschrift · $konto" else ueberschrift) to text
         }
 
-        private fun betreff(nachricht: NewMessage) = nachricht.subject.ifBlank { "(kein Betreff)" }
+        private fun betreff(
+            texts: Texts,
+            nachricht: NewMessage,
+        ) = nachricht.subject.ifBlank { texts.get(R.string.no_subject_notification) }
     }
 }

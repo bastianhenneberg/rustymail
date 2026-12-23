@@ -8,7 +8,10 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageInstaller.SessionParams
 import android.os.Build
+import de.rustymail.app.R
 import de.rustymail.app.RustyMailApplication
+import de.rustymail.app.ui.ResourceTexts
+import de.rustymail.app.ui.Texts
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.filter
@@ -29,6 +32,7 @@ class Uebergabe(
     private val vorn: suspend () -> Unit,
 ) {
     private val installer = kontext.packageManager.packageInstaller
+    private val texts = ResourceTexts(kontext)
     private val antworten = MutableSharedFlow<Intent>(extraBufferCapacity = 8)
 
     /** Ob die App überhaupt etwas installieren darf; der Nutzer erlaubt es in den Einstellungen. */
@@ -51,7 +55,7 @@ class Uebergabe(
                     .onSubscription { abschicken(nummer) }
                     .filter { it.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1) == nummer }
                     .first { !rueckfrage(it) }
-            installationsfehler(ende.status())?.let { throw Aktualisierungsfehler(it) }
+            installationsfehler(texts, ende.status())?.let { throw Aktualisierungsfehler(it) }
         } finally {
             verwerfen(nummer)
         }
@@ -80,7 +84,7 @@ class Uebergabe(
             return nummer
         } catch (fehler: IOException) {
             nummer?.let(::verwerfen)
-            throw Aktualisierungsfehler("Android nimmt die neue Version nicht an. Ist genug Speicher frei?", fehler)
+            throw Aktualisierungsfehler(texts.get(R.string.update_android_refuses_file), fehler)
         }
     }
 
@@ -104,7 +108,7 @@ class Uebergabe(
         try {
             kontext.startActivity(checkNotNull(antwort.frage()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (fehler: ActivityNotFoundException) {
-            throw Aktualisierungsfehler("Auf diesem Gerät lassen sich keine Apps installieren.", fehler)
+            throw Aktualisierungsfehler(texts.get(R.string.update_no_installer), fehler)
         }
         return true
     }
@@ -129,12 +133,15 @@ private fun Intent.frage(): Intent? =
     }
 
 /** Die Meldung zum Ergebnis von Android; `null` nach Ja und nach Nein. */
-fun installationsfehler(status: Int): String? =
+fun installationsfehler(
+    texts: Texts,
+    status: Int,
+): String? =
     when (status) {
         PackageInstaller.STATUS_SUCCESS, PackageInstaller.STATUS_FAILURE_ABORTED -> null
-        PackageInstaller.STATUS_FAILURE_STORAGE -> "Für die neue Version ist zu wenig Speicher frei."
-        PackageInstaller.STATUS_FAILURE_BLOCKED -> "Dieses Gerät hat die Installation blockiert."
-        else -> "Android hat die neue Version abgelehnt."
+        PackageInstaller.STATUS_FAILURE_STORAGE -> texts.get(R.string.update_not_enough_space)
+        PackageInstaller.STATUS_FAILURE_BLOCKED -> texts.get(R.string.update_blocked)
+        else -> texts.get(R.string.update_rejected)
     }
 
 /** Nimmt Androids Antworten zur Session entgegen. Nicht exportiert: Nur das System ruft ihn. */

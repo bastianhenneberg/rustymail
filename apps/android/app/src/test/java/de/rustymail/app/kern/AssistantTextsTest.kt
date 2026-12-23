@@ -1,5 +1,6 @@
 package de.rustymail.app.kern
 
+import de.rustymail.app.XmlTexts
 import de.rustymail.core.AssistantSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,27 +14,27 @@ class AssistantTextsTest {
     /** Every source names its target; off has none. As on the desktop, „Rechner“ becomes „Gerät“. */
     @Test
     fun the_target_sentence_says_where_the_text_goes() {
-        assertNull(targetSentence(AssistantSource.Off))
+        assertNull(targetSentence(XmlTexts.GERMAN, AssistantSource.Off))
         assertEquals(
             "Der Text der Mails, die du zusammenfassen lässt, geht an Anthropic (USA).",
-            targetSentence(AssistantSource.Anthropic("claude-sonnet-5-5")),
+            targetSentence(XmlTexts.GERMAN, AssistantSource.Anthropic("claude-sonnet-5-5")),
         )
         assertEquals(
             "Der Text der Mails, die du zusammenfassen lässt, geht an das Ollama unter http://100.97.10.160:11434.",
-            targetSentence(ollama("http://100.97.10.160:11434")),
+            targetSentence(XmlTexts.GERMAN, ollama("http://100.97.10.160:11434")),
         )
         assertEquals(
             "Der Text der Mails, die du zusammenfassen lässt, bleibt auf diesem Gerät " +
                 "(Ollama unter http://127.0.0.1:11434).",
-            targetSentence(ollama("http://127.0.0.1:11434")),
+            targetSentence(XmlTexts.GERMAN, ollama("http://127.0.0.1:11434")),
         )
     }
 
     /** Claude (subscription) is a computer's; a phone offers and names nothing for it. */
     @Test
     fun claude_subscription_has_no_sentence_on_the_phone() {
-        assertNull(targetSentence(AssistantSource.ClaudeSubscription(null, null)))
-        assertNull(origin(AssistantSource.ClaudeSubscription(null, null)))
+        assertNull(targetSentence(XmlTexts.GERMAN, AssistantSource.ClaudeSubscription(null, null)))
+        assertNull(origin(XmlTexts.GERMAN, AssistantSource.ClaudeSubscription(null, null)))
     }
 
     @Test
@@ -56,8 +57,17 @@ class AssistantTextsTest {
 
     @Test
     fun the_origin_names_the_model() {
-        assertEquals("von Ollama qwen3:8b", origin(ollama("http://x:1")))
-        assertEquals("von Claude", origin(AssistantSource.Anthropic("claude-opus-5-5")))
-        assertNull(origin(AssistantSource.Off))
+        assertEquals("von Ollama qwen3:8b", origin(XmlTexts.GERMAN, ollama("http://x:1")))
+        assertEquals("von Claude", origin(XmlTexts.GERMAN, AssistantSource.Anthropic("claude-opus-5-5")))
+        assertNull(origin(XmlTexts.GERMAN, AssistantSource.Off))
+    }
+
+    @Test
+    fun english_sentences() {
+        assertEquals(
+            "The text of the mails you have summarized goes to Anthropic (USA).",
+            targetSentence(XmlTexts.ENGLISH, AssistantSource.Anthropic("claude-sonnet-5-5")),
+        )
+        assertEquals("by Ollama qwen3:8b", origin(XmlTexts.ENGLISH, ollama("http://x:1")))
     }
 }

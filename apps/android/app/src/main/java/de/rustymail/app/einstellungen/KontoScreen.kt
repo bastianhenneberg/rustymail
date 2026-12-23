@@ -32,7 +32,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.R
 import de.rustymail.app.einrichten.Kontofelder
 import de.rustymail.app.ui.Hauptknopf
 import de.rustymail.app.ui.zusatzfarben
@@ -47,10 +49,10 @@ fun KontoScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Konto bearbeiten") },
+                title = { Text(stringResource(R.string.edit_account)) },
                 navigationIcon = {
                     IconButton(onClick = aktionen::zurueck) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
                     }
                 },
             )
@@ -67,20 +69,19 @@ fun KontoScreen(
     if (entfernenFragen) {
         AlertDialog(
             onDismissRequest = { entfernenFragen = false },
-            title = { Text("Konto entfernen?") },
+            title = { Text(stringResource(R.string.remove_account_question)) },
             text = {
-                Text(
-                    "Die App vergisst das Konto, seine Mails auf diesem Gerät und das Passwort. " +
-                        "Beim Server bleibt alles, wie es ist.",
-                )
+                Text(stringResource(R.string.remove_account_forgets))
             },
             confirmButton = {
                 TextButton(onClick = {
                     entfernenFragen = false
                     aktionen.entfernen()
-                }) { Text("Entfernen") }
+                }) { Text(stringResource(R.string.remove)) }
             },
-            dismissButton = { TextButton(onClick = { entfernenFragen = false }) { Text("Abbrechen") } },
+            dismissButton = {
+                TextButton(onClick = { entfernenFragen = false }) { Text(stringResource(R.string.cancel)) }
+            },
         )
     }
 }
@@ -104,19 +105,19 @@ private fun Kontoseite(
         OutlinedTextField(
             value = zustand.beschriftung,
             onValueChange = aktionen::beschriftungAendern,
-            label = { Text("Name des Kontos in der App") },
+            label = { Text(stringResource(R.string.account_name_in_app)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
         if (zustand.browseranmeldung) {
             Text(
-                "Angemeldet über den Browser: Server und Anmeldung stellt der Anbieter.",
+                stringResource(R.string.signed_in_by_provider),
                 style = MaterialTheme.typography.bodyMedium,
             )
         } else {
             Kontofelder(
                 formular,
-                passwortBeschriftung = "Neues Passwort (leer: bleibt)",
+                passwortBeschriftung = stringResource(R.string.new_password_keep),
                 aendern = aktionen::aendern,
             )
         }
@@ -130,7 +131,7 @@ private fun Kontoseite(
             if (zustand.laeuft) {
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
             } else {
-                Text("Speichern")
+                Text(stringResource(R.string.save))
             }
         }
         OutlinedButton(
@@ -138,7 +139,7 @@ private fun Kontoseite(
             enabled = !zustand.laeuft,
             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
             modifier = Modifier.fillMaxWidth(),
-        ) { Text("Konto entfernen") }
+        ) { Text(stringResource(R.string.remove_account)) }
     }
 }
 
@@ -156,7 +157,7 @@ private fun Verbindungspruefung(
         if (zustand.prueft) {
             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
         } else {
-            Text("Verbindung prüfen")
+            Text(stringResource(R.string.check_connection))
         }
     }
     zustand.pruefung?.let {

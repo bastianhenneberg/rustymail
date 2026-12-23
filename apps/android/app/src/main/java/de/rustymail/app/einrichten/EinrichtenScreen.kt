@@ -35,11 +35,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import de.rustymail.app.R
 import de.rustymail.app.ui.Hauptknopf
 import de.rustymail.core.MailProtocol
 import de.rustymail.core.Provider
@@ -54,20 +56,7 @@ fun EinrichtenScreen(
     zustand.browserOeffnen?.let { adresse ->
         LaunchedEffect(adresse) { aktionen.browserGeoeffnet(fehlt = !anmeldeseiteOeffnen(kontext, adresse)) }
     }
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Konto einrichten") },
-                navigationIcon = {
-                    aktionen.zurueck?.let { zurueck ->
-                        IconButton(onClick = zurueck) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
-                        }
-                    }
-                },
-            )
-        },
-    ) { innen ->
+    Scaffold(topBar = { SetupTopBar(aktionen.zurueck) }) { innen ->
         Column(
             Modifier
                 .padding(innen)
@@ -87,8 +76,12 @@ fun EinrichtenScreen(
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             }
             HorizontalDivider()
-            Text("Mit Server und Passwort", style = MaterialTheme.typography.titleMedium)
-            Kontofelder(zustand.formular, passwortBeschriftung = "Passwort", aendern = aktionen::aendern)
+            Text(stringResource(R.string.with_server_and_password), style = MaterialTheme.typography.titleMedium)
+            Kontofelder(
+                zustand.formular,
+                passwortBeschriftung = stringResource(R.string.password),
+                aendern = aktionen::aendern,
+            )
             zustand.meldung?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             }
@@ -100,11 +93,26 @@ fun EinrichtenScreen(
                 if (zustand.laeuft) {
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 } else {
-                    Text("Prüfen und anlegen")
+                    Text(stringResource(R.string.check_and_create))
                 }
             }
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SetupTopBar(back: (() -> Unit)?) {
+    TopAppBar(
+        title = { Text(stringResource(R.string.set_up_account)) },
+        navigationIcon = {
+            back?.let {
+                IconButton(onClick = it) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
+                }
+            }
+        },
+    )
 }
 
 internal val Provider.anzeigename: String
@@ -127,7 +135,7 @@ private fun AnbieterKnoepfe(
                 enabled = !gesperrt,
                 modifier = Modifier.weight(1f),
             ) {
-                Text("Mit ${anbieter.anzeigename}")
+                Text(stringResource(R.string.sign_in_with, anbieter.anzeigename))
             }
         }
     }
@@ -142,15 +150,18 @@ private fun ImBrowser(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-            Text("Anmeldung bei ${anbieter.anzeigename} im Browser …", style = MaterialTheme.typography.bodyLarge)
+            Text(
+                stringResource(R.string.signing_in_to_provider, anbieter.anzeigename),
+                style = MaterialTheme.typography.bodyLarge,
+            )
         }
         Text(
-            "Nach der Zustimmung geht es hier von selbst weiter.",
+            stringResource(R.string.continues_after_consent),
             style = MaterialTheme.typography.bodyMedium,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = aktionen::browserNochEinmal) { Text("Seite wieder öffnen") }
-            TextButton(onClick = aktionen::browserAbbrechen) { Text("Abbrechen") }
+            OutlinedButton(onClick = aktionen::browserNochEinmal) { Text(stringResource(R.string.reopen_page)) }
+            TextButton(onClick = aktionen::browserAbbrechen) { Text(stringResource(R.string.cancel)) }
         }
     }
 }
@@ -187,7 +198,9 @@ internal fun Kontofelder(
     aendern: ((Kontoformular) -> Kontoformular) -> Unit,
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for ((protokoll, name) in listOf(MailProtocol.IMAP to "IMAP und SMTP", MailProtocol.JMAP to "JMAP")) {
+        val protokolle =
+            listOf(MailProtocol.IMAP to stringResource(R.string.imap_and_smtp), MailProtocol.JMAP to "JMAP")
+        for ((protokoll, name) in protokolle) {
             FilterChip(
                 selected = formular.protokoll == protokoll,
                 onClick = { aendern { protokollWechseln(it, protokoll) } },
@@ -195,25 +208,25 @@ internal fun Kontofelder(
             )
         }
     }
-    Feld("E-Mail-Adresse", formular.adresse, art = Feldart.ADRESSE) { wert ->
+    Feld(stringResource(R.string.email_address), formular.adresse, art = Feldart.ADRESSE) { wert ->
         aendern { it.copy(adresse = wert) }
     }
     Feld(passwortBeschriftung, formular.passwort, art = Feldart.PASSWORT) { wert ->
         aendern { it.copy(passwort = wert) }
     }
-    Feld("Name im Absender (freiwillig)", formular.absendername) { wert ->
+    Feld(stringResource(R.string.sender_name_optional), formular.absendername) { wert ->
         aendern { it.copy(absendername = wert) }
     }
-    Feld("Benutzername (leer: die Adresse)", formular.benutzer) { wert ->
+    Feld(stringResource(R.string.username_empty_address), formular.benutzer) { wert ->
         aendern { it.copy(benutzer = wert) }
     }
     val jmap = formular.protokoll == MailProtocol.JMAP
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        val server = if (jmap) "Server (JMAP)" else "Posteingang (IMAP)"
+        val server = stringResource(if (jmap) R.string.server_jmap else R.string.incoming_imap)
         Feld(server, formular.imapHost, Modifier.weight(2f), art = Feldart.SERVER) { wert ->
             aendern { it.copy(imapHost = wert) }
         }
-        Feld("Port", formular.imapPort, Modifier.weight(1f), art = Feldart.ZAHL) { wert ->
+        Feld(stringResource(R.string.port), formular.imapPort, Modifier.weight(1f), art = Feldart.ZAHL) { wert ->
             aendern { it.copy(imapPort = wert) }
         }
     }
@@ -228,10 +241,11 @@ internal fun Kontofelder(
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Feld("Postausgang (SMTP)", formular.smtpHost, Modifier.weight(2f), art = Feldart.SERVER) { wert ->
+            val ausgang = stringResource(R.string.outgoing_smtp)
+            Feld(ausgang, formular.smtpHost, Modifier.weight(2f), art = Feldart.SERVER) { wert ->
                 aendern { it.copy(smtpHost = wert) }
             }
-            Feld("Port", formular.smtpPort, Modifier.weight(1f), art = Feldart.ZAHL) { wert ->
+            Feld(stringResource(R.string.port), formular.smtpPort, Modifier.weight(1f), art = Feldart.ZAHL) { wert ->
                 aendern { it.copy(smtpPort = wert) }
             }
         }

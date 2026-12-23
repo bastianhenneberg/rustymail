@@ -22,8 +22,10 @@ class KeystoreVersiegler : Versiegler {
     }
 
     override fun oeffnen(versiegelt: ByteArray): ByteArray {
-        val schluessel = vorhandenerSchluessel() ?: throw GeneralSecurityException("kein Schlüssel im Keystore")
+        val schluessel = vorhandenerSchluessel() ?: throw GeneralSecurityException(KEIN_SCHLUESSEL)
+        // i18n: keep-start — for the log, never shown
         if (versiegelt.size <= IV_BYTES) throw GeneralSecurityException("zu kurz")
+        // i18n: keep-end
         val chiffre = Cipher.getInstance(VERFAHREN)
         chiffre.init(Cipher.DECRYPT_MODE, schluessel, GCMParameterSpec(TAG_BITS, versiegelt, 0, IV_BYTES))
         return chiffre.doFinal(versiegelt, IV_BYTES, versiegelt.size - IV_BYTES)
@@ -58,6 +60,9 @@ class KeystoreVersiegler : Versiegler {
 
     private companion object {
         const val KEYSTORE = "AndroidKeyStore"
+
+        // Nie angezeigt: Der Tresor nennt vom Keystore nur die Art des Fehlers.
+        const val KEIN_SCHLUESSEL = "kein Schlüssel im Keystore" // i18n: keep — never shown, only the class is
         const val ALIAS = "rustymail-tresor"
         const val VERFAHREN = "AES/GCM/NoPadding"
         const val SCHLUESSEL_BITS = 256

@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -39,8 +40,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.R
 import de.rustymail.app.ui.Absenderkreis
 import de.rustymail.app.ui.kurzeZeit
+import de.rustymail.app.ui.texts
 import de.rustymail.app.ui.zusatzfarben
 import de.rustymail.core.SearchHit
 import de.rustymail.core.TextPiece
@@ -58,14 +61,14 @@ fun SucheScreen(
             TopAppBar(
                 navigationIcon = {
                     IconButton(onClick = aktionen::zurueck) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
                     }
                 },
                 title = {
                     TextField(
                         value = zustand.abfrage,
                         onValueChange = aktionen::eingeben,
-                        placeholder = { Text("In der Post suchen") },
+                        placeholder = { Text(stringResource(R.string.search_in_mail)) },
                         singleLine = true,
                         // Die Suchtaste der Tastatur heisst: auch beim Server.
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -89,9 +92,9 @@ fun SucheScreen(
             if (zustand.nichtsGefunden) {
                 Text(
                     if (zustand.nurLokal) {
-                        "Nichts gefunden in der Post auf diesem Gerät."
+                        stringResource(R.string.nothing_found_on_device)
                     } else {
-                        "Nichts gefunden, auch nicht auf dem Server."
+                        stringResource(R.string.nothing_found_on_server)
                     },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp),
@@ -121,23 +124,23 @@ private fun Serversuche(
     when {
         zustand.suchtAufDemServer -> {
             Column(rand) {
-                Text("Suche auf dem Server …", color = leise)
+                Text(stringResource(R.string.searching_on_server), color = leise)
                 LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
             }
         }
 
         zustand.nurLokal -> {
-            OutlinedButton(onClick = suchen, modifier = rand) { Text("Auch auf dem Server suchen") }
+            OutlinedButton(onClick = suchen, modifier = rand) { Text(stringResource(R.string.search_on_server)) }
         }
 
         zustand.nichtDurchsucht.isEmpty() -> {
-            Text("Auch auf dem Server gesucht.", color = leise, modifier = rand)
+            Text(stringResource(R.string.searched_on_server), color = leise, modifier = rand)
         }
 
         else -> {
             // Die Kennung ist „Konto/Pfad“; der Pfad ist, was jemand kennt.
             val ordner = zustand.nichtDurchsucht.joinToString(", ") { it.substringAfter('/') }
-            Text("Auch auf dem Server gesucht — nicht in $ordner.", color = leise, modifier = rand)
+            Text(stringResource(R.string.searched_on_server_except, ordner), color = leise, modifier = rand)
         }
     }
 }
@@ -161,7 +164,7 @@ private fun Treffer(
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    kurzeZeit(treffer.row.lastMessageAt),
+                    kurzeZeit(texts(), treffer.row.lastMessageAt),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

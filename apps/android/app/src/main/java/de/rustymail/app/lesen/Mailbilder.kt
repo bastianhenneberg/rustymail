@@ -1,7 +1,7 @@
 package de.rustymail.app.lesen
 
 import de.rustymail.app.kern.KernQuelle
-import de.rustymail.app.kern.alsMeldung
+import de.rustymail.app.ui.Texts
 import de.rustymail.core.AttachmentContent
 import de.rustymail.core.CoreException
 import de.rustymail.core.CoreInterface
@@ -47,6 +47,7 @@ interface Bilderquelle {
 class Mailbilder(
     private val quelle: KernQuelle,
     private val bereich: CoroutineScope,
+    private val texts: Texts,
     private val melden: (String) -> Unit,
 ) : Bilderquelle {
     private val erlaubtFluss = MutableStateFlow(emptySet<String>())
@@ -84,7 +85,7 @@ class Mailbilder(
                 if (immer) kern.setRemoteContent(absender) else kern.removeRemoteContent(absender)
                 nachsehen(standFluss.value.keys.toList())
             } catch (fehler: CoreException) {
-                melden(fehler.alsMeldung())
+                melden(texts.coreError(fehler))
             }
         }
     }

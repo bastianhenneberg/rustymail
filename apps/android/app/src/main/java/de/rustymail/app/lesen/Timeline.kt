@@ -21,13 +21,15 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.R
 import de.rustymail.app.ui.Absenderkreis
+import de.rustymail.app.ui.Texts
+import de.rustymail.app.ui.dateFormat
+import de.rustymail.app.ui.texts
 import de.rustymail.core.Address
 import de.rustymail.core.MessageInfo
 import de.rustymail.core.SenderAvatar
 import java.time.LocalDate
-import java.time.format.TextStyle
-import java.util.Locale
 
 /*
  * The conversation as a timeline (#11776, after the desktop's #11760): a line
@@ -71,22 +73,18 @@ internal fun Modifier.rail(
 @Composable
 internal fun railColor(): Color = MaterialTheme.colorScheme.outlineVariant
 
-/** „Heute“, „Gestern“, „Montag, 21. Dezember“; another year with the year. */
+/** „Heute“, „Gestern“, „Montag, 21. Dezember“; another year with the year. In the app's language. */
 internal fun dayName(
+    texts: Texts,
     date: LocalDate,
     today: LocalDate = LocalDate.now(),
-): String {
-    val weekday = date.dayOfWeek.getDisplayName(TextStyle.FULL, GERMAN)
-    val month = date.month.getDisplayName(TextStyle.FULL, GERMAN)
-    return when {
-        date == today -> "Heute"
-        date == today.minusDays(1) -> "Gestern"
-        date.year == today.year -> "$weekday, ${date.dayOfMonth}. $month"
-        else -> "$weekday, ${date.dayOfMonth}. $month ${date.year}"
+): String =
+    when {
+        date == today -> texts.get(R.string.today)
+        date == today.minusDays(1) -> texts.get(R.string.yesterday)
+        date.year == today.year -> texts.dateFormat(R.string.day_this_year_pattern).format(date)
+        else -> texts.dateFormat(R.string.day_other_year_pattern).format(date)
     }
-}
-
-private val GERMAN = Locale.GERMANY
 
 /** A day row: a dot on the line, the date beside it. A heading for screen readers. */
 @Composable
@@ -106,7 +104,7 @@ internal fun DayRow(
     ) {
         Box(Modifier.padding(start = RAIL_X - DOT / 2).size(DOT).background(line, CircleShape))
         Text(
-            dayName(day.date),
+            dayName(texts(), day.date),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = CONTENT_START - RAIL_X - DOT / 2),

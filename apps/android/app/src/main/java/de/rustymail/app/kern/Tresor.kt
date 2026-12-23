@@ -1,5 +1,7 @@
 package de.rustymail.app.kern
 
+import de.rustymail.app.R
+import de.rustymail.app.ui.Texts
 import de.rustymail.core.CoreException
 import de.rustymail.core.Keyring
 import java.io.File
@@ -41,6 +43,8 @@ interface Versiegler {
 class DateiTresor(
     private val verzeichnis: File,
     private val versiegler: Versiegler,
+    /** Die Gründe landen hinter dem Satz des Kerns („Der Speicher … meldet: …“), also liest sie ein Mensch. */
+    private val texts: Texts,
     private val melden: (Exception) -> Unit = {},
     private val warten: (Long) -> Unit = Thread::sleep,
 ) : Keyring {
@@ -53,9 +57,9 @@ class DateiTresor(
         } catch (fehler: GeneralSecurityException) {
             // Ein Schlüssel, der nicht mehr passt: Das Konto braucht ein neues
             // Passwort, und das sagt die Anmeldung, nicht ein Absturz.
-            throw speicherfehler("Zugangsdaten nicht lesbar", fehler)
+            throw speicherfehler(texts, R.string.keyring_unreadable, fehler)
         } catch (fehler: IOException) {
-            throw speicherfehler("Zugangsdaten nicht lesbar", fehler)
+            throw speicherfehler(texts, R.string.keyring_unreadable, fehler)
         }
     }
 
@@ -66,17 +70,17 @@ class DateiTresor(
         try {
             verzeichnis.mkdirs()
             val klartext = secret.toByteArray(Charsets.UTF_8)
-            ersetzen(datei(id), geduldig { versiegler.versiegeln(klartext) })
+            ersetzen(texts, datei(id), geduldig { versiegler.versiegeln(klartext) })
         } catch (fehler: GeneralSecurityException) {
-            throw speicherfehler("Zugangsdaten nicht verschliessbar", fehler)
+            throw speicherfehler(texts, R.string.keyring_not_sealable, fehler)
         } catch (fehler: IOException) {
-            throw speicherfehler("Zugangsdaten nicht speicherbar", fehler)
+            throw speicherfehler(texts, R.string.keyring_not_storable, fehler)
         }
     }
 
     override fun delete(id: String) {
         val datei = datei(id)
-        if (datei.exists() && !datei.delete()) throw CoreException.Store("$datei nicht löschbar")
+        if (datei.exists() && !datei.delete()) throw CoreException.Store(texts.get(R.string.file_not_deletable, datei))
     }
 
     /**
@@ -129,12 +133,13 @@ private fun hex(text: String): String = text.toByteArray(Charsets.UTF_8).joinToS
  * das alte Geheimnis ganz statt eines halben neuen.
  */
 private fun ersetzen(
+    texts: Texts,
     ziel: File,
     inhalt: ByteArray,
 ) {
-    val neu = File(ziel.parentFile, ziel.name + ".neu")
+    val neu = File(ziel.parentFile, ziel.name + ".neu") // i18n: keep — file name
     neu.writeBytes(inhalt)
-    if (!neu.renameTo(ziel)) throw IOException("$ziel nicht ersetzbar")
+    if (!neu.renameTo(ziel)) throw IOException(texts.get(R.string.file_not_replaceable, ziel))
 }
 
 /**
@@ -142,9 +147,10 @@ private fun ersetzen(
  * die Art: Seine Meldungen sagen dem Menschen nichts.
  */
 private fun speicherfehler(
-    was: String,
+    texts: Texts,
+    was: Int,
     ursache: Exception,
 ): CoreException.Store {
     val einzelheit = if (ursache is IOException) ursache.message else null
-    return CoreException.Store("$was: ${einzelheit ?: ursache.javaClass.simpleName}").apply { initCause(ursache) }
+    return CoreException.Store(texts.get(was, einzelheit ?: ursache.javaClass.simpleName)).apply { initCause(ursache) }
 }

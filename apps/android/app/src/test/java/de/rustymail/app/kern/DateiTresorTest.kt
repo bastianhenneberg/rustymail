@@ -1,5 +1,6 @@
 package de.rustymail.app.kern
 
+import de.rustymail.app.XmlTexts
 import de.rustymail.core.CoreException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -80,7 +81,9 @@ class DateiTresorTest {
             .orEmpty()
             .single()
             .writeBytes(byteArrayOf(1, 2, 3))
-        assertThrows(CoreException.Store::class.java) { tresor.read("konto:1:zugang") }
+        val fehler = assertThrows(CoreException.Store::class.java) { tresor.read("konto:1:zugang") }
+        // Der Grund steht hinter dem Satz des Kerns: ein Mensch liest ihn.
+        assertEquals("Zugangsdaten nicht lesbar: GeneralSecurityException", fehler.reason)
     }
 
     /** Scheitert [male]mal mit [fehler], dann geht es. */
@@ -99,7 +102,7 @@ class DateiTresorTest {
     private fun tresor(
         versiegler: Versiegler,
         melden: (Exception) -> Unit = {},
-    ) = DateiTresor(ordner.root.resolve("tresor"), versiegler, melden, warten = {})
+    ) = DateiTresor(ordner.root.resolve("tresor"), versiegler, XmlTexts.GERMAN, melden, warten = {})
 
     /** #1942: Der erste Vorgang nach dem Start wurde verdrängt, das Geheimnis ist in Ordnung. */
     @Test

@@ -2,13 +2,14 @@ package de.rustymail.app.einstellungen
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import de.rustymail.app.R
 import de.rustymail.app.einrichten.Kontoformular
 import de.rustymail.app.einrichten.aenderung
 import de.rustymail.app.einrichten.formular
 import de.rustymail.app.kern.KernQuelle
-import de.rustymail.app.kern.alsMeldung
 import de.rustymail.app.schreiben.editor.Schreibeditor
 import de.rustymail.app.schreiben.editor.Schreibhilfe
+import de.rustymail.app.ui.Texts
 import de.rustymail.core.AccountChange
 import de.rustymail.core.AuthMethod
 import de.rustymail.core.ComposeImage
@@ -71,6 +72,7 @@ class KontoViewModel(
     private val quelle: KernQuelle,
     private val kontoId: String,
     private val hilfe: Schreibhilfe = Schreibhilfe.Kern,
+    private val texts: Texts,
 ) : ViewModel() {
     private val zustandFluss = MutableStateFlow(KontoZustand())
     val zustand: StateFlow<KontoZustand> = zustandFluss.asStateFlow()
@@ -100,7 +102,7 @@ class KontoViewModel(
                     )
                 }
             } catch (fehler: CoreException) {
-                zustandFluss.update { it.copy(meldung = fehler.alsMeldung()) }
+                zustandFluss.update { it.copy(meldung = texts.coreError(fehler)) }
             }
         }
     }
@@ -135,7 +137,7 @@ class KontoViewModel(
         try {
             editor.bildEinfuegen(hilfe.bildVorbereiten(datei))
         } catch (fehler: CoreException) {
-            zustandFluss.update { it.copy(hinweise = listOf(fehler.alsMeldung())) }
+            zustandFluss.update { it.copy(hinweise = listOf(texts.coreError(fehler))) }
         }
     }
 
@@ -159,7 +161,7 @@ class KontoViewModel(
                     )
                 }
             } catch (fehler: CoreException) {
-                zustandFluss.update { it.copy(signaturLaeuft = false, hinweise = listOf(fehler.alsMeldung())) }
+                zustandFluss.update { it.copy(signaturLaeuft = false, hinweise = listOf(texts.coreError(fehler))) }
             }
         }
     }
@@ -181,12 +183,12 @@ class KontoViewModel(
                         if (stand.browseranmeldung) {
                             kern.checkConnection(kontoId)
                         } else {
-                            val aenderung = aenderung(formular, stand.beschriftung, anmeldeart)
+                            val aenderung = aenderung(texts, formular, stand.beschriftung, anmeldeart)
                             kern.checkDraft(pruefentwurf(aenderung), kontoId)
                         }
-                    pruefung(gesundheit, formular.protokoll)
+                    pruefung(texts, gesundheit, formular.protokoll)
                 } catch (fehler: CoreException) {
-                    Pruefung(gut = false, fehler.alsMeldung())
+                    Pruefung(gut = false, texts.coreError(fehler))
                 }
             zustandFluss.update {
                 // Wer inzwischen weitergetippt hat, bekäme eine Antwort auf das alte Formular.
@@ -200,7 +202,7 @@ class KontoViewModel(
         val formular = stand.formular?.takeUnless { stand.laeuft } ?: return
         val aenderung =
             try {
-                aenderung(formular, stand.beschriftung, anmeldeart)
+                aenderung(texts, formular, stand.beschriftung, anmeldeart)
             } catch (fehler: CoreException.InvalidInput) {
                 zustandFluss.update { it.copy(meldung = fehler.reason) }
                 return
@@ -223,7 +225,7 @@ class KontoViewModel(
                 kern.setComposeFormat(kontoId, stand.formatiert)
                 zustandFluss.update { it.copy(laeuft = false, fertig = Fertig.GESPEICHERT) }
             } catch (fehler: CoreException) {
-                zustandFluss.update { it.copy(laeuft = false, meldung = fehler.alsMeldung()) }
+                zustandFluss.update { it.copy(laeuft = false, meldung = texts.coreError(fehler)) }
             }
         }
     }
@@ -235,7 +237,7 @@ class KontoViewModel(
                 quelle.kern().removeAccount(kontoId)
                 zustandFluss.update { it.copy(laeuft = false, fertig = Fertig.ENTFERNT) }
             } catch (fehler: CoreException) {
-                zustandFluss.update { it.copy(laeuft = false, meldung = fehler.alsMeldung()) }
+                zustandFluss.update { it.copy(laeuft = false, meldung = texts.coreError(fehler)) }
             }
         }
     }
@@ -263,6 +265,7 @@ private fun pruefentwurf(aenderung: AccountChange) =
     )
 
 private fun pruefung(
+    texts: Texts,
     gesundheit: Health,
     protokoll: MailProtocol,
 ): Pruefung =
@@ -281,7 +284,7 @@ private fun pruefung(
 
         // Der Kern antwortet auf eine Prüfung nie mit „unbekannt“.
         Health.Good, Health.Unknown -> {
-            val was = if (protokoll == MailProtocol.JMAP) "." else ": Posteingang und Postausgang."
-            Pruefung(gut = true, "Anmeldung klappt$was")
+            val satz = if (protokoll == MailProtocol.JMAP) R.string.login_works else R.string.login_works_in_and_out
+            Pruefung(gut = true, texts.get(satz))
         }
     }

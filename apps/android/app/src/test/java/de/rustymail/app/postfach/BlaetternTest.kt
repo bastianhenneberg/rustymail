@@ -3,15 +3,18 @@
 package de.rustymail.app.postfach
 
 import de.rustymail.app.Hauptthread
+import de.rustymail.app.XmlTexts
 import de.rustymail.app.konto
 import de.rustymail.app.ordner
 import de.rustymail.app.quelle
+import de.rustymail.app.ui.Texts
 import de.rustymail.app.unbenutzterKern
 import de.rustymail.app.zeile
 import de.rustymail.core.BackfillResult
 import de.rustymail.core.CoreException
 import de.rustymail.core.CoreInterface
 import de.rustymail.core.Event
+import de.rustymail.core.FolderInfo
 import de.rustymail.core.FolderRole
 import de.rustymail.core.ListFilter
 import de.rustymail.core.SortOrder
@@ -99,8 +102,15 @@ class BlaetternTest {
     private fun mail(nummer: Int): ThreadSummary = zeile("t$nummer", am = 100_000L - nummer)
 
     private fun TestScope.postfach() =
-        PostfachViewModel(quelle(kern), ereignisse, zeigen = { _, _ -> }, anzeigename = { it.path })
-            .also { testScheduler.advanceUntilIdle() }
+        PostfachViewModel(
+            quelle(kern),
+            ereignisse,
+            zeigen = { _, _ -> },
+            texts =
+                object : Texts by XmlTexts.GERMAN {
+                    override fun folderName(folder: FolderInfo) = folder.path
+                },
+        ).also { testScheduler.advanceUntilIdle() }
 
     private fun TestScope.mehr(postfach: PostfachViewModel) {
         postfach.mehr()

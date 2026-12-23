@@ -1,5 +1,7 @@
 package de.rustymail.app.lesen
 
+import de.rustymail.app.R
+import de.rustymail.app.ui.Texts
 import de.rustymail.core.Body
 import de.rustymail.core.MessageInfo
 import java.time.Instant
@@ -50,14 +52,16 @@ internal sealed interface Eintrag {
 
     data class Offen(
         val nachricht: MessageInfo,
-        val bezug: String?,
+        /** The message this one answers, where a side thread starts ([bezug]). */
+        val bezug: MessageInfo?,
     ) : Eintrag {
         override val kennung get() = nachricht.id
     }
 
     data class Zu(
         val nachricht: MessageInfo,
-        val bezug: String?,
+        /** The message this one answers, where a side thread starts ([bezug]). */
+        val bezug: MessageInfo?,
     ) : Eintrag {
         override val kennung get() = nachricht.id
     }
@@ -141,14 +145,16 @@ private const val EINZELN = 2
 internal fun bezug(
     nachrichten: List<MessageInfo>,
     stelle: Int,
-): String? {
+): MessageInfo? {
     val ziel = nachrichten[stelle].replyToId?.let { auf -> nachrichten.firstOrNull { it.id == auf } }
-    return when {
-        ziel == null || ziel.id == nachrichten.getOrNull(stelle - 1)?.id -> null
-        ziel.fromMe -> "auf deine Nachricht"
-        else -> "auf ${name(ziel.from)}"
-    }
+    return ziel?.takeIf { it.id != nachrichten.getOrNull(stelle - 1)?.id }
 }
+
+/** „auf deine Nachricht“, „auf Jana“: the [bezug] as the conversation says it. */
+internal fun bezugstext(
+    texts: Texts,
+    ziel: MessageInfo,
+): String = if (ziel.fromMe) texts.get(R.string.in_reply_to_you) else texts.get(R.string.in_reply_to, name(ziel.from))
 
 /** Worauf „Antworten“ sich bezieht: die letzte offene Nachricht; sind alle zu, die letzte. */
 internal fun antwortziel(

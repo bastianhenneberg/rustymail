@@ -18,6 +18,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -26,6 +27,7 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import de.rustymail.app.AppGraph
+import de.rustymail.app.R
 import de.rustymail.app.aktualisierung.Aktualisierungshinweis
 import de.rustymail.app.einrichten.EinrichtenAktionen
 import de.rustymail.app.einrichten.EinrichtenScreen
@@ -132,7 +134,7 @@ private fun Start(navigation: AppViewModel) {
                 CircularProgressIndicator()
             } else {
                 Text(fehler, style = MaterialTheme.typography.bodyLarge)
-                Hauptknopf(onClick = navigation::starten) { Text("Noch einmal") }
+                Hauptknopf(onClick = navigation::starten) { Text(stringResource(R.string.once_more)) }
             }
         }
     }
@@ -144,7 +146,7 @@ private fun Einrichten(
     navigation: AppViewModel,
     route: Route.Einrichten,
 ) {
-    val einrichten = viewModel { EinrichtenViewModel(graph.kern, graph.browserlauf) }
+    val einrichten = viewModel { EinrichtenViewModel(graph.kern, graph.browserlauf, texts = graph.texts) }
     val zustand by einrichten.zustand.collectAsStateWithLifecycle()
     if (zustand.fertig) {
         LaunchedEffect(Unit) {
@@ -152,8 +154,9 @@ private fun Einrichten(
             navigation.eingerichtet()
         }
     }
+    val keinBrowser = stringResource(R.string.no_browser_for_login)
     val aktionen =
-        remember(einrichten) {
+        remember(einrichten, keinBrowser) {
             object : EinrichtenAktionen {
                 override fun aendern(aenderung: (Kontoformular) -> Kontoformular) = einrichten.aendern(aenderung)
 
@@ -163,7 +166,7 @@ private fun Einrichten(
 
                 override fun browserGeoeffnet(fehlt: Boolean) =
                     if (fehlt) {
-                        einrichten.browserAbbrechen("Auf diesem Gerät ist kein Browser, der die Anmeldeseite öffnet.")
+                        einrichten.browserAbbrechen(keinBrowser)
                     } else {
                         einrichten.browserGeoeffnet()
                     }
@@ -191,6 +194,7 @@ private fun Postfach(
                 graph.wache::ordnerZeigen,
                 graph.quittungen.alle,
                 spamFolder = { folderForRole(it, FolderRole.SPAM) },
+                texts = graph.texts,
             )
         }
     val zustand by postfach.zustand.collectAsStateWithLifecycle()
@@ -316,10 +320,11 @@ private fun Gespraech(
                 Gespraechsort(route.ordnerId, route.threadId, route.markiert),
                 graph.ereignisse.alle,
                 graph.quittungen::melden,
+                texts = graph.texts,
             )
         }
     val summary =
-        viewModel { SummaryViewModel(graph.kern, Gespraechsort(route.ordnerId, route.threadId)) }
+        viewModel { SummaryViewModel(graph.kern, Gespraechsort(route.ordnerId, route.threadId), texts = graph.texts) }
     val attachments = attachments(graph)
     // Wieder oben im Stapel, also zurück aus der Schreibmaske — oder aus den Einstellungen des Assistenten.
     val oben = navigation.stapel.lastOrNull() == route
@@ -406,7 +411,7 @@ private fun Schreiben(
     navigation: AppViewModel,
     route: Route.Schreiben,
 ) {
-    val schreiben = viewModel { SchreibenViewModel(graph.kern, route.auftrag, graph.bereich) }
+    val schreiben = viewModel { SchreibenViewModel(graph.kern, route.auftrag, graph.bereich, texts = graph.texts) }
     val zustand by schreiben.zustand.collectAsStateWithLifecycle()
     if (zustand.fertig) LaunchedEffect(Unit) { navigation.zurueck() }
     val aktionen =
@@ -446,7 +451,7 @@ private fun Suche(
     navigation: AppViewModel,
     route: Route.Suche,
 ) {
-    val suche = viewModel { SucheViewModel(graph.kern, route.kontoId) }
+    val suche = viewModel { SucheViewModel(graph.kern, route.kontoId, graph.texts) }
     val zustand by suche.zustand.collectAsStateWithLifecycle()
     val aktionen =
         remember(suche) {
@@ -525,7 +530,7 @@ private fun Konto(
     navigation: AppViewModel,
     route: Route.Konto,
 ) {
-    val konto = viewModel { KontoViewModel(graph.kern, route.kontoId) }
+    val konto = viewModel { KontoViewModel(graph.kern, route.kontoId, texts = graph.texts) }
     val zustand by konto.zustand.collectAsStateWithLifecycle()
     zustand.fertig?.let { fertig ->
         LaunchedEffect(fertig) {

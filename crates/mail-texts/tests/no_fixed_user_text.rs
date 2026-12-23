@@ -30,12 +30,12 @@ const CONVERTED: &[&str] = &[
     "crates/mail-sync/src",
     "crates/mail-store/src",
     "apps/ios/RustyMail",
+    "apps/android/app/src/main",
 ];
 
 /// Not converted yet, with the step that converts it.
 const PENDING: &[(&str, &str)] = &[
     ("apps/desktop/src", "I2"),
-    ("apps/android/app/src/main", "I3"),
 ];
 
 /// Fewer files than this means the walk has broken (an empty walk finds

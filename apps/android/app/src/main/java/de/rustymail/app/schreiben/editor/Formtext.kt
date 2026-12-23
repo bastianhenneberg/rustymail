@@ -136,8 +136,10 @@ class Formtext(
     )
 
     init {
+        // i18n: keep-start — invariants, never shown
         require(this.formen.size == text.length) { "je Zeichen eine Form" }
         require(this.bloecke.size == text.count { it == '\n' } + 1) { "je Zeile ein Block" }
+        // i18n: keep-end
     }
 
     fun kopie(): Formtext = Formtext(text, formen, bloecke)

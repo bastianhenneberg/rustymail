@@ -4,8 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import de.rustymail.app.kern.KernQuelle
 import de.rustymail.app.kern.Quittung
-import de.rustymail.app.kern.alsMeldung
 import de.rustymail.app.kern.quittung
+import de.rustymail.app.ui.Texts
 import de.rustymail.core.AccountInfo
 import de.rustymail.core.CoreException
 import de.rustymail.core.CoreInterface
@@ -16,7 +16,6 @@ import de.rustymail.core.ListFilter
 import de.rustymail.core.SortOrder
 import de.rustymail.core.ThreadPage
 import de.rustymail.core.ThreadSummary
-import de.rustymail.core.folderDisplayName
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -85,17 +84,17 @@ class PostfachViewModel(
     ereignisse: Flow<Event>,
     private val zeigen: (kontoId: String, ordnerId: String?) -> Unit,
     quittungen: Flow<Quittung> = emptyFlow(),
-    /** Wie ein Ordner heisst — der Kern nennt Systemordner einheitlich, wie auf dem Desktop. */
-    private val anzeigename: (FolderInfo) -> String = { folderDisplayName(it.role, it.label) },
     /** The core's `folderForRole(…, SPAM)`; tests run without the core. */
     private val spamFolder: (List<FolderInfo>) -> FolderInfo? = { null },
+    /** What the bars say (receipts, discarded drafts), folder names and the core's error sentences. */
+    private val texts: Texts,
 ) : ViewModel() {
     private val zustandFluss = MutableStateFlow(PostfachZustand())
     val zustand: StateFlow<PostfachZustand> = zustandFluss.asStateFlow()
 
     /** Auswahl, Wegräumen, Verschieben, Schlummern, Rückgängig. */
     val umzug =
-        Umzuege(zustandFluss, quelle, viewModelScope) {
+        Umzuege(zustandFluss, quelle, viewModelScope, texts) {
             // Nach einem Umzug: Liste und Zahlen aus dem eigenen Bestand.
             lokalLesen()
             zaehlen()
@@ -103,17 +102,17 @@ class PostfachViewModel(
 
     /** Seen/unread and flagged. */
     val flags =
-        ListFlags(zustandFluss, quelle, viewModelScope) {
+        ListFlags(zustandFluss, quelle, viewModelScope, texts) {
             lokalLesen()
             zaehlen()
         }
 
     /** Filter und Sortierung. */
-    val liste = Listenwahl(zustandFluss, quelle, viewModelScope) { versuchen { lokalLesen(vonVorn = true) } }
+    val liste = Listenwahl(zustandFluss, quelle, viewModelScope, texts) { versuchen { lokalLesen(vonVorn = true) } }
 
     /** Nächste Seiten und ältere Mails vom Server. */
     val blaettern =
-        Blaettern(zustandFluss, quelle, viewModelScope) { dazu ->
+        Blaettern(zustandFluss, quelle, viewModelScope, texts) { dazu ->
             lokalLesen(dazu = dazu)
             zaehlen()
         }
@@ -144,7 +143,7 @@ class PostfachViewModel(
         }
         viewModelScope.launch {
             versuchen {
-                val ordner = quelle.kern().benannteOrdner(kontoId, anzeigename)
+                val ordner = quelle.kern().benannteOrdner(kontoId, texts::folderName)
                 zustandFluss.update { it.copy(ordner = ordner, spamFolder = spamFolder(ordner)) }
                 (ordner.firstOrNull { it.role == FolderRole.INBOX } ?: ordner.firstOrNull())
                     ?.let { ordnerWaehlen(it.id) }
@@ -224,7 +223,7 @@ class PostfachViewModel(
             // Die Ordner neu, nicht nur ihre Zahlen: „Schlummern" entsteht beim ersten
             // Schlummern, andere legt ein anderes Gerät an.
             stand.kontoId?.let { konto ->
-                val ordner = kern.benannteOrdner(konto, anzeigename)
+                val ordner = kern.benannteOrdner(konto, texts::folderName)
                 zustandFluss.update { it.copy(ordner = ordner, spamFolder = spamFolder(ordner)) }
             }
             zaehlen()
@@ -337,7 +336,7 @@ class PostfachViewModel(
         try {
             arbeit()
         } catch (fehler: CoreException) {
-            zustandFluss.update { it.copy(meldung = fehler.alsMeldung(), laedt = false) }
+            zustandFluss.update { it.copy(meldung = texts.coreError(fehler), laedt = false) }
         }
     }
 

@@ -8,7 +8,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import de.rustymail.app.kern.KernQuelle
 import de.rustymail.app.kern.Postziel
-import de.rustymail.app.kern.alsMeldung
+import de.rustymail.app.ui.Texts
 import de.rustymail.core.CoreException
 import kotlinx.coroutines.launch
 
@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
  */
 class AppViewModel(
     private val quelle: KernQuelle,
+    private val texts: Texts,
 ) : ViewModel() {
     val stapel = mutableStateListOf<Route>(Route.Start)
 
@@ -48,7 +49,7 @@ class AppViewModel(
                 wartend?.let(::postOeffnen)
                 wartend = null
             } catch (fehler: CoreException) {
-                startFehler = fehler.alsMeldung()
+                startFehler = texts.coreError(fehler)
             }
         }
     }
@@ -95,7 +96,7 @@ class AppViewModel(
                     zurueck()
                 }
             } catch (fehler: CoreException) {
-                startFehler = fehler.alsMeldung()
+                startFehler = texts.coreError(fehler)
                 ersetzen(Route.Start)
             }
         }

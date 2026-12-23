@@ -40,6 +40,6 @@ class Benachrichtigungen(
 
     private companion object {
         const val AN = "an"
-        const val AUS = "aus"
+        const val AUS = "aus" // i18n: keep — stored value in the file
     }
 }

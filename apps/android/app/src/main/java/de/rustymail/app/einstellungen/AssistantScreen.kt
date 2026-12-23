@@ -42,6 +42,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
@@ -49,9 +50,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.R
 import de.rustymail.app.kern.CLAUDE_MODELS
 import de.rustymail.app.kern.targetSentence
 import de.rustymail.app.ui.langeZeit
+import de.rustymail.app.ui.texts
 import de.rustymail.core.AssistantSource
 
 /**
@@ -67,25 +70,22 @@ fun AssistantScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Assistent") },
+                title = { Text(stringResource(R.string.assistant)) },
                 navigationIcon = {
                     IconButton(onClick = actions::back) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
                     }
                 },
             )
         },
     ) { inner ->
         Column(Modifier.padding(inner).fillMaxSize().verticalScroll(rememberScrollState())) {
-            Note(
-                "Fasst ein Gespräch auf Knopfdruck zusammen. Ohne Quelle ist RustyMail ein Mail-Client " +
-                    "ohne Assistent.",
-            )
-            Heading("Quelle")
+            Note(stringResource(R.string.assistant_page_explained))
+            Heading(stringResource(R.string.source))
             Choices(
                 listOf(
-                    SourceChoice.OFF to "Aus",
-                    SourceChoice.CLAUDE to "Claude (API-Schlüssel)",
+                    SourceChoice.OFF to stringResource(R.string.off),
+                    SourceChoice.CLAUDE to stringResource(R.string.claude_api_key),
                     SourceChoice.OLLAMA to "Ollama",
                 ),
                 state.choice,
@@ -108,14 +108,16 @@ private fun ClaudeSection(
     state: AssistantState,
     actions: AssistantActions,
 ) {
-    Heading("Modell")
+    Heading(stringResource(R.string.model))
     Choices(CLAUDE_MODELS, state.claudeModel, actions::claudeModel)
     var key by rememberSaveable { mutableStateOf("") }
     if (state.keyStored) {
         ListItem(
-            headlineContent = { Text("Ein API-Schlüssel ist hinterlegt.") },
-            supportingContent = { Text("Er liegt im Schlüsselspeicher des Geräts und wird nicht angezeigt.") },
-            trailingContent = { OutlinedButton(onClick = actions::removeKey) { Text("Entfernen") } },
+            headlineContent = { Text(stringResource(R.string.api_key_stored)) },
+            supportingContent = { Text(stringResource(R.string.api_key_stored_explained)) },
+            trailingContent = {
+                OutlinedButton(onClick = actions::removeKey) { Text(stringResource(R.string.remove)) }
+            },
         )
     }
     Row(
@@ -126,7 +128,7 @@ private fun ClaudeSection(
         OutlinedTextField(
             key,
             { key = it },
-            label = { Text(if (state.keyStored) "Neuer API-Schlüssel" else "API-Schlüssel") },
+            label = { Text(stringResource(if (state.keyStored) R.string.new_api_key else R.string.api_key)) },
             singleLine = true,
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
@@ -138,9 +140,9 @@ private fun ClaudeSection(
                 key = ""
             },
             enabled = key.isNotBlank(),
-        ) { Text("Speichern") }
+        ) { Text(stringResource(R.string.save)) }
     }
-    targetSentence(AssistantSource.Anthropic(state.claudeModel))?.let { Note(it) }
+    targetSentence(texts(), AssistantSource.Anthropic(state.claudeModel))?.let { Note(it) }
 }
 
 @Composable
@@ -151,8 +153,8 @@ private fun OllamaSection(
     OutlinedTextField(
         state.ollamaAddress,
         actions::ollamaAddress,
-        label = { Text("Adresse") },
-        placeholder = { Text("http://192.168.1.20:11434") },
+        label = { Text(stringResource(R.string.address)) },
+        placeholder = { Text("http://192.168.1.20:11434") }, // i18n: keep — an example address
         supportingText = state.ollamaHint?.let { { Text(it) } },
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
@@ -166,13 +168,14 @@ private fun OllamaSection(
         OutlinedButton(
             onClick = actions::fetchModels,
             enabled = state.ollamaAddress.isNotBlank() && !state.fetchingModels,
-        ) { Text("Modelle abrufen") }
+        ) { Text(stringResource(R.string.fetch_models)) }
         if (state.fetchingModels) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
     }
     val saved = (state.source as? AssistantSource.Ollama)?.takeIf { it.address == state.ollamaAddress.trim() }
     val models = state.ollamaModels.ifEmpty { listOfNotNull(saved?.model) }
     if (models.isNotEmpty()) ModelMenu(models, saved?.model, actions::ollamaModel)
-    saved?.let { targetSentence(it) }?.let { Note(it) }
+    val texts = texts()
+    saved?.let { targetSentence(texts, it) }?.let { Note(it) }
 }
 
 @Composable
@@ -180,11 +183,9 @@ private fun Accounts(
     state: AssistantState,
     actions: AssistantActions,
 ) {
-    Heading("Konten")
-    Note(
-        "Für welche Konten der Assistent Mails lesen darf. Er liest nur, wenn du in einem Gespräch " +
-            "„Zusammenfassen“ drückst.",
-    )
+    Heading(stringResource(R.string.accounts))
+    Note(stringResource(R.string.assistant_accounts_explained))
+    val texts = texts()
     val off = state.source == AssistantSource.Off
     state.accounts.forEach { account ->
         val since = state.consent[account.id]
@@ -194,7 +195,7 @@ private fun Accounts(
                 Text(
                     listOfNotNull(
                         account.address.takeIf { it != account.label },
-                        since?.let { "Eingeschaltet am ${langeZeit(it)}." },
+                        since?.let { texts.get(R.string.assistant_consent_since, langeZeit(texts, it)) },
                     ).joinToString("\n"),
                 )
             },
@@ -207,8 +208,8 @@ private fun Accounts(
                 ) { actions.consent(account.id, it) },
         )
     }
-    if (state.accounts.isEmpty()) Note("Noch kein Konto eingerichtet.")
-    if (off) Note("Erst eine Quelle wählen.")
+    if (state.accounts.isEmpty()) Note(stringResource(R.string.no_account_yet))
+    if (off) Note(stringResource(R.string.pick_source_first))
 }
 
 /** An Ollama often has many models: a menu, not a long list. The choice applies at once. */
@@ -229,8 +230,8 @@ private fun ModelMenu(
             chosen.orEmpty(),
             {},
             readOnly = true,
-            label = { Text("Modell") },
-            placeholder = { Text("Modell wählen") },
+            label = { Text(stringResource(R.string.model)) },
+            placeholder = { Text(stringResource(R.string.choose_model)) },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = open) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),

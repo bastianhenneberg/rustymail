@@ -18,6 +18,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -29,6 +30,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.R
 import de.rustymail.app.ui.LocalMailFont
 import de.rustymail.app.ui.forMail
 import de.rustymail.app.ui.zusatzfarben
@@ -106,7 +108,11 @@ private fun Blockansicht(
         is Block.ComposeImage -> {
             Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small) {
                 Text(
-                    "Bild" + if (block.old.isNotBlank()) ": ${block.old}" else "",
+                    if (block.old.isNotBlank()) {
+                        stringResource(R.string.image_with_name, block.old)
+                    } else {
+                        stringResource(R.string.image)
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),

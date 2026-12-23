@@ -2,6 +2,7 @@
 
 package de.rustymail.app.kern
 
+import de.rustymail.app.XmlTexts
 import de.rustymail.core.Event
 import de.rustymail.core.NewMessage
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -42,7 +43,7 @@ class PostmelderTest {
     private var konten = mapOf("k1" to "Privat")
     private val einstellung by lazy { Benachrichtigungen(File(ordner.root, "benachrichtigungen")) }
     private val melder by lazy {
-        Postmelder(einstellung, schirm, { vorn }) { id -> konten.takeIf { it.size > 1 }?.get(id) }
+        Postmelder(XmlTexts.GERMAN, einstellung, schirm, { vorn }) { id -> konten.takeIf { it.size > 1 }?.get(id) }
     }
 
     private fun neu(
@@ -141,7 +142,11 @@ class PostmelderTest {
     @Test
     fun sammelmeldung_nennt_drei_und_zaehlt_den_rest() {
         val (ueberschrift, text) =
-            Postmelder.meldung(null, listOf(neu("a"), neu("b", betreff = " "), neu("c"), neu("d"), neu("e")))
+            Postmelder.meldung(
+                XmlTexts.GERMAN,
+                null,
+                listOf(neu("a"), neu("b", betreff = " "), neu("c"), neu("d"), neu("e")),
+            )
         assertEquals("5 neue Nachrichten", ueberschrift)
         assertEquals(
             """
@@ -152,6 +157,15 @@ class PostmelderTest {
             """.trimIndent(),
             text,
         )
-        assertEquals("x@y · Privat", Postmelder.meldung("Privat", listOf(neu("a", von = "x@y"))).first)
+        assertEquals("x@y · Privat", Postmelder.meldung(XmlTexts.GERMAN, "Privat", listOf(neu("a", von = "x@y"))).first)
+    }
+
+    @Test
+    fun english_collected_notification() {
+        val (ueberschrift, text) =
+            Postmelder.meldung(XmlTexts.ENGLISH, null, listOf(neu("a"), neu("b", betreff = " "), neu("c"), neu("d")))
+        assertEquals("4 new messages", ueberschrift)
+        assertEquals("kunde@beispiel.de: (no subject)", text.lines()[1])
+        assertEquals("… and 1 more", text.lines().last())
     }
 }

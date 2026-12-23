@@ -2,10 +2,11 @@ package de.rustymail.app.einstellungen
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import de.rustymail.app.R
 import de.rustymail.app.kern.CLAUDE_MODELS
 import de.rustymail.app.kern.KernQuelle
-import de.rustymail.app.kern.alsMeldung
 import de.rustymail.app.kern.targetSentence
+import de.rustymail.app.ui.Texts
 import de.rustymail.core.AccountInfo
 import de.rustymail.core.AssistantException
 import de.rustymail.core.AssistantSource
@@ -60,6 +61,7 @@ data class Feedback(
 class AssistantViewModel(
     private val quelle: KernQuelle,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val texts: Texts,
     /** The core's sentence for an error (`assistantErrorText`); tests run without the core. */
     private val errorText: (AssistantException) -> String = ::assistantErrorText,
 ) : ViewModel() {
@@ -90,13 +92,15 @@ class AssistantViewModel(
     fun storeKey(key: String) =
         call { kern ->
             kern.assistantSetKey(key)
-            stateFlow.update { it.copy(keyStored = true, feedback = Feedback(true, "API-Schlüssel gespeichert.")) }
+            val feedback = Feedback(true, texts.get(R.string.api_key_saved))
+            stateFlow.update { it.copy(keyStored = true, feedback = feedback) }
         }
 
     fun removeKey() =
         call { kern ->
             kern.assistantDeleteKey()
-            stateFlow.update { it.copy(keyStored = false, feedback = Feedback(true, "API-Schlüssel entfernt.")) }
+            val feedback = Feedback(true, texts.get(R.string.api_key_removed))
+            stateFlow.update { it.copy(keyStored = false, feedback = feedback) }
         }
 
     /** While typing: the core's note on the address. Nothing goes out. */
@@ -123,7 +127,8 @@ class AssistantViewModel(
             stateFlow.update {
                 it.copy(
                     ollamaModels = models,
-                    feedback = if (models.isEmpty()) Feedback(false, "Dieses Ollama hat keine Modelle.") else null,
+                    feedback =
+                        if (models.isEmpty()) Feedback(false, texts.get(R.string.ollama_has_no_models)) else null,
                 )
             }
         }
@@ -151,7 +156,7 @@ class AssistantViewModel(
                 before &&
                     stateFlow.value.consent.values
                         .none { it != null }
-            stateFlow.update { it.copy(feedback = Feedback(true, savedSentence(saved, reset))) }
+            stateFlow.update { it.copy(feedback = Feedback(true, savedSentence(texts, saved, reset))) }
         }
 
     private suspend fun read(kern: CoreInterface) {
@@ -200,7 +205,7 @@ class AssistantViewModel(
             } catch (fehler: AssistantException) {
                 stateFlow.update { it.copy(feedback = Feedback(false, errorText(fehler))) }
             } catch (fehler: CoreException) {
-                stateFlow.update { it.copy(feedback = Feedback(false, fehler.alsMeldung())) }
+                stateFlow.update { it.copy(feedback = Feedback(false, texts.coreError(fehler))) }
             } finally {
                 after()
             }
@@ -210,9 +215,13 @@ class AssistantViewModel(
 
 /** What stands below after saving a source. */
 internal fun savedSentence(
+    texts: Texts,
     source: AssistantSource,
     reset: Boolean,
 ): String {
-    val sentence = targetSentence(source)?.let { "Gespeichert. $it" } ?: "Der Assistent ist aus."
-    return if (reset) "$sentence Die Konten sind wieder ausgeschaltet; schalte sie unten neu ein." else sentence
+    val sentence =
+        targetSentence(texts, source)?.let { texts.get(R.string.saved_sentence, it) }
+            ?: texts.get(R.string.assistant_is_off)
+    // Two whole sentences side by side, as before.
+    return if (reset) "$sentence ${texts.get(R.string.assistant_accounts_off_again)}" else sentence
 }

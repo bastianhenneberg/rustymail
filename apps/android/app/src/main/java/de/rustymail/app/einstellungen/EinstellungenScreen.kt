@@ -27,8 +27,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.R
 import de.rustymail.app.kern.Farbschema
 import de.rustymail.app.kern.MailFont
 import de.rustymail.app.kern.Modus
@@ -46,17 +48,17 @@ fun EinstellungenScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Einstellungen") },
+                title = { Text(stringResource(R.string.settings)) },
                 navigationIcon = {
                     IconButton(onClick = aktionen::zurueck) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Zurück")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
                     }
                 },
             )
         },
     ) { innen ->
         Column(Modifier.padding(innen).fillMaxSize().verticalScroll(rememberScrollState())) {
-            Ueberschrift("Konten")
+            Ueberschrift(stringResource(R.string.accounts))
             kernstand.konten.forEach { konto ->
                 ListItem(
                     headlineContent = { Text(konto.label) },
@@ -66,7 +68,7 @@ fun EinstellungenScreen(
                 )
             }
             ListItem(
-                headlineContent = { Text("Konto hinzufügen") },
+                headlineContent = { Text(stringResource(R.string.add_account)) },
                 leadingContent = { Icon(Icons.Filled.Add, contentDescription = null) },
                 modifier =
                     Modifier
@@ -74,8 +76,8 @@ fun EinstellungenScreen(
             )
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             ListItem(
-                headlineContent = { Text("Assistent") },
-                supportingContent = { Text("Gespräche zusammenfassen mit Claude oder Ollama") },
+                headlineContent = { Text(stringResource(R.string.assistant)) },
+                supportingContent = { Text(stringResource(R.string.assistant_settings_hint)) },
                 trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
                 modifier = Modifier.selectable(selected = false, role = Role.Button, onClick = aktionen::assistant),
             )
@@ -86,8 +88,11 @@ fun EinstellungenScreen(
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Bilderfreigaben(kernstand.bilderfreigaben, aktionen::bilderfreigabeEntfernen)
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            Ueberschrift("Über RustyMail")
-            ListItem(headlineContent = { Text("Version") }, supportingContent = { Text(version) })
+            Ueberschrift(stringResource(R.string.about_rustymail))
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.version)) },
+                supportingContent = { Text(version) },
+            )
         }
     }
 }
@@ -98,37 +103,47 @@ private fun Aussehenwahl(
     aussehen: Aussehen,
     aktionen: EinstellungenAktionen,
 ) {
-    Ueberschrift("Darstellung")
+    Ueberschrift(stringResource(R.string.appearance))
     Auswahl(
-        listOf(Modus.SYSTEM to "Wie das System", Modus.HELL to "Hell", Modus.DUNKEL to "Dunkel"),
+        listOf(
+            Modus.SYSTEM to stringResource(R.string.appearance_system),
+            Modus.HELL to stringResource(R.string.appearance_light),
+            Modus.DUNKEL to stringResource(R.string.appearance_dark),
+        ),
         aussehen.modus,
         aktionen::darstellung,
     )
-    Ueberschrift("Farbschema")
+    Ueberschrift(stringResource(R.string.color_scheme))
     Auswahl(
-        listOf(Farbschema.STANDARD to "Standard", Farbschema.BIENENSTOCK to "Bienenstock"),
+        listOf(
+            Farbschema.STANDARD to stringResource(R.string.color_scheme_standard),
+            Farbschema.BIENENSTOCK to stringResource(R.string.color_scheme_beehive),
+        ),
         aussehen.farbschema,
         aktionen::farbschema,
     )
     HorizontalDivider(Modifier.padding(vertical = 8.dp))
-    Ueberschrift("Gespräche")
+    Ueberschrift(stringResource(R.string.conversations))
     Auswahl(
         listOf(
-            ReadingOrder.OLDEST_FIRST to "Älteste Nachricht oben",
-            ReadingOrder.NEWEST_FIRST to "Neueste Nachricht oben",
+            ReadingOrder.OLDEST_FIRST to stringResource(R.string.oldest_message_on_top),
+            ReadingOrder.NEWEST_FIRST to stringResource(R.string.newest_message_on_top),
         ),
         aussehen.readingOrder,
         aktionen::readingOrder,
     )
-    Ueberschrift("Schrift in Mails")
+    Ueberschrift(stringResource(R.string.mail_font))
     Text(
-        "Für Mails, die keine Schrift nennen. Thunderbird zeigt sie serifenlos.",
+        stringResource(R.string.mail_font_hint),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 16.dp),
     )
     Auswahl(
-        listOf(MailFont.SANS_SERIF to "Serifenlos", MailFont.SERIF to "Mit Serifen"),
+        listOf(
+            MailFont.SANS_SERIF to stringResource(R.string.font_sans),
+            MailFont.SERIF to stringResource(R.string.font_serif),
+        ),
         aussehen.mailFont,
         aktionen::mailFont,
     )
@@ -160,11 +175,11 @@ private fun Benachrichtigungen(
     meldestand: Meldestand,
     aktionen: EinstellungenAktionen,
 ) {
-    Ueberschrift("Benachrichtigungen")
+    Ueberschrift(stringResource(R.string.notifications))
     ListItem(
-        headlineContent = { Text("Bei neuer Post") },
+        headlineContent = { Text(stringResource(R.string.on_new_mail)) },
         supportingContent = {
-            Text("Wenn die App nicht vorn ist: Absender und Betreff neuer Mails im Eingang.")
+            Text(stringResource(R.string.on_new_mail_explained))
         },
         trailingContent = { Switch(checked = meldestand.an, onCheckedChange = null) },
         modifier =
@@ -174,8 +189,8 @@ private fun Benachrichtigungen(
     )
     if (meldestand.an && !meldestand.erlaubt) {
         ListItem(
-            headlineContent = { Text("Android erlaubt RustyMail keine Benachrichtigungen.") },
-            trailingContent = { TextButton(onClick = aktionen::erlauben) { Text("Erlauben") } },
+            headlineContent = { Text(stringResource(R.string.notifications_not_allowed)) },
+            trailingContent = { TextButton(onClick = aktionen::erlauben) { Text(stringResource(R.string.allow)) } },
         )
     }
 }
@@ -185,22 +200,22 @@ private fun Bilderfreigaben(
     absender: List<String>,
     entfernen: (String) -> Unit,
 ) {
-    Ueberschrift("Bilder automatisch laden")
+    Ueberschrift(stringResource(R.string.load_images_automatically))
     absender.forEach { adresse ->
         ListItem(
             headlineContent = { Text(adresse) },
             trailingContent = {
                 IconButton(onClick = { entfernen(adresse) }) {
-                    Icon(Icons.Filled.Delete, contentDescription = "$adresse entfernen")
+                    Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.remove_item, adresse))
                 }
             },
         )
     }
     Text(
         if (absender.isEmpty()) {
-            "Noch kein Absender. In einer Mail mit gesperrten Bildern: „Immer von … laden“."
+            stringResource(R.string.no_approved_sender)
         } else {
-            "Diese Absender erfahren, wann du ihre Mails öffnest."
+            stringResource(R.string.approved_senders_learn)
         },
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -1,5 +1,6 @@
 package de.rustymail.app.aktualisierung
 
+import de.rustymail.app.XmlTexts
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -33,7 +34,7 @@ class ApkLadenTest {
     private val antworten = mutableMapOf<String, Antwort>()
     private val ordner by lazy { File(ablage.root, "aktualisierung") }
     private val laden by lazy {
-        ApkLaden(ordner, io, { _, bytes -> reserviert(bytes) }) { adresse ->
+        ApkLaden(ordner, io, { _, bytes -> reserviert(bytes) }, XmlTexts.GERMAN) { adresse ->
             gefragt += adresse.toString()
             antworten[adresse.toString()] ?: throw UnknownHostException(adresse.host)
         }
