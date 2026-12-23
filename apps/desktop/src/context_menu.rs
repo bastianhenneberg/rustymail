@@ -267,13 +267,21 @@ fn build_menu(
     };
     let menu = menu
         .min_w(px(220.0))
-        .item(reply("Antworten", Symbol::Reply, ComposeKind::Reply))
         .item(reply(
-            "Allen antworten",
+            mail_texts::reply(),
+            Symbol::Reply,
+            ComposeKind::Reply,
+        ))
+        .item(reply(
+            mail_texts::reply_all(),
             Symbol::ReplyAll,
             ComposeKind::ReplyAll,
         ))
-        .item(reply("Weiterleiten", Symbol::Forward, ComposeKind::Forward))
+        .item(reply(
+            mail_texts::forward(),
+            Symbol::Forward,
+            ComposeKind::Forward,
+        ))
         .separator();
 
     let seen = state.unread;
@@ -283,9 +291,9 @@ fn build_menu(
             let target = target.clone();
             entry(
                 if seen {
-                    "Als gelesen markieren"
+                    mail_texts::mark_read()
                 } else {
-                    "Als ungelesen markieren"
+                    mail_texts::mark_unread()
                 },
                 if seen { Symbol::MailOpen } else { Symbol::Mail },
                 &mailbox,
@@ -296,9 +304,9 @@ fn build_menu(
             let target = target.clone();
             entry(
                 if flagged {
-                    "Markieren"
+                    mail_texts::flag()
                 } else {
-                    "Markierung entfernen"
+                    mail_texts::unflag()
                 },
                 if flagged {
                     Symbol::Star
@@ -318,7 +326,7 @@ fn build_menu(
     let menu = menu
         .submenu_with_icon(
             Some(Symbol::AlarmClock.into()),
-            "Schlummern",
+            mail_texts::snooze(),
             window,
             cx,
             snooze,
@@ -333,7 +341,7 @@ fn build_menu(
         .disabled(!existing)
     };
     let menu = menu.item(clear_away(
-        "Archivieren",
+        mail_texts::archive(),
         Symbol::Archive,
         FolderRole::Archive,
         state.archive.is_some(),
@@ -341,7 +349,7 @@ fn build_menu(
 
     let menu = if state.filing_places.is_empty() {
         menu.item(
-            PopupMenuItem::new("Verschieben nach")
+            PopupMenuItem::new(mail_texts::move_to())
                 .icon(Symbol::Folder)
                 .disabled(true),
         )
@@ -350,7 +358,7 @@ fn build_menu(
             (mailbox.clone(), target.clone(), state.filing_places.clone());
         menu.submenu_with_icon(
             Some(Symbol::Folder.into()),
-            "Verschieben nach",
+            mail_texts::move_to(),
             window,
             cx,
             move |menu, _window, _cx| move_entries(menu, &mailbox, &target, &places),
@@ -361,7 +369,7 @@ fn build_menu(
         let target = target.clone();
         let spam = state.spam.clone();
         entry(
-            "Als Spam verschieben",
+            mail_texts::move_to_spam(),
             Symbol::OctagonAlert,
             &mailbox,
             move |this, window, cx| {
@@ -375,7 +383,7 @@ fn build_menu(
 
     menu.item(
         clear_away(
-            "Löschen",
+            mail_texts::delete(),
             Symbol::Trash,
             FolderRole::Trash,
             state.trash.is_some(),

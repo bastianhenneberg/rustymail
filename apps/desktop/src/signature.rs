@@ -59,7 +59,7 @@ impl SignatureForm {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Mailbox>) -> Self {
         let editor = cx.new(|cx| {
             ComposeField::new(ComposeDocument::default(), Vec::new(), false, window, cx)
-                .placeholder("Viele Grüße …")
+                .placeholder(mail_texts::signature_text_placeholder())
         });
         cx.subscribe(&editor, |this, _, event, cx| {
             if let ComposeEvent::Hint(hint) = event {
@@ -72,8 +72,7 @@ impl SignatureForm {
             kind: SignatureKind::Text,
             editor,
             source_text: cx.new(|cx| {
-                TextareaState::new(window, cx)
-                    .placeholder("<table>…</table> — HTML der Signatur hier einfügen")
+                TextareaState::new(window, cx).placeholder(mail_texts::signature_html_placeholder())
             }),
             source_text_open: false,
             formatted: true,
@@ -340,7 +339,7 @@ impl Mailbox {
                     div()
                         .text_sm()
                         .text_color(gpui_kit::rgb(0x5c626c))
-                        .child("Wird gezeichnet …"),
+                        .child(mail_texts::drawing_ellipsis()),
                 )
                 .into_any_element();
         };
@@ -394,26 +393,34 @@ impl Mailbox {
         };
         let mut block = v_flex()
             .gap_1()
-            .child(quiet("Neue Mails schreiben", cx))
+            .child(quiet(mail_texts::write_new_mails(), cx))
             .child(
                 h_flex()
                     .gap_1()
                     .child(compose_format(
                         "schreibweise-formatiert",
-                        "Formatiert",
+                        mail_texts::formatted(),
                         true,
                     ))
-                    .child(compose_format("schreibweise-text", "Nur Text", false)),
+                    .child(compose_format(
+                        "schreibweise-text",
+                        mail_texts::plain_text(),
+                        false,
+                    )),
             )
             .child(div().h(px(6.0)))
-            .child(quiet("Signatur (steht unter jeder neuen Mail)", cx))
+            .child(quiet(mail_texts::signature_under_every_mail(), cx))
             .child(
                 h_flex()
                     .gap_1()
-                    .child(kind_button("signatur-text", "Text", SignatureKind::Text))
+                    .child(kind_button(
+                        "signatur-text",
+                        mail_texts::text(),
+                        SignatureKind::Text,
+                    ))
                     .child(kind_button(
                         "signatur-html",
-                        "Formatiert",
+                        mail_texts::formatted(),
                         SignatureKind::Html,
                     )),
             );
@@ -461,10 +468,10 @@ impl Mailbox {
                     .flex_wrap()
                     .when(stored, |bar| {
                         bar.child(
-                            Button::new("signatur-speichern")
+                            Button::new("signatur-speichern") // i18n: keep — element id
                                 .small()
                                 .primary()
-                                .label("Signatur speichern")
+                                .label(mail_texts::save_signature())
                                 .disabled(form.running)
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.signature_action(Action::Save, window, cx)
@@ -472,28 +479,32 @@ impl Mailbox {
                         )
                     })
                     .child(
-                        button("signatur-einfuegen", "HTML einfügen …".into()).on_click(
-                            cx.listener(|this, _, window, cx| {
-                                let form = &mut this.signature_form;
-                                form.source_text_open = !form.source_text_open;
-                                if form.source_text_open {
-                                    form.source_text
-                                        .update(cx, |field, cx| field.focus(window, cx));
-                                }
-                                cx.notify();
-                            }),
-                        ),
+                        button(
+                            "signatur-einfuegen",
+                            mail_texts::insert_html_ellipsis().into(),
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let form = &mut this.signature_form;
+                            form.source_text_open = !form.source_text_open;
+                            if form.source_text_open {
+                                form.source_text
+                                    .update(cx, |field, cx| field.focus(window, cx));
+                            }
+                            cx.notify();
+                        })),
                     )
                     .child(
-                        button("signatur-datei", "Aus Datei laden …".into()).on_click(cx.listener(
-                            |this, _, window, cx| this.choose_signature_file(window, cx),
-                        )),
+                        button("signatur-datei", mail_texts::load_from_file().into()).on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.choose_signature_file(window, cx)
+                            }),
+                        ),
                     )
                     .when(foreign > 0, |bar| {
                         bar.child(
                             button(
                                 "signatur-bilder-holen",
-                                format!("Bilder übernehmen ({foreign})"),
+                                mail_texts::take_over_images(foreign as u64),
                             )
                             .disabled(!stored || form.running)
                             .on_click(cx.listener(
@@ -506,38 +517,29 @@ impl Mailbox {
             );
         if form.source_text_open {
             block = block
-                .child(quiet(
-                    "HTML aus Outlook, einem Generator oder vom Webdesigner. Skripte, \
-                     Formulare und fremdes CSS entfernt RustyMail; danach steht es oben \
-                     im Editor und lässt sich weiter bearbeiten.",
-                    cx,
-                ))
+                .child(quiet(mail_texts::signature_html_source_hint(), cx))
                 .child(Textarea::new(&form.source_text).h(px(120.0)))
-                .child(h_flex().gap_1().child(
-                    button("signatur-quelltext-ok", "Einsetzen".into()).on_click(cx.listener(
-                        |this, _, window, cx| {
+                .child(
+                    h_flex().gap_1().child(
+                        button(
+                            "signatur-quelltext-ok",
+                            mail_texts::insert_into_editor().into(),
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
                             let html = this.signature_form.source_text.read(cx).value().to_string();
                             this.signature_action(Action::Insert(html), window, cx)
-                        },
-                    )),
-                ));
+                        })),
+                    ),
+                );
         }
         if preserved > 0 {
             block = block.child(quiet(
-                format!(
-                    "{preserved} Teil(e) mit Tabellen oder Layout bleiben genau so erhalten, \
-                     wie sie eingesetzt wurden (gestrichelt umrandet). Der Editor ändert \
-                     sie nicht; markieren und löschen entfernt sie als Ganzes."
-                ),
+                mail_texts::signature_preserved_parts(preserved as u64),
                 cx,
             ));
         }
         if foreign > 0 {
-            block = block.child(quiet(
-                "Diese Signatur lädt Bilder von einem fremden Server. Viele Empfänger \
-                 blockieren das — „Bilder übernehmen“ holt sie einmal und bettet sie ein.",
-                cx,
-            ));
+            block = block.child(quiet(mail_texts::signature_foreign_images(), cx));
         }
         for hint in &form.hints {
             block = block.child(quiet(hint.clone(), cx));
@@ -550,10 +552,7 @@ impl Mailbox {
                 .is_some_and(|signature| signature.html.is_some())
         {
             block = block
-                .child(quiet(
-                    "So sieht sie beim Empfänger aus (gespeicherter Stand):",
-                    cx,
-                ))
+                .child(quiet(mail_texts::signature_preview_heading(), cx))
                 .child(self.signature_preview(id, cx));
         }
         block.into_any_element()
@@ -565,7 +564,7 @@ impl Mailbox {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("HTML laden".into()),
+            prompt: Some(mail_texts::load_html().into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = selection.await else {
@@ -583,11 +582,11 @@ impl Mailbox {
                     match std::fs::metadata(&path) {
                         // The core rejects large signatures anyway.
                         Ok(data) if data.len() > 8 * 1024 * 1024 => {
-                            Err(format!("„{name}“ ist zu groß für eine Signatur."))
+                            Err(mail_texts::too_big_for_signature(&name))
                         }
                         _ => std::fs::read(&path)
                             .map(|content| String::from_utf8_lossy(&content).into_owned())
-                            .map_err(|f| format!("„{name}“: {f}")),
+                            .map_err(|f| mail_texts::file_reason(&name, f)),
                     }
                 })
                 .await;
@@ -714,20 +713,30 @@ impl Mailbox {
         let header = h_flex()
             .gap_2()
             .items_center()
-            .child(quiet(if on { "Signatur" } else { "Ohne Signatur" }, cx).text_xs())
             .child(
-                Button::new("signatur-mit")
+                quiet(
+                    if on {
+                        mail_texts::signature()
+                    } else {
+                        mail_texts::without_signature()
+                    },
+                    cx,
+                )
+                .text_xs(),
+            )
+            .child(
+                Button::new("signatur-mit") // i18n: keep — element id
                     .ghost()
                     .xsmall()
                     .label(if on {
-                        "Weglassen"
+                        mail_texts::leave_out()
                     } else {
-                        "Signatur einfügen"
+                        mail_texts::insert_signature()
                     })
                     .tooltip(if on {
-                        "Diese Mail ohne Signatur senden"
+                        mail_texts::send_without_signature()
                     } else {
-                        "Die Signatur des Kontos mitsenden"
+                        mail_texts::send_with_account_signature()
                     })
                     .on_click(toggle),
             );

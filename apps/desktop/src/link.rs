@@ -54,14 +54,12 @@ impl Warning {
     fn text(&self) -> String {
         match self {
             Warning::ForeignDomain { named, target } => {
-                format!("Der Text des Verweises nennt „{named}“, er führt aber zu „{target}“.")
+                mail_texts::link_names_other_domain(named, target)
             }
-            Warning::LocalPart { username, target } => format!(
-                "Vor dem Ziel steht „{username}@“ — das ist nur ein Benutzername. Der Verweis führt zu „{target}“."
-            ),
-            Warning::Idn { host } => format!(
-                "Der Rechnername enthält Sonderzeichen; in ASCII heisst er „{host}“. Buchstaben aus anderen Schriften können wie lateinische aussehen."
-            ),
+            Warning::LocalPart { username, target } => {
+                mail_texts::link_has_user_part(username, target)
+            }
+            Warning::Idn { host } => mail_texts::link_idn_host(host),
         }
     }
 }
@@ -303,9 +301,9 @@ pub(crate) fn draw_prompt(question: &Prompt, cx: &mut Context<Mailbox>) -> AnyEl
                 .items_center()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(Icon::new(Symbol::ExternalLink).small())
-                .child("Verweis öffnen?"),
+                .child(mail_texts::open_link_question()),
         )
-        .child(div().text_sm().child("Dieser Verweis führt zu:"))
+        .child(div().text_sm().child(mail_texts::link_leads_to()))
         .child(row.min_w_0())
         .children(warnings)
         .child(
@@ -313,20 +311,20 @@ pub(crate) fn draw_prompt(question: &Prompt, cx: &mut Context<Mailbox>) -> AnyEl
                 .gap_2()
                 .justify_end()
                 .child(
-                    Button::new("verweis-abbrechen")
+                    Button::new("verweis-abbrechen") // i18n: keep — element id
                         .ghost()
                         .small()
-                        .label("Abbrechen")
+                        .label(mail_texts::cancel())
                         .on_click(cx.listener(|this, _, _window, cx| {
                             this.link_question = None;
                             cx.notify();
                         })),
                 )
                 .child(
-                    Button::new("verweis-kopieren")
+                    Button::new("verweis-kopieren") // i18n: keep — element id
                         .outline()
                         .small()
-                        .label("Adresse kopieren")
+                        .label(mail_texts::copy_address())
                         .on_click(cx.listener(move |this, _, _window, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(copy_target.clone()));
                             this.link_question = None;
@@ -334,11 +332,11 @@ pub(crate) fn draw_prompt(question: &Prompt, cx: &mut Context<Mailbox>) -> AnyEl
                         })),
                 )
                 .child(
-                    Button::new("verweis-oeffnen")
+                    Button::new("verweis-oeffnen") // i18n: keep — element id
                         .when(warned, |button| button.danger())
                         .when(!warned, |button| button.primary())
                         .small()
-                        .label("Im Browser öffnen")
+                        .label(mail_texts::open_in_browser())
                         .on_click(cx.listener(move |this, _, _window, cx| {
                             cx.open_url(&target);
                             this.link_question = None;

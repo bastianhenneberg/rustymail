@@ -38,12 +38,26 @@ pub(crate) enum Section {
 impl Section {
     /// The sections that apply to the whole program, in the order of the
     /// navigation.
-    const GENERAL: [(Section, Symbol, &'static str); 4] = [
-        (Section::Appearance, Symbol::Palette, "Darstellung"),
-        (Section::Reading, Symbol::BookOpen, "Lesen"),
-        (Section::Notifications, Symbol::Bell, "Benachrichtigungen"),
-        (Section::Assistant, Symbol::Sparkles, "Assistent"),
-    ];
+    fn general() -> [(Section, Symbol, &'static str); 4] {
+        [
+            (
+                Section::Appearance,
+                Symbol::Palette,
+                mail_texts::appearance(),
+            ),
+            (Section::Reading, Symbol::BookOpen, mail_texts::reading()),
+            (
+                Section::Notifications,
+                Symbol::Bell,
+                mail_texts::notifications(),
+            ),
+            (
+                Section::Assistant,
+                Symbol::Sparkles,
+                mail_texts::assistant(),
+            ),
+        ]
+    }
 }
 
 /// How an account is doing, in words and as a tone for the dot in front.
@@ -57,11 +71,11 @@ enum Tone {
 
 fn account_state(health: &Health) -> (&'static str, Tone) {
     match health {
-        Health::Good => ("Verbunden", Tone::Good),
-        Health::Degraded { .. } => ("Verbindung wacklig", Tone::Warning),
-        Health::Broken { .. } => ("Gestört", Tone::Error),
-        Health::LoginRequired { .. } => ("Anmeldung nötig", Tone::Error),
-        Health::Unknown => ("Noch nicht geprüft", Tone::Quiet),
+        Health::Good => (mail_texts::account_connected(), Tone::Good),
+        Health::Degraded { .. } => (mail_texts::account_shaky(), Tone::Warning),
+        Health::Broken { .. } => (mail_texts::account_broken(), Tone::Error),
+        Health::LoginRequired { .. } => (mail_texts::account_login_needed(), Tone::Error),
+        Health::Unknown => (mail_texts::account_not_checked(), Tone::Quiet),
     }
 }
 
@@ -244,7 +258,7 @@ impl Mailbox {
                             .id(SharedString::from(format!(
                                 "einstellungen-seite-{:?}-{}",
                                 settings.section,
-                                settings.account_id.as_deref().unwrap_or("neu")
+                                settings.account_id.as_deref().unwrap_or("neu") // i18n: keep — element id
                             )))
                             .flex_1()
                             .overflow_y_scroll()
@@ -270,7 +284,9 @@ impl Mailbox {
                 .child(text)
         };
 
-        let mut accounts = v_flex().gap_px().child(group_header("Konten", cx));
+        let mut accounts = v_flex()
+            .gap_px()
+            .child(group_header(mail_texts::accounts(), cx));
         for (index, account) in self.accounts.iter().enumerate() {
             let chosen = to_account && settings.account_id.as_deref() == Some(account.id.as_str());
             let (_, tone) = account_state(&account.health);
@@ -298,9 +314,9 @@ impl Mailbox {
         }
         accounts = accounts.child(
             self.page_row(
-                ElementId::from("konto-neu"),
+                ElementId::from("konto-neu"), // i18n: keep — element id
                 Symbol::Plus,
-                "Konto hinzufügen".to_owned(),
+                mail_texts::add_account().to_owned(),
                 0,
                 to_account && settings.account_id.is_none(),
                 cx,
@@ -310,11 +326,13 @@ impl Mailbox {
             ),
         );
 
-        let mut general = v_flex().gap_px().child(group_header("Allgemein", cx));
-        for (section, symbol, name) in Section::GENERAL {
+        let mut general = v_flex()
+            .gap_px()
+            .child(group_header(mail_texts::settings_general(), cx));
+        for (section, symbol, name) in Section::general() {
             general = general.child(
                 self.page_row(
-                    ElementId::from(SharedString::from(format!("bereich-{name}"))),
+                    ElementId::from(SharedString::from(format!("bereich-{section:?}"))),
                     symbol,
                     name.to_owned(),
                     0,
@@ -341,11 +359,11 @@ impl Mailbox {
             .text_color(theme.sidebar_foreground)
             .child(
                 div().p_3().child(
-                    Button::new("zur-post")
+                    Button::new("zur-post") // i18n: keep — element id
                         .outline()
                         .w_full()
                         .icon(Symbol::ArrowLeft)
-                        .label("Zurück zur Post")
+                        .label(mail_texts::back_to_mail())
                         .on_click(cx.listener(|this, _, _window, cx| this.close_settings(cx))),
                 ),
             )
@@ -396,12 +414,16 @@ impl Mailbox {
                 )
             }
             None => page_header(
-                if new { "Konto hinzufügen" } else { "Konto" },
+                if new {
+                    mail_texts::add_account()
+                } else {
+                    mail_texts::account()
+                },
                 subline(
                     if new {
-                        "Ein Postfach auf diesem Gerät einrichten."
+                        mail_texts::set_up_mailbox_here()
                     } else {
-                        "Wird geladen …"
+                        mail_texts::loading_ellipsis()
                     },
                     cx,
                 ),
@@ -412,8 +434,8 @@ impl Mailbox {
         let protocol_choice = self.choice(
             "protokoll",
             &[
-                (MailProtocol::Imap, "IMAP + SMTP"),
-                (MailProtocol::Jmap, "JMAP"),
+                (MailProtocol::Imap, "IMAP + SMTP"), // i18n: keep — protocol names
+                (MailProtocol::Jmap, "JMAP"),        // i18n: keep — protocol name
             ],
             settings.protocol,
             cx,
@@ -421,7 +443,7 @@ impl Mailbox {
         );
         let tls_choice = self.choice(
             "verschluesselung",
-            &[(TlsMode::Tls, "TLS"), (TlsMode::Starttls, "STARTTLS")],
+            &[(TlsMode::Tls, "TLS"), (TlsMode::Starttls, "STARTTLS")], // i18n: keep — protocol names
             settings.tls_mode,
             cx,
             |this, tls_mode, window, cx| this.choose_tls_mode(tls_mode, window, cx),
@@ -432,14 +454,11 @@ impl Mailbox {
             page = page.child(
                 group(
                     if new {
-                        "Im Browser anmelden"
+                        mail_texts::log_in_in_browser()
                     } else {
-                        "Anmeldung"
+                        mail_texts::login()
                     },
-                    (!new).then_some(
-                        "Server und Zugang legt der Anbieter fest; ein Passwort gibt es für \
-                         dieses Konto nicht.",
-                    ),
+                    (!new).then_some(mail_texts::provider_sets_server()),
                     cx,
                 )
                 .child(block),
@@ -447,82 +466,90 @@ impl Mailbox {
         }
 
         page = page.child(
-            group("Absender", Some("So erscheinst du bei den Empfängern."), cx)
-                .child(field(
-                    "Absendername (steht im „Von“)",
-                    &fields.sender_name,
-                    cx,
-                ))
-                .child(field("E-Mail-Adresse", &fields.address, cx))
-                .child(field(
-                    "Bezeichnung (nur für dich, in der Seitenleiste)",
-                    &fields.label,
-                    cx,
-                )),
+            group(
+                mail_texts::sender_group(),
+                Some(mail_texts::sender_group_hint()),
+                cx,
+            )
+            .child(field(
+                mail_texts::sender_name_field(),
+                &fields.sender_name,
+                cx,
+            ))
+            .child(field(
+                mail_texts::email_address_field(),
+                &fields.address,
+                cx,
+            ))
+            .child(field(mail_texts::account_label_field(), &fields.label, cx)),
         );
 
         // For an account logged in through the browser, server and access
         // belong to the provider; there would only be something to break here.
         if settings.provider.is_none() {
             let mut server = group(
-                "Server und Anmeldung",
+                mail_texts::server_and_login(),
                 Some(if jmap {
-                    "Verschlüsselung: HTTPS. Ohne Verschlüsselung meldet sich RustyMail nirgends an."
+                    mail_texts::jmap_encryption_hint()
                 } else {
-                    "Ohne Verschlüsselung meldet sich RustyMail nirgends an."
+                    mail_texts::no_login_without_encryption()
                 }),
                 cx,
             )
-            .child(labelled("Protokoll", protocol_choice, cx))
+            .child(labelled(mail_texts::protocol(), protocol_choice, cx))
             .child(
                 h_flex()
                     .gap_3()
                     .items_end()
                     .child(field(
-                        if jmap { "JMAP-Server" } else { "IMAP-Server" },
+                        if jmap {
+                            mail_texts::jmap_server()
+                        } else {
+                            mail_texts::imap_server()
+                        },
                         &fields.host,
                         cx,
                     ))
                     .child(div().w(px(150.0)).flex_shrink_0().child(field(
-                        format!("Port (leer = {})", Form::default_port(settings.protocol)),
+                        mail_texts::port_empty_means(Form::default_port(settings.protocol)),
                         &fields.port,
                         cx,
                     ))),
             )
             .when(!jmap, |server| {
-                server.child(labelled("Verschlüsselung beim Lesen", tls_choice, cx))
+                server.child(labelled(
+                    mail_texts::encryption_for_reading(),
+                    tls_choice,
+                    cx,
+                ))
             })
             .when(jmap, |server| {
                 server.child(field(
-                    "Sitzungsadresse (leer = https://Server)",
+                    mail_texts::session_address_field(),
                     &fields.jmap_session,
                     cx,
                 ))
             })
-            .child(field("Benutzername (leer = Adresse)", &fields.username, cx))
+            .child(field(mail_texts::username_field(), &fields.username, cx))
             .child(field(
                 if new {
-                    "Passwort"
+                    mail_texts::password()
                 } else {
-                    "Neues Passwort (leer = unverändert)"
+                    mail_texts::new_password_field()
                 },
                 &fields.password,
                 cx,
             ));
             if settings.auth_method == AuthMethod::XOauth2 {
-                server = server.child(quiet(
-                    "Dieses Konto meldet sich mit XOAUTH2 an. Das Passwortfeld nimmt dann ein \
-                     Zugriffstoken.",
-                    cx,
-                ));
+                server = server.child(quiet(mail_texts::xoauth2_hint(), cx));
             }
             page = page.child(server);
 
             if !jmap {
                 page = page.child(
                     group(
-                        "Postausgang (SMTP)",
-                        Some("465 mit TLS, 587 mit STARTTLS."),
+                        mail_texts::outgoing_smtp(),
+                        Some(mail_texts::smtp_ports_hint()),
                         cx,
                     )
                     .child(
@@ -530,12 +557,12 @@ impl Mailbox {
                             .gap_3()
                             .items_end()
                             .child(field(
-                                "SMTP-Server (leer = wie IMAP)",
+                                mail_texts::smtp_server_field(),
                                 &fields.smtp_host,
                                 cx,
                             ))
                             .child(div().w(px(150.0)).flex_shrink_0().child(field(
-                                "Port (leer = 465)",
+                                mail_texts::port_empty_means(465),
                                 &fields.smtp_port,
                                 cx,
                             ))),
@@ -544,38 +571,36 @@ impl Mailbox {
             }
         }
 
-        page = page.child(group("Schreiben und Signatur", None, cx).child(signature_block));
+        page =
+            page.child(group(mail_texts::writing_and_signature(), None, cx).child(signature_block));
 
         // Remove, with a confirmation prompt
         if let Some(account_id) = settings.account_id.clone() {
             let mut danger = group(
-                "Konto entfernen",
-                Some(
-                    "Löscht die Kopie auf diesem Rechner und das gespeicherte Passwort. Das \
-                     Postfach auf dem Server bleibt, wie es ist.",
-                ),
+                mail_texts::remove_account(),
+                Some(mail_texts::remove_account_explanation()),
                 cx,
             );
             if settings.remove_question {
                 danger = danger
-                    .child(div().text_sm().child("Wirklich entfernen?"))
+                    .child(div().text_sm().child(mail_texts::really_remove()))
                     .child(
                         h_flex()
                             .gap_2()
                             .child(
-                                Button::new("entfernen-ja")
+                                Button::new("entfernen-ja") // i18n: keep — element id
                                     .danger()
                                     .small()
-                                    .label("Ja, entfernen")
+                                    .label(mail_texts::yes_remove())
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.remove(account_id.clone(), window, cx)
                                     })),
                             )
                             .child(
-                                Button::new("entfernen-nein")
+                                Button::new("entfernen-nein") // i18n: keep — element id
                                     .ghost()
                                     .small()
-                                    .label("Abbrechen")
+                                    .label(mail_texts::cancel())
                                     .on_click(cx.listener(|this, _, _window, cx| {
                                         if let Some(settings) = this.settings.as_mut() {
                                             settings.remove_question = false;
@@ -587,10 +612,10 @@ impl Mailbox {
             } else {
                 danger = danger.child(
                     h_flex().child(
-                        Button::new("entfernen")
+                        Button::new("entfernen") // i18n: keep — element id
                             .danger()
                             .small()
-                            .label("Konto entfernen …")
+                            .label(mail_texts::remove_account_ellipsis())
                             .on_click(cx.listener(|this, _, _window, cx| {
                                 if let Some(settings) = this.settings.as_mut() {
                                     settings.remove_question = true;
@@ -614,9 +639,9 @@ impl Mailbox {
                     .text_color(theme.success)
                     .child(Icon::new(Symbol::CircleCheck).small())
                     .child(if jmap {
-                        "Anmeldung klappt."
+                        mail_texts::login_works_desktop()
                     } else {
-                        "Anmeldung klappt — Posteingang und Postausgang."
+                        mail_texts::login_works_both()
                     })
                     .into_any_element(),
             ),
@@ -652,21 +677,25 @@ impl Mailbox {
             .border_color(theme.border)
             .bg(theme.background)
             .child(
-                Button::new("einst-speichern")
+                Button::new("einst-speichern") // i18n: keep — element id
                     .primary()
                     .small()
                     .loading(settings.running)
                     .disabled(blocked)
-                    .label(if new { "Konto anlegen" } else { "Speichern" })
+                    .label(if new {
+                        mail_texts::create_account()
+                    } else {
+                        mail_texts::save()
+                    })
                     .on_click(cx.listener(|this, _, window, cx| this.save_settings(window, cx))),
             )
             .child(
-                Button::new("einst-pruefen")
+                Button::new("einst-pruefen") // i18n: keep — element id
                     .outline()
                     .small()
                     .loading(settings.check_running)
                     .disabled(blocked || settings.check_running)
-                    .label("Verbindung prüfen")
+                    .label(mail_texts::check_connection())
                     .on_click(cx.listener(|this, _, window, cx| this.check_settings(window, cx))),
             )
             .child(
@@ -685,16 +714,23 @@ impl Mailbox {
     }
 
     fn page_appearance(&self, cx: &mut Context<Self>) -> AnyElement {
+        let language = self.choice(
+            "language",
+            &crate::language_choice::LanguageChoice::all(),
+            self.language_choice,
+            cx,
+            |this, choice, window, cx| this.choose_language(choice, window, cx),
+        );
         let light_dark = self.choice(
             "darstellung",
-            &ColorMode::ALL,
+            &ColorMode::all(),
             self.color_mode,
             cx,
             |this, mode, window, cx| this.choose_color_mode(mode, window, cx),
         );
         let color_scheme = self.choice(
             "farbschema",
-            &ColorScheme::ALL,
+            &ColorScheme::all(),
             self.color_scheme,
             cx,
             |this, schema, window, cx| this.choose_color_scheme(schema, window, cx),
@@ -702,8 +738,8 @@ impl Mailbox {
         let family = self.choice(
             "mailschrift",
             &[
-                (mail_html::GenericFamily::SansSerif, "Serifenlos"),
-                (mail_html::GenericFamily::Serif, "Mit Serifen"),
+                (mail_html::GenericFamily::SansSerif, mail_texts::font_sans()),
+                (mail_html::GenericFamily::Serif, mail_texts::font_serif()),
             ],
             self.mail_font.generic_family,
             cx,
@@ -718,9 +754,9 @@ impl Mailbox {
         let system = (self.color_mode == ColorMode::System).then(|| {
             quiet(
                 if cx.theme().is_dark() {
-                    "Das System zeigt gerade: dunkel"
+                    mail_texts::system_shows_dark()
                 } else {
-                    "Das System zeigt gerade: hell"
+                    mail_texts::system_shows_light()
                 },
                 cx,
             )
@@ -728,39 +764,44 @@ impl Mailbox {
 
         v_flex()
             .child(page_header(
-                "Darstellung",
-                subline(
-                    "Gilt für alle Konten auf diesem Gerät und wirkt sofort.",
-                    cx,
-                ),
+                mail_texts::appearance(),
+                subline(mail_texts::applies_all_accounts_at_once(), cx),
                 cx,
             ))
             .child(
-                group("Hell oder dunkel", None, cx)
+                group(mail_texts::light_or_dark(), None, cx)
                     .child(h_flex().child(light_dark))
                     .children(system),
             )
-            .child(group("Farbschema", None, cx).child(h_flex().child(color_scheme)))
+            .child(group(mail_texts::color_scheme(), None, cx).child(h_flex().child(color_scheme)))
             .child(
                 group(
-                    "Schrift in Mails",
-                    Some("Für Mails, die keine Schrift nennen. Thunderbird zeigt sie serifenlos."),
+                    mail_texts::mail_font(),
+                    Some(mail_texts::mail_font_hint()),
                     cx,
                 )
                 .child(h_flex().child(family))
                 .when_some(self.font_choice.as_ref(), |group, (selection, _)| {
                     group.child(labelled(
-                        "Bestimmte Schrift",
+                        mail_texts::specific_font(),
                         div().w(px(280.0)).child(
                             Select::new(selection)
                                 .small()
-                                .placeholder(mail_font::SYSTEM_DEFAULT)
+                                .placeholder(mail_font::system_default())
                                 .menu_width(px(320.0))
-                                .search_placeholder("Schrift suchen"),
+                                .search_placeholder(mail_texts::search_font()),
                         ),
                         cx,
                     ))
                 }),
+            )
+            .child(
+                group(
+                    mail_texts::language_heading(),
+                    Some(mail_texts::language_hint()),
+                    cx,
+                )
+                .child(h_flex().child(language)),
             )
             .into_any_element()
     }
@@ -768,29 +809,29 @@ impl Mailbox {
     fn page_reading(&self, cx: &mut Context<Self>) -> AnyElement {
         let order = self.choice(
             "time-order",
-            &crate::timeline::TimeOrder::ALL,
+            &crate::timeline::TimeOrder::all(),
             self.time_order,
             cx,
             |this, order, _window, cx| this.time_order_choose(order, cx),
         );
         v_flex()
             .child(page_header(
-                "Lesen",
-                subline("Gilt für alle Konten auf diesem Gerät.", cx),
+                mail_texts::reading(),
+                subline(mail_texts::applies_all_accounts(), cx),
                 cx,
             ))
             .child(
                 group(
-                    "Reihenfolge im Gespräch",
-                    Some("Wo die neueste Nachricht steht: unten, wie in einem Chat, oder oben."),
+                    mail_texts::order_in_conversation(),
+                    Some(mail_texts::order_in_conversation_hint()),
                     cx,
                 )
                 .child(h_flex().child(order)),
             )
             .child(
                 group(
-                    "Bilder automatisch laden",
-                    Some("Bilder aus dem Netz lädt RustyMail nur von diesen Absendern ohne Nachfrage."),
+                    mail_texts::load_images_automatically(),
+                    Some(mail_texts::remote_images_hint()),
                     cx,
                 )
                 .child(self.show_remote_content_permissions(cx)),
@@ -801,24 +842,21 @@ impl Mailbox {
     fn page_notifications(&self, cx: &mut Context<Self>) -> AnyElement {
         v_flex()
             .child(page_header(
-                "Benachrichtigungen",
-                subline("Gilt für dieses Gerät.", cx),
+                mail_texts::notifications(),
+                subline(mail_texts::applies_this_device(), cx),
                 cx,
             ))
             .child(
                 group(
-                    "Neue Post",
-                    Some(
-                        "Wenn das Fenster nicht vorn ist: Absender und Betreff neuer Mails im \
-                         Eingang.",
-                    ),
+                    mail_texts::new_mail(),
+                    Some(mail_texts::new_mail_notification_hint()),
                     cx,
                 )
                 .child(
                     h_flex().child(
                         Switch::new("benachrichtigungen")
                             .checked(self.notifications.on)
-                            .label("Bei neuer Post benachrichtigen")
+                            .label(mail_texts::notify_on_new_mail())
                             .on_click(cx.listener(|this, on: &bool, _window, cx| {
                                 this.choose_notifications(*on, cx)
                             })),

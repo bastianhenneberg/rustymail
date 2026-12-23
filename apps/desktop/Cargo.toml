@@ -26,6 +26,11 @@ image = { version = "0.25", default-features = false }
 # Ohne `features = ["ffi"]`: Der Desktop linkt den Kern direkt, es gibt keine
 # Grenze zu überbrücken.
 mail-core.workspace = true
+# Every text the app shows, German and English (`crates/mail-texts`).
+mail-texts.workspace = true
+# The system's list of preferred languages, on Linux, macOS and Windows.
+# Already in the tree through cosmic-text and gpui.
+sys-locale = "0.3"
 keyring.workspace = true
 tokio.workspace = true
 tracing.workspace = true

@@ -9,6 +9,8 @@
 //! old `Verteilt` store wrote, one whole and one split into parts, as
 //! `name<TAB>hex` lines.
 
+// i18n: keep-start — test code only: `#[cfg(test)] mod stored_before_r4;` in main.rs
+
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -231,3 +233,5 @@ fn the_names_outside_the_settings_stay() {
     assert!(!dir.join("nanohive").exists());
     std::fs::remove_dir_all(dir).expect("clean up");
 }
+
+// i18n: keep-end

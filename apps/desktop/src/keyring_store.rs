@@ -57,13 +57,14 @@ fn read_header(raw: &[u8]) -> Result<Header, String> {
     match raw {
         [0xFE, 0xFF, WHOLE, rest @ ..] => Ok(Header::Whole(rest.to_vec())),
         [0xFE, 0xFF, PARTS, rest @ ..] => {
-            let text = std::str::from_utf8(rest).map_err(|_| "Kopf nicht lesbar".to_owned())?;
+            let text = std::str::from_utf8(rest)
+                .map_err(|_| mail_texts::keyring_header_unreadable().to_owned())?;
             let (version, count) = text
                 .split_once(':')
-                .ok_or_else(|| "Kopf ohne Anzahl".to_owned())?;
+                .ok_or_else(|| mail_texts::keyring_header_without_count().to_owned())?;
             let count = count
                 .parse()
-                .map_err(|_| "Anzahl der Teile nicht lesbar".to_owned())?;
+                .map_err(|_| mail_texts::keyring_part_count_unreadable().to_owned())?;
             Ok(Header::Parts {
                 version: version.to_owned(),
                 count,
@@ -71,7 +72,7 @@ fn read_header(raw: &[u8]) -> Result<Header, String> {
         }
         alt => {
             if alt.len() % 2 != 0 {
-                return Err("alter Eintrag ist kein UTF-16".to_owned());
+                return Err(mail_texts::keyring_legacy_not_utf16().to_owned());
             }
             let chars: Vec<u16> = alt
                 .as_chunks::<2>()
@@ -81,7 +82,7 @@ fn read_header(raw: &[u8]) -> Result<Header, String> {
                 .collect();
             String::from_utf16(&chars)
                 .map(Header::Legacy)
-                .map_err(|_| "alter Eintrag ist kein UTF-16".to_owned())
+                .map_err(|_| mail_texts::keyring_legacy_not_utf16().to_owned())
         }
     }
 }
@@ -118,7 +119,9 @@ impl<S: RawStore> Distributed<S> {
                     let part = self
                         .store
                         .read(&part_name(name, &version, position))?
-                        .ok_or_else(|| format!("Teil {position} von {count} fehlt"))?;
+                        .ok_or_else(|| {
+                            mail_texts::keyring_part_missing(position as u64, count as u64)
+                        })?;
                     bytes.extend_from_slice(&part);
                 }
                 bytes
@@ -126,7 +129,7 @@ impl<S: RawStore> Distributed<S> {
         };
         String::from_utf8(bytes)
             .map(Some)
-            .map_err(|_| "Geheimnis ist kein UTF-8".to_owned())
+            .map_err(|_| mail_texts::keyring_secret_not_utf8().to_owned())
     }
 
     pub(crate) fn write(&self, name: &str, secret: &str) -> Result<(), String> {
@@ -224,7 +227,7 @@ impl RawStore for SystemStore {
 }
 
 fn entry(service: &str, name: &str) -> Result<keyring::Entry, String> {
-    keyring::Entry::new(service, name).map_err(|error| format!("kein Tresor erreichbar: {error}"))
+    keyring::Entry::new(service, name).map_err(mail_texts::keyring_unreachable)
 }
 
 /// On Windows: the `SystemKeyring` through `Distributed`. Otherwise the
@@ -236,7 +239,7 @@ impl mail_core::Keyring for crate::SystemKeyring {
         windows()
             .read(&id)
             .map_err(|reason| mail_core::CoreError::Store {
-                reason: format!("Tresor nicht lesbar: {reason}"),
+                reason: mail_texts::keyring_unreadable_desktop(reason),
             })
     }
 
@@ -244,7 +247,7 @@ impl mail_core::Keyring for crate::SystemKeyring {
         windows()
             .write(&id, &secret)
             .map_err(|reason| mail_core::CoreError::Store {
-                reason: format!("Tresor nicht beschreibbar: {reason}"),
+                reason: mail_texts::keyring_unwritable(reason),
             })
     }
 
@@ -252,7 +255,7 @@ impl mail_core::Keyring for crate::SystemKeyring {
         windows()
             .delete(&id)
             .map_err(|reason| mail_core::CoreError::Store {
-                reason: format!("Tresoreintrag nicht löschbar: {reason}"),
+                reason: mail_texts::keyring_entry_undeletable(reason),
             })
     }
 }

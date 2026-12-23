@@ -364,8 +364,9 @@ impl ComposeField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let link_field =
-            cx.new(|cx| InputState::new(window, cx).placeholder("https://… oder name@…"));
+        let link_field = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(mail_texts::link_target_placeholder())
+        });
         let subscriptions = vec![cx.subscribe_in(&link_field, window, toolbar::link_field_event)];
         let mut field = Self {
             document: ComposeDocument::default(),
@@ -388,7 +389,7 @@ impl ComposeField {
             show: false,
             drag: false,
             plain_text,
-            placeholder: "Nachricht".into(),
+            placeholder: mail_texts::message_placeholder().into(),
             dropdown: None,
             more_formats: false,
             boundary_slot: None,
@@ -1549,8 +1550,7 @@ impl ComposeField {
                         )
                         .tooltip(|window, cx| {
                             gpui_kit::component::tooltip::Tooltip::new(
-                                "Übernommen, wie es war (Tabelle oder Layout). Bleibt beim Senden \
-                                 unverändert; markieren und löschen nimmt es heraus.",
+                                mail_texts::preserved_block_tooltip(),
                             )
                             .build(window, cx)
                         }),

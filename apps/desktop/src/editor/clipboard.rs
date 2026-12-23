@@ -133,13 +133,13 @@ impl ComposeField {
             ImageFormat::Bmp => ("bmp", "image/bmp"),
             _ => {
                 cx.emit(ComposeEvent::Hint(
-                    "Dieses Bildformat geht nicht in eine Mail.".into(),
+                    mail_texts::image_format_not_for_mail().into(),
                 ));
                 return;
             }
         };
         let file = DraftFile {
-            file_name: format!("Bild.{extension}"),
+            file_name: mail_texts::pasted_image_name(extension),
             media_type: Some(media_type.into()),
             content: image.bytes().to_vec(),
         };

@@ -1,0 +1,1402 @@
+# Texts only the desktop app shows (`apps/desktop`), and the output of its
+# subcommands `konto-einrichten` and `konto-passwort`. Written by I2 (#11774)
+# from the literals at 327b5e5; German is byte for byte what stood there.
+#
+# What another platform needs as well goes into its own file; I6 moves
+# duplicates to shared.toml.
+
+# ---------------------------------------------------------------- Command line
+
+[cli_usage]
+de = "Aufruf: rustymail {command} <datei>"
+en = "Usage: rustymail {command} <file>"
+note = "{command} is konto-einrichten or konto-passwort; the command names stay German."
+
+[cli_error]
+de = "Fehler: {reason}"
+en = "Error: {reason}"
+
+[cli_data_dir]
+de = "Datenverzeichnis: {dir}"
+en = "Data directory: {dir}"
+
+[cli_file_unreadable]
+de = "{path} ist nicht lesbar: {error}"
+en = "{path} cannot be read: {error}"
+
+[cli_file_uncheckable]
+de = "{path} ist nicht prüfbar: {error}"
+en = "{path} cannot be checked: {error}"
+
+[cli_not_a_file]
+de = "{path} ist keine Datei."
+en = "{path} is not a file."
+
+[cli_file_permissions]
+de = "{path} hat die Rechte {permissions}, verlangt sind 600 — darin steht ein Passwort."
+en = "{path} has the permissions {permissions}, 600 is required — it holds a password."
+note = "{permissions} is octal, e.g. 644."
+
+[cli_unix_only]
+de = "Den Befehl gibt es nur unter Linux und macOS."
+en = "This command exists only on Linux and macOS."
+
+[cli_line_not_key_value]
+de = "Zeile {line:n}: erwartet ist schluessel=wert."
+en = "Line {line:n}: expected key=value."
+
+[cli_line_unknown_key]
+de = "Zeile {line:n}: unbekannter Schlüssel. Es gibt: {keys}."
+en = "Line {line:n}: unknown key. There are: {keys}."
+note = "{keys} are the file's keys (adresse, protokoll …); they stay German."
+
+[cli_line_duplicate_key]
+de = "Zeile {line:n}: „{key}“ steht doppelt da."
+en = "Line {line:n}: “{key}” appears twice."
+
+[cli_file_lacks]
+de = "In der Datei fehlt: {keys}."
+en = "Missing from the file: {keys}."
+
+[cli_protocol_imap_or_jmap]
+de = "protokoll muss imap oder jmap sein."
+en = "protokoll must be imap or jmap."
+note = "protokoll, imap and jmap are a key and its values in the file; they stay."
+
+[cli_encryption_tls_or_starttls]
+de = "verschluesselung muss tls oder starttls sein."
+en = "verschluesselung must be tls or starttls."
+note = "verschluesselung, tls and starttls are a key and its values in the file; they stay."
+
+[cli_account_exists]
+de = "Das Konto {address} gibt es schon. Nichts geändert."
+en = "The account {address} already exists. Nothing changed."
+
+[cli_nothing_created]
+de = "{reason} — nichts angelegt."
+en = "{reason} — nothing created."
+
+[cli_unchecked_nothing_created]
+de = "Die Verbindung liess sich nicht prüfen — nichts angelegt."
+en = "The connection could not be checked — nothing created."
+
+[cli_created_incomplete]
+de = "Konto {address} ist angelegt ({id}), aber unvollständig: {error}"
+en = "Account {address} is created ({id}), but incomplete: {error}"
+
+[cli_created_login_failed]
+de = "Konto {address} ist angelegt ({id}), die Verbindung mit dem gespeicherten Passwort ging danach aber nicht."
+en = "Account {address} is created ({id}), but the connection with the stored password failed afterwards."
+
+[cli_created]
+de = "Verbindung: ok\nKonto angelegt: {address} ({id})\nEin laufendes RustyMail zeigt es nach dem nächsten Start."
+en = "Connection: ok\nAccount created: {address} ({id})\nA running RustyMail shows it after its next start."
+
+[cli_no_such_account]
+de = "Ein Konto {address} gibt es hier nicht. Nichts geändert."
+en = "There is no account {address} here. Nothing changed."
+
+[cli_account_ambiguous]
+de = "{address} gibt es hier mehrfach. Nichts geändert."
+en = "{address} exists more than once here. Nothing changed."
+
+[cli_no_password_login]
+de = "{address} meldet sich nicht mit einem Passwort an. Nichts geändert."
+en = "{address} does not log in with a password. Nothing changed."
+
+[cli_nothing_changed]
+de = "{reason} — nichts geändert."
+en = "{reason} — nothing changed."
+
+[cli_unchecked_nothing_changed]
+de = "Die Verbindung liess sich nicht prüfen — nichts geändert."
+en = "The connection could not be checked — nothing changed."
+
+[cli_password_saved_but]
+de = "Das neue Passwort ist gespeichert, aber: {error}"
+en = "The new password is saved, but: {error}"
+
+[cli_password_renewed]
+de = "Verbindung: ok\nPasswort erneuert: {address} ({id})\nEin laufendes RustyMail nimmt es nach dem nächsten Start."
+en = "Connection: ok\nPassword renewed: {address} ({id})\nA running RustyMail uses it after its next start."
+
+[no_tokio_runtime]
+de = "Keine tokio-Laufzeit: {error}"
+en = "No tokio runtime: {error}"
+
+# ---------------------------------------------------------------- Keyring
+
+[keyring_unreachable]
+de = "kein Tresor erreichbar: {error}"
+en = "no keyring reachable: {error}"
+
+[keyring_unreadable_desktop]
+de = "Tresor nicht lesbar: {reason}"
+en = "keyring not readable: {reason}"
+
+[keyring_unwritable]
+de = "Tresor nicht beschreibbar: {reason}"
+en = "keyring not writable: {reason}"
+
+[keyring_entry_undeletable]
+de = "Tresoreintrag nicht löschbar: {reason}"
+en = "keyring entry cannot be deleted: {reason}"
+
+[keyring_header_unreadable]
+de = "Kopf nicht lesbar"
+en = "header not readable"
+
+[keyring_header_without_count]
+de = "Kopf ohne Anzahl"
+en = "header without a count"
+
+[keyring_part_count_unreadable]
+de = "Anzahl der Teile nicht lesbar"
+en = "number of parts not readable"
+
+[keyring_legacy_not_utf16]
+de = "alter Eintrag ist kein UTF-16"
+en = "old entry is not UTF-16"
+
+[keyring_part_missing]
+de = "Teil {position:n} von {count:n} fehlt"
+en = "part {position:n} of {count:n} is missing"
+
+[keyring_secret_not_utf8]
+de = "Geheimnis ist kein UTF-8"
+en = "secret is not UTF-8"
+
+[cli_password_saved_login_failed]
+de = "Das neue Passwort von {address} ist gespeichert, die Verbindung damit ging danach aber nicht."
+en = "The new password of {address} is saved, but the connection with it failed afterwards."
+
+# ---------------------------------------------------------------- Keys
+
+[key_ctrl]
+de = "Strg"
+en = "Ctrl"
+note = "The Control key, as printed on the keyboard."
+
+[key_shift]
+de = "Umschalt"
+en = "Shift"
+
+# ---------------------------------------------------------------- Dates
+#
+# Patterns are chrono format strings (strftime). German uses only numbers in
+# them; names come from the entries below. English may use chrono's English
+# names (%b, %a).
+
+[weekday_monday]
+de = "Montag"
+en = "Monday"
+
+[weekday_tuesday]
+de = "Dienstag"
+en = "Tuesday"
+
+[weekday_wednesday]
+de = "Mittwoch"
+en = "Wednesday"
+
+[weekday_thursday]
+de = "Donnerstag"
+en = "Thursday"
+
+[weekday_friday]
+de = "Freitag"
+en = "Friday"
+
+[weekday_saturday]
+de = "Samstag"
+en = "Saturday"
+
+[weekday_sunday]
+de = "Sonntag"
+en = "Sunday"
+
+[weekday_short_monday_desktop]
+de = "Mo"
+en = "Mon"
+note = "Same as android.toml weekday_short_monday; I6: merge into shared."
+
+[weekday_short_tuesday_desktop]
+de = "Di"
+en = "Tue"
+note = "Same as android.toml weekday_short_tuesday; I6: merge into shared."
+
+[weekday_short_wednesday_desktop]
+de = "Mi"
+en = "Wed"
+note = "Same as android.toml weekday_short_wednesday; I6: merge into shared."
+
+[weekday_short_thursday_desktop]
+de = "Do"
+en = "Thu"
+note = "Same as android.toml weekday_short_thursday; I6: merge into shared."
+
+[weekday_short_friday_desktop]
+de = "Fr"
+en = "Fri"
+note = "Same as android.toml weekday_short_friday; I6: merge into shared."
+
+[weekday_short_saturday_desktop]
+de = "Sa"
+en = "Sat"
+note = "Same as android.toml weekday_short_saturday; I6: merge into shared."
+
+[weekday_short_sunday_desktop]
+de = "So"
+en = "Sun"
+note = "Same as android.toml weekday_short_sunday; I6: merge into shared."
+
+[month_january]
+de = "Januar"
+en = "January"
+
+[month_february]
+de = "Februar"
+en = "February"
+
+[month_march]
+de = "März"
+en = "March"
+
+[month_april]
+de = "April"
+en = "April"
+
+[month_may]
+de = "Mai"
+en = "May"
+
+[month_june]
+de = "Juni"
+en = "June"
+
+[month_july]
+de = "Juli"
+en = "July"
+
+[month_august]
+de = "August"
+en = "August"
+
+[month_september]
+de = "September"
+en = "September"
+
+[month_october]
+de = "Oktober"
+en = "October"
+
+[month_november]
+de = "November"
+en = "November"
+
+[month_december]
+de = "Dezember"
+en = "December"
+
+[day_heading]
+de = "{weekday}, {day:n}. {month}"
+en = "{weekday}, {month} {day:n}"
+note = "A day in the conversation, this year: Montag, 21. Dezember."
+
+[day_heading_with_year]
+de = "{weekday}, {day:n}. {month} {year:n}"
+en = "{weekday}, {month} {day:n}, {year:n}"
+
+[month_and_year]
+de = "{month} {year:n}"
+en = "{month} {year:n}"
+note = "Heading of the snooze calendar."
+
+[date_pattern_list_this_year]
+de = "%d.%m. %H:%M"
+en = "%b %-d, %H:%M"
+note = "chrono pattern: a mail in the list from this year, not today."
+
+[date_pattern_list_older]
+de = "%d.%m.%Y"
+en = "%b %-d, %Y"
+note = "chrono pattern: a mail in the list from an earlier year."
+
+[date_pattern_header]
+de = "%d.%m.%Y, %H:%M"
+en = "%b %-d, %Y, %H:%M"
+note = "chrono pattern: the full date in the header of an opened message."
+
+[date_pattern_quote]
+de = "%d.%m.%Y um %H:%M"
+en = "%b %-d, %Y at %H:%M"
+note = "chrono pattern: the date in the reply and forward header, which goes into the mail."
+
+[date_pattern_snooze_day]
+de = "%d.%m."
+en = "%b %-d"
+note = "chrono pattern: day and month in a snooze time (Mo 22.12. 08:00)."
+
+[snooze_when_today]
+de = "heute {time}"
+en = "today {time}"
+
+[snooze_when_day]
+de = "{weekday} {date} {time}"
+en = "{weekday} {date} {time}"
+note = "{weekday} is short (Mo), {date} from date_pattern_snooze_day."
+
+# ---------------------------------------------------------------- Filing: move, archive, snooze
+
+[moved_to_folder]
+de.one = "Verschoben nach „{name}“"
+de.other = "{count:n} verschoben nach „{name}“"
+en.one = "Moved to “{name}”"
+en.other = "{count:n} moved to “{name}”"
+
+[archived_desktop]
+de.one = "Archiviert"
+de.other = "{count:n} archiviert"
+en.one = "Archived"
+en.other = "{count:n} archived"
+
+[put_in_trash]
+de.one = "In den Papierkorb gelegt"
+de.other = "{count:n} in den Papierkorb gelegt"
+en.one = "Moved to the trash"
+en.other = "{count:n} moved to the trash"
+
+[snoozed_until_notice]
+de.one = "Schlummert bis {when}"
+de.other = "{count:n} schlummern bis {when}"
+en.one = "Snoozed until {when}"
+en.other = "{count:n} snoozed until {when}"
+
+[pick_conversation_first]
+de = "Erst ein Gespräch wählen."
+en = "Pick a conversation first."
+
+[without_message_id_not_undoable]
+de = " ({count:n} ohne Message-ID lassen sich nicht zurückholen)"
+en = " ({count:n} without a Message-ID cannot be brought back)"
+note = "Appended to the notice after moving; starts with a space."
+
+[undo_with_shortcut]
+de = "Rückgängig ({shortcut})"
+en = "Undo ({shortcut})"
+
+[pick_day]
+de = "Tag wählen"
+en = "Pick a day"
+
+[in_one_minute_test]
+de = "In einer Minute (Test)"
+en = "In one minute (test)"
+note = "Only in test builds."
+
+[partial_count]
+de = "{done:n} von {total:n} {rest}"
+en = "{done:n} of {total:n} {rest}"
+note = "2 von 3 archiviert: {rest} is the notice without its leading number."
+
+[partial_count_after]
+de = "{text} ({done:n} von {total:n})"
+en = "{text} ({done:n} of {total:n})"
+
+[batch_partly_failed]
+de = "{done:n} von {total:n} {what}. {reason}"
+en = "{done:n} of {total:n} {what}. {reason}"
+note = "After read/flag over several conversations: {what} is e.g. als gelesen markiert."
+
+# ---------------------------------------------------------------- Editor toolbar
+
+[bold_with_shortcut]
+de = "Fett ({shortcut})"
+en = "Bold ({shortcut})"
+
+[italic_with_shortcut]
+de = "Kursiv ({shortcut})"
+en = "Italic ({shortcut})"
+
+[underline_with_shortcut]
+de = "Unterstrichen ({shortcut})"
+en = "Underline ({shortcut})"
+
+[link_with_shortcut]
+de = "Verweis ({shortcut})"
+en = "Link ({shortcut})"
+
+[insert_image_with_shortcut]
+de = "Bild einfügen (auch mit {shortcut})"
+en = "Insert image (also with {shortcut})"
+
+[fewer_formats]
+de = "Weniger Formate"
+en = "Fewer formats"
+
+[more_formats]
+de = "Mehr Formate: Überschrift, Größe, Farbe, Ausrichtung …"
+en = "More formats: heading, size, colour, alignment …"
+
+[heading_or_paragraph]
+de = "Überschrift oder Absatz"
+en = "Heading or paragraph"
+
+[outdent_with_key]
+de = "Ausrücken (Umschalt+Tab)"
+en = "Outdent (Shift+Tab)"
+
+[indent_with_key]
+de = "Einrücken (Tab)"
+en = "Indent (Tab)"
+
+[align_left_full]
+de = "Linksbündig"
+en = "Align left"
+
+[align_right_full]
+de = "Rechtsbündig"
+en = "Align right"
+
+[undo_edit_with_shortcut]
+de = "Zurücknehmen ({shortcut})"
+en = "Undo ({shortcut})"
+
+[redo_with_shortcut]
+de = "Wiederholen ({shortcut})"
+en = "Redo ({shortcut})"
+
+[link_to]
+de = "Verweis auf"
+en = "Link to"
+
+[paragraph_size]
+de = "Größe des Absatzes"
+en = "Paragraph size"
+
+[paragraph_kind]
+de = "Absatzart"
+en = "Paragraph style"
+
+[paragraph]
+de = "Absatz"
+en = "Paragraph"
+
+[link_target_not_allowed]
+de = "Dieses Ziel lässt sich nicht als Verweis setzen. Erlaubt sind Webadressen (https://…) und Mailadressen."
+en = "This target cannot be a link. Web addresses (https://…) and mail addresses are allowed."
+
+[insert_button]
+de = "Einfügen"
+en = "Insert"
+note = "Button of the file dialog that picks an image."
+
+[image_too_big_inline]
+de = "„{name}“ ist zu groß für ein Bild im Text — als Anhang geht es."
+en = "“{name}” is too big for an image in the text — as an attachment it works."
+
+[file_reason]
+de = "„{name}“: {reason}"
+en = "“{name}”: {reason}"
+
+# ---------------------------------------------------------------- Settings: choices
+
+[claude_subscription_choice]
+de = "Claude (Abo)"
+en = "Claude (subscription)"
+
+# ---------------------------------------------------------------- Main window
+
+[quit_rustymail]
+de = "RustyMail beenden"
+en = "Quit RustyMail"
+note = "macOS app menu."
+
+[signature_placeholder]
+de = "Viele Grüße\nVorname Nachname"
+en = "Best regards\nFirst name Last name"
+
+[not_a_port]
+de = "„{text}“ ist kein Port"
+en = "“{text}” is not a port"
+
+[not_an_smtp_port]
+de = "„{text}“ ist kein SMTP-Port"
+en = "“{text}” is not an SMTP port"
+
+[needs_address]
+de = "Ohne Adresse geht es nicht."
+en = "An address is required."
+
+[recipients_placeholder]
+de = "Empfänger, durch Komma getrennt"
+en = "Recipients, separated by commas"
+
+[bcc_placeholder]
+de = "sieht sonst niemand"
+en = "nobody else sees them"
+
+[attachment_too_big_to_send]
+de = "„{name}“ ist {size} groß — mehr als {max:n} MB nimmt der Versand nicht an."
+en = "“{name}” is {size} — sending takes no more than {max:n} MB."
+
+[attach_file_unreadable]
+de = "„{name}“ ließ sich nicht lesen: {reason}"
+en = "“{name}” could not be read: {reason}"
+
+[search_placeholder]
+de = "Suchen  ({shortcut} oder /)"
+en = "Search  ({shortcut} or /)"
+
+[server_search_failed]
+de = "Suche auf dem Server: {error}"
+en = "Search on the server: {error}"
+
+[notifications_not_saved]
+de = "Benachrichtigungen gelten bis zum Beenden — speichern ging nicht: {error}"
+en = "Notifications apply until you quit — saving failed: {error}"
+
+[appearance_not_saved]
+de = "Darstellung gilt bis zum Beenden — speichern ging nicht: {error}"
+en = "Appearance applies until you quit — saving failed: {error}"
+
+[time_order_not_saved]
+de = "Reihenfolge gilt bis zum Beenden — speichern ging nicht: {error}"
+en = "Order applies until you quit — saving failed: {error}"
+
+[color_scheme_not_saved]
+de = "Farbschema gilt bis zum Beenden — speichern ging nicht: {error}"
+en = "Colour scheme applies until you quit — saving failed: {error}"
+
+[mail_font_not_saved]
+de = "Schrift gilt bis zum Beenden — speichern ging nicht: {error}"
+en = "Font applies until you quit — saving failed: {error}"
+
+[internal_error]
+de = "Interner Fehler: {error}"
+en = "Internal error: {error}"
+
+[pick_mailbox_first]
+de = "Erst ein Postfach wählen."
+en = "Pick a mailbox first."
+
+[file_picker_failed]
+de = "Die Dateiauswahl ging nicht auf: {error}"
+en = "The file picker did not open: {error}"
+
+[attachments_still_reading]
+de = "Die Anhänge werden noch gelesen."
+en = "The attachments are still being read."
+
+[batch_marked_read]
+de = "als gelesen markiert"
+en = "marked as read"
+note = "Inside batch_partly_failed: 2 von 3 als gelesen markiert."
+
+[batch_marked_unread]
+de = "als ungelesen markiert"
+en = "marked as unread"
+
+[batch_flagged]
+de = "markiert"
+en = "flagged"
+
+[batch_unflagged]
+de = "nicht mehr markiert"
+en = "unflagged"
+
+[link_not_opened]
+de = "„{target}“ wird nicht geöffnet."
+en = "“{target}” will not be opened."
+
+[saved_at_path]
+de = "Gespeichert: {path}"
+en = "Saved: {path}"
+
+[created]
+de = "Angelegt."
+en = "Created."
+
+[saved_sentence_short]
+de = "Gespeichert."
+en = "Saved."
+
+[account_removed]
+de = "Konto entfernt."
+en = "Account removed."
+
+[log_in_again]
+de = "Neu anmelden"
+en = "Log in again"
+
+[new_email]
+de = "Neue E-Mail"
+en = "New email"
+
+[unread_count]
+de = "{count:n} ungelesen"
+en = "{count:n} unread"
+
+[no_hits_here]
+de = "Keine Treffer in den Mails, die hier liegen."
+en = "No hits in the mails stored here."
+
+[no_hits_on_server_either]
+de = "Keine Treffer, auch nicht auf dem Server."
+en = "No hits, not on the server either."
+
+[hits]
+de.one = "1 Treffer"
+de.other = "{count:n} Treffer"
+en.one = "1 hit"
+en.other = "{count:n} hits"
+
+[no_hits]
+de = "keine Treffer"
+en = "no hits"
+
+[newest_hits]
+de = "die neuesten {count:n}"
+en = "the newest {count:n}"
+note = "When the search shows only its limit of hits."
+
+[no_folder_chosen]
+de = "Kein Ordner gewählt."
+en = "No folder chosen."
+
+[loading_short]
+de = "lädt…"
+en = "loading…"
+
+
+[or_enter]
+de = "oder Enter"
+en = "or Enter"
+
+[searched_on_server_except_desktop]
+de = "Auch auf dem Server gesucht — nicht in {folders}."
+en = "Searched on the server too — not in {folders}."
+
+[move_to_trash]
+de = "In den Papierkorb"
+en = "Move to trash"
+
+[no_messages_in_thread]
+de = "Keine Nachrichten in diesem Gespräch."
+en = "No messages in this conversation."
+
+[copy]
+de = "Kopieren"
+en = "Copy"
+
+
+[cc_line]
+de = "Kopie {recipients}"
+en = "cc {recipients}"
+
+[quoted_hidden_above]
+de.one = "1 zitierte Nachricht ausgeblendet — sie steht oben im Gespräch"
+de.other = "{count:n} zitierte Nachrichten ausgeblendet — alle stehen oben im Gespräch"
+en.one = "1 quoted message hidden — it is further up in the conversation"
+en.other = "{count:n} quoted messages hidden — all are further up in the conversation"
+
+[hide_quote]
+de = "Zitat ausblenden"
+en = "Hide quote"
+
+[show_quote_rows]
+de.one = "Zitat einblenden (1 Zeile)"
+de.other = "Zitat einblenden ({rows:n} Zeilen)"
+en.one = "Show quote (1 line)"
+en.other = "Show quote ({rows:n} lines)"
+
+[save_to_downloads]
+de = "In Downloads speichern"
+en = "Save to Downloads"
+
+[saved_at_time]
+de = "Gespeichert · {time}"
+en = "Saved · {time}"
+
+[attach_files]
+de = "Dateien anhängen"
+en = "Attach files"
+
+[close_stays_in_drafts]
+de = "Schließen — bleibt in „Entwürfe“"
+en = "Close — stays in “Drafts”"
+
+[sending_ellipsis]
+de = "sendet…"
+en = "sending…"
+
+[send_with_shortcut]
+de = "Senden ({shortcut})"
+en = "Send ({shortcut})"
+
+[from_label]
+de = "Von"
+en = "From"
+
+[to_label_desktop]
+de = "An"
+en = "To"
+note = "Same as android.toml to_label; I6: merge into shared."
+
+[cc_label]
+de = "Cc"
+en = "Cc"
+note = "Short field label in the compose form; the same in both."
+
+[bcc_label]
+de = "Bcc"
+en = "Bcc"
+
+[cc_tooltip]
+de = "Kopie an weitere Empfänger"
+en = "Copy to more recipients"
+
+[bcc_tooltip]
+de = "Blindkopie — sieht sonst niemand"
+en = "Blind copy — nobody else sees it"
+
+[shortcut_sends]
+de = "{shortcut} sendet"
+en = "{shortcut} sends"
+
+[drawing_ellipsis]
+de = "Wird gezeichnet …"
+en = "Drawing …"
+
+[image_alt_marker]
+de = "[Bild: {what}]"
+en = "[Image: {what}]"
+
+[no_conversation_selected]
+de = "Kein Gespräch ausgewählt"
+en = "No conversation selected"
+
+[you_short]
+de = "Du"
+en = "You"
+note = "Avatar circle for one's own messages."
+
+# ---------------------------------------------------------------- Smaller views
+
+[system_default_font]
+de = "Systemstandard"
+en = "System default"
+note = "First entry of the font choice: no specific font."
+
+[pane_widths_not_saved]
+de = "Spaltenbreite gilt bis zum Beenden — speichern ging nicht: {error}"
+en = "Column width applies until you quit — saving failed: {error}"
+
+[sidebar_not_saved]
+de = "Seitenleiste gilt bis zum Beenden — speichern ging nicht: {error}"
+en = "Sidebar applies until you quit — saving failed: {error}"
+
+[show_quoted_message]
+de = "Zitierte Nachricht anzeigen"
+en = "Show quoted message"
+
+[collapse_quote]
+de = "Zitat einklappen"
+en = "Collapse quote"
+
+[image_format_not_for_mail]
+de = "Dieses Bildformat geht nicht in eine Mail."
+en = "This image format cannot go into a mail."
+
+[pasted_image_name]
+de = "Bild.{extension}"
+en = "Image.{extension}"
+note = "File name of an image pasted into a mail."
+
+[new_messages_count_desktop]
+de = "{count:n} neue Nachrichten"
+en = "{count:n} new messages"
+note = "Heading of a notification for several messages; never 1."
+
+[link_names_other_domain]
+de = "Der Text des Verweises nennt „{named}“, er führt aber zu „{target}“."
+en = "The link text names “{named}”, but it leads to “{target}”."
+
+[link_has_user_part]
+de = "Vor dem Ziel steht „{username}@“ — das ist nur ein Benutzername. Der Verweis führt zu „{target}“."
+en = "Before the target stands “{username}@” — that is only a user name. The link leads to “{target}”."
+
+[link_idn_host]
+de = "Der Rechnername enthält Sonderzeichen; in ASCII heisst er „{host}“. Buchstaben aus anderen Schriften können wie lateinische aussehen."
+en = "The host name contains special characters; in ASCII it is “{host}”. Letters from other scripts can look like Latin ones."
+
+[link_leads_to]
+de = "Dieser Verweis führt zu:"
+en = "This link leads to:"
+
+[copy_address]
+de = "Adresse kopieren"
+en = "Copy address"
+
+[folder_unreachable]
+de = "Ordner nicht erreichbar"
+en = "Folder unreachable"
+
+[folders_of]
+de = "Ordner von {account}"
+en = "Folders of {account}"
+note = "Accessibility label of the arrow at an account."
+
+[offline_older_missing]
+de = "Offline. Ältere Mails fehlen noch."
+en = "Offline. Older mails are still missing."
+
+[fetching_older_short]
+de = "Ältere werden geholt …"
+en = "Fetching older …"
+
+[sender_unconfirmed_images_off]
+de = "Absender nicht bestätigt, Bilder bleiben aus — die Mail nennt {sender}, aber dein Mailserver konnte das nicht bestätigen."
+en = "Sender not confirmed, images stay off — the mail names {sender}, but your mail server could not confirm that."
+
+[external_images_not_loaded]
+de.one = "1 externes Bild nicht geladen — Laden verrät dem Absender, dass und wann du gelesen hast."
+de.other = "{count:n} externe Bilder nicht geladen — Laden verrät dem Absender, dass und wann du gelesen hast."
+en.one = "1 external image not loaded — loading tells the sender that and when you read it."
+en.other = "{count:n} external images not loaded — loading tells the sender that and when you read it."
+
+[no_approved_sender_yet]
+de = "Noch kein Absender. In einer Mail mit externen Bildern: „Immer von … laden“."
+en = "No sender yet. In a mail with external images: “Always load from …”."
+
+# ---------------------------------------------------------------- Assistant
+
+[assistant_not_enabled_nothing_sent]
+de = "Der Assistent ist für dieses Konto nicht eingeschaltet. Es wurde nichts verschickt."
+en = "The assistant is not switched on for this account. Nothing was sent."
+
+[anthropic_key_rejected_check]
+de = "Anthropic hat den API-Schlüssel abgelehnt. Bitte in den Einstellungen prüfen oder neu eintragen."
+en = "Anthropic rejected the API key. Please check it in the settings or enter it again."
+
+[summarize_tooltip]
+de = "Das Gespräch zusammenfassen lassen"
+en = "Have the conversation summarized"
+
+[not_enabled_for_account]
+de = "Für dieses Konto nicht eingeschaltet"
+en = "Not switched on for this account"
+
+# ---------------------------------------------------------------- List, selection, menu
+
+[no_unread_mails_in]
+de = "Keine ungelesenen Mails in {folder}."
+en = "No unread mails in {folder}."
+
+[no_flagged_mails_in]
+de = "Keine markierten Mails in {folder}."
+en = "No flagged mails in {folder}."
+
+[no_mails_with_attachment_in]
+de = "Keine Mails mit Anhang in {folder}."
+en = "No mails with attachments in {folder}."
+
+[filter_and_sort_with]
+de = "Filtern und sortieren ({sorting})"
+en = "Filter and sort ({sorting})"
+
+[clear_filter_with_key]
+de = "Filter aufheben (Esc)"
+en = "Clear filter (Esc)"
+
+[back_to_newest_first_this_folder]
+de = "Wieder neueste zuerst (dieser Ordner)"
+en = "Newest first again (this folder)"
+
+[no_trash_here]
+de = "Hier gibt es keinen Papierkorb."
+en = "There is no trash here."
+
+[delete_with_key]
+de = "Löschen (Entf)"
+en = "Delete (Del)"
+
+[move_to_spam]
+de = "Als Spam verschieben"
+en = "Move to spam"
+
+[clear_selection_with_key]
+de = "Auswahl aufheben (Esc)"
+en = "Clear selection (Esc)"
+
+# ---------------------------------------------------------------- Drafts, signature, browser login
+
+[draft_saved]
+de = "Entwurf gespeichert"
+en = "Draft saved"
+
+[draft_not_saved]
+de = "Entwurf nicht gesichert"
+en = "Draft not saved"
+
+[write_formatted_tooltip]
+de = "Mit Formatierung, Listen, Verweisen und Bildern"
+en = "With formatting, lists, links and images"
+
+[plain_text_tooltip]
+de = "Ohne Formatierung — die Mail geht als reiner Text"
+en = "Without formatting — the mail goes as plain text"
+
+[draft_save_failed]
+de = "Der Entwurf ließ sich nicht sichern: {error}"
+en = "The draft could not be saved: {error}"
+
+[draft_discard_failed]
+de = "Der Entwurf ließ sich nicht verwerfen: {error}"
+en = "The draft could not be discarded: {error}"
+
+[draft_formatting_from_elsewhere]
+de = "Dieser Entwurf kam mit Formatierung aus einem anderen Programm. Schreibst du hier weiter, bleibt davon nur der Text."
+en = "This draft came with formatting from another program. If you go on writing here, only its text stays."
+
+[sending_unclear]
+de = "Ob die Mail rausging, ist unklar — in „Gesendet“ nicht gefunden. Beim Senden am {when} brach die App ab."
+en = "Whether the mail went out is unclear — not found in “Sent”. The app broke off while sending on {when}."
+
+[filed_as_sent]
+de = "Als gesendet abgelegt."
+en = "Filed as sent."
+
+[signature_text_placeholder]
+de = "Viele Grüße …"
+en = "Best regards …"
+
+[signature_html_placeholder]
+de = "<table>…</table> — HTML der Signatur hier einfügen"
+en = "<table>…</table> — paste the signature's HTML here"
+
+[write_new_mails]
+de = "Neue Mails schreiben"
+en = "Write new mails"
+
+[signature_under_every_mail]
+de = "Signatur (steht unter jeder neuen Mail)"
+en = "Signature (stands under every new mail)"
+
+[save_signature]
+de = "Signatur speichern"
+en = "Save signature"
+
+[signature_html_source_hint]
+de = "HTML aus Outlook, einem Generator oder vom Webdesigner. Skripte, Formulare und fremdes CSS entfernt RustyMail; danach steht es oben im Editor und lässt sich weiter bearbeiten."
+en = "HTML from Outlook, a generator or a web designer. RustyMail removes scripts, forms and foreign CSS; after that it stands in the editor above and can be edited further."
+
+[insert_into_editor]
+de = "Einsetzen"
+en = "Insert"
+
+[signature_preserved_parts]
+de = "{count:n} Teil(e) mit Tabellen oder Layout bleiben genau so erhalten, wie sie eingesetzt wurden (gestrichelt umrandet). Der Editor ändert sie nicht; markieren und löschen entfernt sie als Ganzes."
+en = "{count:n} part(s) with tables or layout stay exactly as they were inserted (dashed outline). The editor does not change them; selecting and deleting removes them as a whole."
+
+[signature_foreign_images]
+de = "Diese Signatur lädt Bilder von einem fremden Server. Viele Empfänger blockieren das — „Bilder übernehmen“ holt sie einmal und bettet sie ein."
+en = "This signature loads images from a foreign server. Many recipients block that — “Take over images” fetches them once and embeds them."
+
+[signature_preview_heading]
+de = "So sieht sie beim Empfänger aus (gespeicherter Stand):"
+en = "This is how recipients see it (saved state):"
+
+[load_html]
+de = "HTML laden"
+en = "Load HTML"
+note = "Button of the file dialog that picks a signature file."
+
+[too_big_for_signature]
+de = "„{name}“ ist zu groß für eine Signatur."
+en = "“{name}” is too big for a signature."
+
+[without_signature]
+de = "Ohne Signatur"
+en = "Without signature"
+
+[leave_out]
+de = "Weglassen"
+en = "Leave out"
+
+[insert_signature]
+de = "Signatur einfügen"
+en = "Insert signature"
+
+[send_without_signature]
+de = "Diese Mail ohne Signatur senden"
+en = "Send this mail without signature"
+
+[send_with_account_signature]
+de = "Die Signatur des Kontos mitsenden"
+en = "Send the account's signature along"
+
+[browser_return_failed]
+de = "Rückkehr aus dem Browser: {error}"
+en = "Return from the browser: {error}"
+
+[account_created]
+de = "Konto angelegt."
+en = "Account created."
+
+[logged_in_again]
+de = "Neu angemeldet."
+en = "Logged in again."
+
+[log_in_at_browser]
+de = "Bitte im Browser bei {provider} anmelden. Danach geht es hier weiter."
+en = "Please log in at {provider} in the browser. Then it continues here."
+
+[no_browser_copy_address]
+de = "Kein Browser offen? Adresse kopieren"
+en = "No browser open? Copy address"
+
+[logged_in_via]
+de = "Angemeldet über {provider}."
+en = "Logged in via {provider}."
+
+[log_in_with_google]
+de = "Mit Google anmelden"
+en = "Log in with Google"
+
+[log_in_with_microsoft]
+de = "Mit Microsoft anmelden"
+en = "Log in with Microsoft"
+
+[or_other_mailbox]
+de = "Oder ein anderes Postfach mit Server und Passwort:"
+en = "Or another mailbox with server and password:"
+
+# ---------------------------------------------------------------- Settings
+
+[account_connected]
+de = "Verbunden"
+en = "Connected"
+
+[account_shaky]
+de = "Verbindung wacklig"
+en = "Connection shaky"
+
+[account_broken]
+de = "Gestört"
+en = "Disrupted"
+
+[account_login_needed]
+de = "Anmeldung nötig"
+en = "Login needed"
+
+[account_not_checked]
+de = "Noch nicht geprüft"
+en = "Not checked yet"
+
+[settings_general]
+de = "Allgemein"
+en = "General"
+
+[back_to_mail]
+de = "Zurück zur Post"
+en = "Back to mail"
+
+[set_up_mailbox_here]
+de = "Ein Postfach auf diesem Gerät einrichten."
+en = "Set up a mailbox on this device."
+
+[loading_ellipsis]
+de = "Wird geladen …"
+en = "Loading …"
+
+[log_in_in_browser]
+de = "Im Browser anmelden"
+en = "Log in in the browser"
+
+[provider_sets_server]
+de = "Server und Zugang legt der Anbieter fest; ein Passwort gibt es für dieses Konto nicht."
+en = "The provider sets server and access; there is no password for this account."
+
+[sender_group]
+de = "Absender"
+en = "Sender"
+
+[sender_group_hint]
+de = "So erscheinst du bei den Empfängern."
+en = "This is how recipients see you."
+
+[sender_name_field]
+de = "Absendername (steht im „Von“)"
+en = "Sender name (stands in “From”)"
+
+[email_address_field]
+de = "E-Mail-Adresse"
+en = "Email address"
+
+[account_label_field]
+de = "Bezeichnung (nur für dich, in der Seitenleiste)"
+en = "Label (only for you, in the sidebar)"
+
+[server_and_login]
+de = "Server und Anmeldung"
+en = "Server and login"
+
+[jmap_encryption_hint]
+de = "Verschlüsselung: HTTPS. Ohne Verschlüsselung meldet sich RustyMail nirgends an."
+en = "Encryption: HTTPS. RustyMail never logs in without encryption."
+
+[no_login_without_encryption]
+de = "Ohne Verschlüsselung meldet sich RustyMail nirgends an."
+en = "RustyMail never logs in without encryption."
+
+[jmap_server]
+de = "JMAP-Server"
+en = "JMAP server"
+
+[imap_server]
+de = "IMAP-Server"
+en = "IMAP server"
+
+[port_empty_means]
+de = "Port (leer = {port})"
+en = "Port (empty = {port})"
+
+[encryption_for_reading]
+de = "Verschlüsselung beim Lesen"
+en = "Encryption for reading"
+
+[session_address_field]
+de = "Sitzungsadresse (leer = https://Server)"
+en = "Session address (empty = https://server)"
+
+[username_field]
+de = "Benutzername (leer = Adresse)"
+en = "User name (empty = address)"
+
+[new_password_field]
+de = "Neues Passwort (leer = unverändert)"
+en = "New password (empty = unchanged)"
+
+[xoauth2_hint]
+de = "Dieses Konto meldet sich mit XOAUTH2 an. Das Passwortfeld nimmt dann ein Zugriffstoken."
+en = "This account logs in with XOAUTH2. The password field then takes an access token."
+
+[smtp_ports_hint]
+de = "465 mit TLS, 587 mit STARTTLS."
+en = "465 with TLS, 587 with STARTTLS."
+
+[smtp_server_field]
+de = "SMTP-Server (leer = wie IMAP)"
+en = "SMTP server (empty = like IMAP)"
+
+[writing_and_signature]
+de = "Schreiben und Signatur"
+en = "Writing and signature"
+
+[remove_account_explanation]
+de = "Löscht die Kopie auf diesem Rechner und das gespeicherte Passwort. Das Postfach auf dem Server bleibt, wie es ist."
+en = "Deletes the copy on this computer and the stored password. The mailbox on the server stays as it is."
+
+[really_remove]
+de = "Wirklich entfernen?"
+en = "Really remove?"
+
+[yes_remove]
+de = "Ja, entfernen"
+en = "Yes, remove"
+
+[remove_account_ellipsis]
+de = "Konto entfernen …"
+en = "Remove account …"
+
+[login_works_desktop]
+de = "Anmeldung klappt."
+en = "Login works."
+
+[login_works_both]
+de = "Anmeldung klappt — Posteingang und Postausgang."
+en = "Login works — incoming and outgoing."
+
+[system_shows_dark]
+de = "Das System zeigt gerade: dunkel"
+en = "The system shows right now: dark"
+
+[system_shows_light]
+de = "Das System zeigt gerade: hell"
+en = "The system shows right now: light"
+
+[applies_all_accounts_at_once]
+de = "Gilt für alle Konten auf diesem Gerät und wirkt sofort."
+en = "Applies to all accounts on this device, at once."
+
+[light_or_dark]
+de = "Hell oder dunkel"
+en = "Light or dark"
+
+[specific_font]
+de = "Bestimmte Schrift"
+en = "Specific font"
+
+[search_font]
+de = "Schrift suchen"
+en = "Search font"
+
+[applies_all_accounts]
+de = "Gilt für alle Konten auf diesem Gerät."
+en = "Applies to all accounts on this device."
+
+[order_in_conversation]
+de = "Reihenfolge im Gespräch"
+en = "Order in a conversation"
+
+[order_in_conversation_hint]
+de = "Wo die neueste Nachricht steht: unten, wie in einem Chat, oder oben."
+en = "Where the newest message stands: at the bottom, like in a chat, or at the top."
+
+[remote_images_hint]
+de = "Bilder aus dem Netz lädt RustyMail nur von diesen Absendern ohne Nachfrage."
+en = "RustyMail loads images from the web without asking only from these senders."
+
+[applies_this_device]
+de = "Gilt für dieses Gerät."
+en = "Applies to this device."
+
+[new_mail_notification_hint]
+de = "Wenn das Fenster nicht vorn ist: Absender und Betreff neuer Mails im Eingang."
+en = "When the window is not in front: sender and subject of new mails in the inbox."
+
+[notify_on_new_mail]
+de = "Bei neuer Post benachrichtigen"
+en = "Notify on new mail"
+
+# ---------------------------------------------------------------- Settings: assistant
+
+[auto_search_placeholder]
+de = "leer: automatisch suchen"
+en = "empty: search automatically"
+
+[claude_default_model_placeholder]
+de = "leer: Standardmodell von claude"
+en = "empty: claude's default model"
+
+[assistant_page_hint]
+de = "Fasst ein Gespräch auf Knopfdruck zusammen. Gilt für dieses Gerät; welche Konten er lesen darf, steht unten."
+en = "Summarizes a conversation at the press of a button. Applies to this device; which accounts it may read is below."
+
+[claude_api_key_hint]
+de = "Mit deinem eigenen API-Schlüssel von Anthropic (console.anthropic.com). Er liegt im Schlüsselbund des Systems, nicht in der Datenbank, und wird hier nie wieder angezeigt."
+en = "With your own API key from Anthropic (console.anthropic.com). It lives in the system's keyring, not in the database, and is never shown here again."
+
+[searching_claude]
+de = "Suche claude …"
+en = "Searching for claude …"
+
+[not_checked_yet_sentence]
+de = "Noch nicht geprüft."
+en = "Not checked yet."
+
+[claude_not_found]
+de = "claude nicht gefunden."
+en = "claude not found."
+
+[claude_search_paths]
+de = "Gesucht in /usr/bin, /usr/local/bin, ~/.local/bin, ~/.claude/local, ~/.npm-global/bin, dann im PATH. Liegt es woanders, trag den Pfad unten ein."
+en = "Searched in /usr/bin, /usr/local/bin, ~/.local/bin, ~/.claude/local, ~/.npm-global/bin, then in PATH. If it is somewhere else, enter the path below."
+
+[logged_in_subscription]
+de = "Angemeldet (Abo: {subscription})."
+en = "Logged in (subscription: {subscription})."
+
+[logged_in]
+de = "Angemeldet."
+en = "Logged in."
+
+[claude_not_logged_in]
+de = "Nicht angemeldet – bitte im Terminal `claude` starten und anmelden."
+en = "Not logged in – please start `claude` in a terminal and log in."
+
+[claude_login_unknown]
+de = "Ob claude angemeldet ist, ließ sich nicht feststellen."
+en = "Whether claude is logged in could not be determined."
+
+[found_at]
+de = "Gefunden: {path}"
+en = "Found: {path}"
+
+[claude_subscription_hint]
+de = "Über das auf diesem Rechner installierte claude (Claude Code) und das Abo, mit dem es angemeldet ist. RustyMail ruft es ohne Werkzeuge auf: Es bekommt nur den Text der Mails und kann keine Dateien lesen und keine Befehle ausführen."
+en = "Through the claude installed on this computer (Claude Code) and the subscription it is logged in with. RustyMail calls it without tools: it only gets the text of the mails and can read no files and run no commands."
+
+[own_claude_path]
+de = "Eigener Pfad zu claude"
+en = "Own path to claude"
+
+[model_example_field]
+de = "Modell (z. B. sonnet oder opus)"
+en = "Model (e.g. sonnet or opus)"
+
+[check_again]
+de = "Erneut prüfen"
+en = "Check again"
+
+[asking_ollama_models]
+de = "Frage Ollama nach seinen Modellen …"
+en = "Asking Ollama for its models …"
+
+[no_models_fetched_yet]
+de = "Noch keine Modelle abgerufen."
+en = "No models fetched yet."
+
+[ollama_has_no_models_desktop]
+de = "Dieses Ollama hat keine Modelle. RustyMail lädt keine herunter; das geht mit „ollama pull“ auf dem Rechner, auf dem Ollama läuft."
+en = "This Ollama has no models. RustyMail downloads none; that works with “ollama pull” on the computer Ollama runs on."
+
+[ollama_hint]
+de = "Ein Ollama, das schon läuft — auf diesem Rechner oder einem anderen im Netz oder VPN. RustyMail startet und installiert nichts."
+en = "An Ollama that is already running — on this computer or another one in the network or VPN. RustyMail starts and installs nothing."
+
+[saved_when_model_chosen]
+de = "Gespeichert wird, sobald ein Modell gewählt ist. Bis dahin gilt die bisherige Quelle."
+en = "It is saved as soon as a model is chosen. Until then the previous source applies."
+
+[assistant_accounts_hint]
+de = "Für welche Konten der Assistent Mails lesen darf. Er liest nur, wenn du in einem Gespräch „Zusammenfassen“ drückst."
+en = "Which accounts the assistant may read mails of. It only reads when you press “Summarize” in a conversation."
+
+[target_switched_on_at]
+de = "{target} Eingeschaltet am {when}."
+en = "{target} Switched on {when}."
+
+# ---------------------------------------------------------------- Editor field
+
+[link_target_placeholder]
+de = "https://… oder name@…"
+en = "https://… or name@…"
+
+[message_placeholder]
+de = "Nachricht"
+en = "Message"
+note = "Placeholder of the empty compose field."
+
+[preserved_block_tooltip]
+de = "Übernommen, wie es war (Tabelle oder Layout). Bleibt beim Senden unverändert; markieren und löschen nimmt es heraus."
+en = "Taken over as it was (table or layout). Stays unchanged when sent; selecting and deleting takes it out."
+
+# ---------------------------------------------------------------- Language choice
+
+[language_heading]
+de = "Sprache"
+en = "Language"
+
+[language_automatic]
+de = "Automatisch (System)"
+en = "Automatic (system)"
+
+[language_hint]
+de = "Automatisch folgt der Sprachliste des Systems; nennt sie weder Deutsch noch Englisch, gilt Deutsch."
+en = "Automatic follows the system's list of languages; if it names neither German nor English, German applies."
+
+[language_not_saved]
+de = "Sprache gilt bis zum Beenden — speichern ging nicht: {error}"
+en = "Language applies until you quit — saving failed: {error}"

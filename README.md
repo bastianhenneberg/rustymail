@@ -182,6 +182,17 @@ hier wird zuerst mit dem neuen Passwort angemeldet; klappt das nicht, bleibt
 das alte im Schlüsselbund. Eine laufende App danach neu starten. Konten mit
 Browser-Anmeldung haben kein Passwort und werden abgelehnt.
 
+## Sprache (Desktop)
+
+Die Desktop-App spricht Deutsch, solange niemand eine Sprache wählt (Bastian,
+23.12.2026: „Deutsch (Empfohlen)“) — auch auf Rechnern mit `LANG=en_US`. In
+Einstellungen → Darstellung gibt es „Automatisch (System)“, „Deutsch“ und
+„English“; „Automatisch“ folgt der Sprachliste des Systems und ist eine Wahl,
+nicht die Vorgabe. Die Wahl steht in der Datei `language` im Datenverzeichnis
+(`auto`/`de`/`en`) und wirkt sofort. Fehlt die Datei, gilt
+`language_choice::DEFAULT` (Deutsch). Die Kommandozeile (`konto-einrichten`,
+`konto-passwort`) folgt derselben Wahl.
+
 ## Browser-Anmeldung (Google und Microsoft)
 
 Gmail und Outlook/Microsoft 365 nehmen kein gewöhnliches Passwort. Die

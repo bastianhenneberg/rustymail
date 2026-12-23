@@ -18,8 +18,8 @@ use gpui_kit::component::{Theme, ThemeConfig, ThemeMode, ThemeRegistry};
 use gpui_kit::{App, Hsla};
 
 const COLOR_TABLE: &str = include_str!("../../../farben/bienenstock.json");
-const BEEHIVE_LIGHT: &str = "Bienenstock Hell";
-const BEEHIVE_DARK: &str = "Bienenstock Dunkel";
+const BEEHIVE_LIGHT: &str = "Bienenstock Hell"; // i18n: keep — theme id in the kit's registry, never shown
+const BEEHIVE_DARK: &str = "Bienenstock Dunkel"; // i18n: keep — theme id, never shown
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub(crate) enum ColorScheme {
@@ -30,10 +30,12 @@ pub(crate) enum ColorScheme {
 }
 
 impl ColorScheme {
-    pub(crate) const ALL: [(ColorScheme, &'static str); 2] = [
-        (ColorScheme::Standard, "Standard"),
-        (ColorScheme::Beehive, "Bienenstock"),
-    ];
+    pub(crate) fn all() -> [(ColorScheme, &'static str); 2] {
+        [
+            (ColorScheme::Standard, mail_texts::color_scheme_standard()),
+            (ColorScheme::Beehive, mail_texts::color_scheme_beehive()),
+        ]
+    }
 
     fn word(self) -> &'static str {
         match self {
@@ -60,7 +62,7 @@ impl ColorScheme {
         if let Some(folder) = target.parent() {
             std::fs::create_dir_all(folder)?;
         }
-        let temporary = target.with_extension("neu");
+        let temporary = target.with_extension("neu"); // i18n: keep — a stored name
         std::fs::write(&temporary, format!("{}\n", self.word()))?;
         std::fs::rename(temporary, target)
     }
@@ -161,7 +163,7 @@ mod tests {
             std::env::temp_dir().join(format!("rustymail-farbschema-{}", std::process::id()));
         let file = ColorScheme::file(folder.to_str().unwrap());
         assert_eq!(ColorScheme::read_from(&file), ColorScheme::Standard);
-        for (schema, _) in ColorScheme::ALL {
+        for (schema, _) in ColorScheme::all() {
             schema.save_to(&file).unwrap();
             assert_eq!(ColorScheme::read_from(&file), schema);
         }
@@ -279,7 +281,7 @@ mod tests {
         let ran = done.clone();
         gpui_kit::platform::headless().run(move |cx| {
             gpui_kit::init(cx);
-            for (schema, name) in ColorScheme::ALL {
+            for (schema, name) in ColorScheme::all() {
                 for mode in MODES {
                     schema.apply(mode, cx);
                     let t = Theme::global(cx);
@@ -320,7 +322,7 @@ mod tests {
                 let theme = Theme::global(cx);
                 format!("{:?}{:?}", theme.colors, theme.tokens)
             };
-            let all: Vec<_> = ColorScheme::ALL
+            let all: Vec<_> = ColorScheme::all()
                 .into_iter()
                 .flat_map(|(schema, _)| MODES.map(|mode| (schema, mode)))
                 .collect();

@@ -169,7 +169,7 @@ pub(crate) fn save_to(pane_widths: &PaneWidths, target: &Path) -> std::io::Resul
     if let Some(width) = pane_widths.list {
         content.push_str(&format!("liste {width}\n"));
     }
-    let temporary = target.with_extension("neu");
+    let temporary = target.with_extension("neu"); // i18n: keep — a stored name
     std::fs::write(&temporary, content)?;
     std::fs::rename(temporary, target)
 }
@@ -251,9 +251,7 @@ impl Mailbox {
         self.drags = false;
         if let Err(error) = save_to(&self.pane_widths, &file(&data_dir())) {
             tracing::warn!(%error, "pane widths not saved");
-            self.hint = Some(format!(
-                "Spaltenbreite gilt bis zum Beenden — speichern ging nicht: {error}"
-            ));
+            self.hint = Some(mail_texts::pane_widths_not_saved(error));
         }
         cx.notify();
     }

@@ -87,10 +87,8 @@ impl Mailbox {
                             _ = cancelled => return None,
                         };
                         Some(match return_ {
-                            Err(_) => Err("Aus dem Browser kam keine Antwort. Bitte noch einmal \
-                                           versuchen."
-                                .to_owned()),
-                            Ok(Err(error)) => Err(format!("Rückkehr aus dem Browser: {error}")),
+                            Err(_) => Err(mail_texts::login_no_answer().to_owned()),
+                            Ok(Err(error)) => Err(mail_texts::browser_return_failed(error)),
                             Ok(Ok(address)) => core
                                 .finish_login(address)
                                 .await
@@ -145,9 +143,9 @@ impl Mailbox {
                 settings.check = Some(done.health);
                 settings.browser_hint = Some(
                     if done.new {
-                        "Konto angelegt."
+                        mail_texts::account_created()
                     } else {
-                        "Neu angemeldet."
+                        mail_texts::logged_in_again()
                     }
                     .to_owned(),
                 );
@@ -195,19 +193,21 @@ impl Mailbox {
             (Some(run), _) => {
                 let address = run.address.clone();
                 block
-                    .child(div().text_sm().whitespace_normal().child(format!(
-                        "Bitte im Browser bei {} anmelden. Danach geht es hier weiter.",
-                        run.provider.name()
-                    )))
+                    .child(
+                        div()
+                            .text_sm()
+                            .whitespace_normal()
+                            .child(mail_texts::log_in_at_browser(run.provider.name())),
+                    )
                     .child(
                         h_flex()
                             .gap_2()
                             .when_some(address, |row, address| {
                                 row.child(
-                                    Button::new("browser-adresse")
+                                    Button::new("browser-adresse") // i18n: keep — element id
                                         .outline()
                                         .small()
-                                        .label("Kein Browser offen? Adresse kopieren")
+                                        .label(mail_texts::no_browser_copy_address())
                                         .on_click(move |_, _, cx| {
                                             cx.write_to_clipboard(ClipboardItem::new_string(
                                                 address.clone(),
@@ -216,10 +216,10 @@ impl Mailbox {
                                 )
                             })
                             .child(
-                                Button::new("browser-abbrechen")
+                                Button::new("browser-abbrechen") // i18n: keep — element id
                                     .ghost()
                                     .small()
-                                    .label("Abbrechen")
+                                    .label(mail_texts::cancel())
                                     .on_click(cx.listener(|this, _, _window, cx| {
                                         if let Some(settings) = this.settings.as_mut() {
                                             settings.browser = None;
@@ -233,11 +233,11 @@ impl Mailbox {
                 .child(div().text_sm().whitespace_normal().child(if needed {
                     mail_core::login::login_required_text().to_owned()
                 } else {
-                    format!("Angemeldet über {}.", provider.name())
+                    mail_texts::logged_in_via(provider.name())
                 }))
                 .child(h_flex().child(button(
-                    "browser-neu",
-                    "Neu anmelden".to_owned(),
+                    "browser-neu", // i18n: keep — element id
+                    mail_texts::log_in_again().to_owned(),
                     provider,
                     needed,
                 ))),
@@ -246,13 +246,13 @@ impl Mailbox {
                     .gap_2()
                     .child(button(
                         "browser-google",
-                        "Mit Google anmelden".to_owned(),
+                        mail_texts::log_in_with_google().to_owned(),
                         Provider::Google,
                         false,
                     ))
                     .child(button(
                         "browser-microsoft",
-                        "Mit Microsoft anmelden".to_owned(),
+                        mail_texts::log_in_with_microsoft().to_owned(),
                         Provider::Microsoft,
                         false,
                     )),
@@ -262,10 +262,7 @@ impl Mailbox {
             block = block.child(div().text_sm().whitespace_normal().child(hint.clone()));
         }
         if new {
-            block = block.child(quiet(
-                "Oder ein anderes Postfach mit Server und Passwort:",
-                cx,
-            ));
+            block = block.child(quiet(mail_texts::or_other_mailbox(), cx));
         }
         Some(block.into_any_element())
     }
