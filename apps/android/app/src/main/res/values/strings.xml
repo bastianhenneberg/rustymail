@@ -16,7 +16,10 @@
     <string name="allow_installing">Installieren erlauben</string>
     <string name="allow_installing_explained">Damit RustyMail neue Versionen selbst installieren kann, braucht es einmal deine Erlaubnis. Schalte sie auf der nächsten Seite ein und geh zurück. Das Update lädt dann von selbst.</string>
     <string name="always_load_from">Immer von %1$s laden</string>
-    <string name="and_more">… und %1$d weitere</string>
+    <plurals name="and_more">
+        <item quantity="one">… und %1$d weitere</item>
+        <item quantity="other">… und %1$d weitere</item>
+    </plurals>
     <string name="api_key">API-Schlüssel</string>
     <string name="api_key_rejected_check_settings">Anthropic hat den API-Schlüssel abgelehnt. Bitte in den Einstellungen prüfen oder neu eintragen.</string>
     <string name="api_key_removed">API-Schlüssel entfernt.</string>
@@ -347,7 +350,10 @@
     <string name="today">Heute</string>
     <string name="tomorrow_at">morgen %1$s</string>
     <string name="tomorrow_morning">Morgen früh</string>
-    <string name="too_many_requests_retry_in">Zu viele Anfragen an das Modell. Bitte in etwa %1$d Sekunden noch einmal.</string>
+    <plurals name="too_many_requests_retry_in">
+        <item quantity="one">Zu viele Anfragen an das Modell. Bitte in etwa %1$d Sekunde noch einmal.</item>
+        <item quantity="other">Zu viele Anfragen an das Modell. Bitte in etwa %1$d Sekunden noch einmal.</item>
+    </plurals>
     <string name="treat_as_sent">Als gesendet behandeln</string>
     <string name="treated_as_sent">Als gesendet behandelt.</string>
     <string name="underlined">Unterstrichen</string>

@@ -166,7 +166,9 @@ internal fun display(
 
         is AssistantException.TooManyRequests -> {
             Summary.Failed(
-                fehler.retryInS?.let { texts.get(R.string.too_many_requests_retry_in, it.toLong()) }
+                fehler.retryInS?.let {
+                    texts.plural(R.plurals.too_many_requests_retry_in, it.toInt(), it.toLong())
+                }
                     ?: errorText(fehler),
                 toSettings = false,
             )

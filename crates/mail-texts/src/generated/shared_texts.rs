@@ -94,16 +94,18 @@ pub fn always_load_from_in(language: Language, sender: impl std::fmt::Display) -
     }
 }
 
-/// … und {count} weitere
+/// … und {count} weitere / … und {count} weitere
 pub fn and_more(count: u64) -> String {
     and_more_in(crate::language(), count)
 }
 
 /// [`and_more`] in a given language.
 pub fn and_more_in(language: Language, count: u64) -> String {
-    match language {
-        Language::German => format!("… und {count} weitere", count = count),
-        Language::English => format!("… and {count} more", count = count),
+    match (language, count == 1) {
+        (Language::German, true) => format!("… und {count} weitere", count = count),
+        (Language::German, false) => format!("… und {count} weitere", count = count),
+        (Language::English, true) => format!("… and {count} more", count = count),
+        (Language::English, false) => format!("… and {count} more", count = count),
     }
 }
 
@@ -2345,16 +2347,18 @@ pub fn tomorrow_morning_in(language: Language) -> &'static str {
     }
 }
 
-/// Zu viele Anfragen an das Modell. Bitte in etwa {seconds} Sekunden noch einmal.
+/// Zu viele Anfragen an das Modell. Bitte in etwa {seconds} Sekunde noch einmal. / Zu viele Anfragen an das Modell. Bitte in etwa {seconds} Sekunden noch einmal.
 pub fn too_many_requests_retry_in(seconds: u64) -> String {
     too_many_requests_retry_in_in(crate::language(), seconds)
 }
 
 /// [`too_many_requests_retry_in`] in a given language.
 pub fn too_many_requests_retry_in_in(language: Language, seconds: u64) -> String {
-    match language {
-        Language::German => format!("Zu viele Anfragen an das Modell. Bitte in etwa {seconds} Sekunden noch einmal.", seconds = seconds),
-        Language::English => format!("Too many requests to the model. Please try again in about {seconds} seconds.", seconds = seconds),
+    match (language, seconds == 1) {
+        (Language::German, true) => format!("Zu viele Anfragen an das Modell. Bitte in etwa {seconds} Sekunde noch einmal.", seconds = seconds),
+        (Language::German, false) => format!("Zu viele Anfragen an das Modell. Bitte in etwa {seconds} Sekunden noch einmal.", seconds = seconds),
+        (Language::English, true) => format!("Too many requests to the model. Please try again in about {seconds} second.", seconds = seconds),
+        (Language::English, false) => format!("Too many requests to the model. Please try again in about {seconds} seconds.", seconds = seconds),
     }
 }
 

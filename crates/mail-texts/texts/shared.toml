@@ -1121,8 +1121,10 @@ en = "(no subject)"
 on = ["desktop", "android"]
 
 [and_more]
-de = "… und {count:n} weitere"
-en = "… and {count:n} more"
+de.one = "… und {count:n} weitere"
+de.other = "… und {count:n} weitere"
+en.one = "… and {count:n} more"
+en.other = "… and {count:n} more"
 on = ["desktop", "android"]
 
 [mail_font]
@@ -1300,8 +1302,10 @@ en = "No API key is stored for Claude yet."
 on = ["desktop", "android"]
 
 [too_many_requests_retry_in]
-de = "Zu viele Anfragen an das Modell. Bitte in etwa {seconds:n} Sekunden noch einmal."
-en = "Too many requests to the model. Please try again in about {seconds:n} seconds."
+de.one = "Zu viele Anfragen an das Modell. Bitte in etwa {seconds:n} Sekunde noch einmal."
+de.other = "Zu viele Anfragen an das Modell. Bitte in etwa {seconds:n} Sekunden noch einmal."
+en.one = "Too many requests to the model. Please try again in about {seconds:n} second."
+en.other = "Too many requests to the model. Please try again in about {seconds:n} seconds."
 on = ["desktop", "android"]
 
 # ---------------------------------------------------------------- Merged after I2–I4
