@@ -59,11 +59,11 @@ paket=$(ls "$ablage"/pakete/rustymail-[0-9]*.pkg.tar.zst)
 # Das fertige (gestrippte) Binary im Paket noch einmal: kein test-support.
 mkdir -p "$ablage/tmp/inhalt"
 tar -C "$ablage/tmp/inhalt" -xf "$paket" usr/bin/rustymail
-if grep -aq AlleszulasserPruefer "$ablage/tmp/inhalt/usr/bin/rustymail"; then
+if grep -aq AcceptAnyVerifier "$ablage/tmp/inhalt/usr/bin/rustymail"; then
   echo "FEHLER: Das Paket enthält einen Testbau (test-support)." >&2
   exit 1
 fi
-echo "Paket ohne test-support: AlleszulasserPruefer kommt im Binary nicht vor." \
+echo "Paket ohne test-support: AcceptAnyVerifier kommt im Binary nicht vor." \
   | tee "$ablage/protokoll/test-support.txt"
 
 # --- 2. Prüfen in einem frischen Container ----------------------------------
