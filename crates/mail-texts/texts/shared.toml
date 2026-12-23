@@ -1,0 +1,1305 @@
+# Texts that at least two apps show, word for word. Written once by I1
+# (#11774) from the literals of desktop, Android and iOS at 1e30fc5; German is
+# byte for byte what stood there. `on` names the apps that use the entry:
+# Rust code is generated for `desktop`, `strings.xml` for `android`, the
+# String Catalog for `ios`.
+#
+# Only I1 writes this file. A text a later step needs on a second platform
+# goes into that platform's own file; I6 moves duplicates here.
+#
+# Where an app built a sentence from pieces ("von Claude" with "von "
+# stripped again, START + rest), the entry is the whole sentence: English
+# cannot be glued from German pieces.
+
+# ---------------------------------------------------------------- Actions on mails
+
+[reply]
+de = "Antworten"
+en = "Reply"
+on = ["desktop", "android", "ios"]
+
+[reply_all]
+de = "Allen antworten"
+en = "Reply all"
+on = ["desktop", "android", "ios"]
+
+[forward]
+de = "Weiterleiten"
+en = "Forward"
+on = ["desktop", "android", "ios"]
+
+[archive]
+de = "Archivieren"
+en = "Archive"
+on = ["desktop", "android", "ios"]
+
+[delete]
+de = "Löschen"
+en = "Delete"
+on = ["desktop", "android", "ios"]
+
+[mark_read]
+de = "Als gelesen markieren"
+en = "Mark as read"
+on = ["desktop", "android", "ios"]
+
+[mark_unread]
+de = "Als ungelesen markieren"
+en = "Mark as unread"
+on = ["desktop", "android", "ios"]
+
+[flag]
+de = "Markieren"
+en = "Flag"
+on = ["desktop", "android", "ios"]
+
+[unflag]
+de = "Markierung entfernen"
+en = "Remove flag"
+on = ["desktop", "android", "ios"]
+
+[move_to]
+de = "Verschieben nach"
+en = "Move to"
+on = ["desktop", "android", "ios"]
+
+[snooze]
+de = "Schlummern"
+en = "Snooze"
+on = ["desktop", "android", "ios"]
+note = "The action. The folder's displayed name is folder_snoozed (core)."
+
+[snooze_until]
+de = "Schlummern bis"
+en = "Snooze until"
+on = ["desktop", "ios"]
+
+[snoozing_until]
+de = "schlummern bis {when}"
+en = "snooze until {when}"
+on = ["android", "ios"]
+note = "Undo bar after snoozing."
+
+[snoozed_until]
+de = "schlummert bis {when}"
+en = "snoozed until {when}"
+on = ["android", "ios"]
+
+[until]
+de = "bis {when}"
+en = "until {when}"
+on = ["desktop", "android"]
+
+[mark_spam]
+de = "Als Spam"
+en = "Mark as spam"
+on = ["android", "ios"]
+
+[moved_to]
+de = "verschoben nach {folder}"
+en = "moved to {folder}"
+on = ["android", "ios"]
+
+[select]
+de = "Auswählen"
+en = "Select"
+on = ["android", "ios"]
+
+[selected_count]
+de.one = "{count:n} ausgewählt"
+de.other = "{count:n} ausgewählt"
+en.one = "{count:n} selected"
+en.other = "{count:n} selected"
+on = ["desktop", "android", "ios"]
+
+[more]
+de = "Mehr"
+en = "More"
+on = ["android", "ios"]
+
+[undo]
+de = "Rückgängig"
+en = "Undo"
+on = ["desktop", "android", "ios"]
+
+[redo]
+de = "Wiederholen"
+en = "Redo"
+on = ["android", "ios"]
+
+[open]
+de = "Öffnen"
+en = "Open"
+on = ["desktop", "android"]
+
+[open_in_browser]
+de = "Im Browser öffnen"
+en = "Open in browser"
+on = ["desktop", "ios"]
+
+[open_link_question]
+de = "Verweis öffnen?"
+en = "Open link?"
+on = ["desktop", "ios"]
+
+[share_file]
+de = "{file} teilen"
+en = "Share {file}"
+on = ["android", "ios"]
+
+[remove_item]
+de = "{item} entfernen"
+en = "Remove {item}"
+on = ["android", "ios"]
+
+[expand]
+de = "Aufklappen"
+en = "Expand"
+on = ["desktop", "android"]
+
+[collapse]
+de = "Zuklappen"
+en = "Collapse"
+on = ["desktop", "android"]
+
+# ---------------------------------------------------------------- Common buttons
+
+[cancel]
+de = "Abbrechen"
+en = "Cancel"
+on = ["desktop", "android", "ios"]
+
+[save]
+de = "Speichern"
+en = "Save"
+on = ["desktop", "android", "ios"]
+
+[remove]
+de = "Entfernen"
+en = "Remove"
+on = ["desktop", "android", "ios"]
+
+[close]
+de = "Schließen"
+en = "Close"
+on = ["desktop", "android", "ios"]
+
+[discard]
+de = "Verwerfen"
+en = "Discard"
+on = ["desktop", "android", "ios"]
+
+[apply]
+de = "Übernehmen"
+en = "Apply"
+on = ["desktop", "android", "ios"]
+
+[change]
+de = "Ändern"
+en = "Change"
+on = ["desktop", "ios"]
+
+[show]
+de = "Anzeigen"
+en = "Show"
+on = ["desktop", "android", "ios"]
+
+[retry]
+de = "Erneut versuchen"
+en = "Try again"
+on = ["desktop", "android", "ios"]
+
+[once_more]
+de = "Noch einmal"
+en = "Once more"
+on = ["android", "ios"]
+
+[saved]
+de = "Gespeichert"
+en = "Saved"
+on = ["desktop", "ios"]
+
+[off]
+de = "Aus"
+en = "Off"
+on = ["desktop", "android", "ios"]
+
+[settings]
+de = "Einstellungen"
+en = "Settings"
+on = ["desktop", "android", "ios"]
+
+[search]
+de = "Suche"
+en = "Search"
+on = ["desktop", "ios"]
+
+[search_action]
+de = "Suchen"
+en = "Search"
+on = ["android", "ios"]
+note = "The button or field that starts a search; `search` is the screen's title."
+
+[folders]
+de = "Ordner"
+en = "Folders"
+on = ["android", "ios"]
+
+[compose]
+de = "Schreiben"
+en = "Compose"
+on = ["android", "ios"]
+
+# ---------------------------------------------------------------- Mail list
+
+[filter_all]
+de = "Alle"
+en = "All"
+on = ["desktop", "android", "ios"]
+
+[filter_unread]
+de = "Ungelesen"
+en = "Unread"
+on = ["desktop", "android", "ios"]
+
+[filter_flagged]
+de = "Markiert"
+en = "Flagged"
+on = ["desktop", "android", "ios"]
+
+[filter_with_attachment]
+de = "Mit Anhang"
+en = "With attachment"
+on = ["desktop", "android", "ios"]
+
+[sort_newest_first]
+de = "Neueste zuerst"
+en = "Newest first"
+on = ["desktop", "android", "ios"]
+
+[sort_oldest_first]
+de = "Älteste zuerst"
+en = "Oldest first"
+on = ["desktop", "android", "ios"]
+
+[sort_sender]
+de = "Absender A–Z"
+en = "Sender A–Z"
+on = ["desktop", "android", "ios"]
+
+[sort_this_folder]
+de = "Sortieren (dieser Ordner)"
+en = "Sort (this folder)"
+on = ["desktop", "android", "ios"]
+
+[filter_and_sort]
+de = "Filtern und sortieren"
+en = "Filter and sort"
+on = ["android", "ios"]
+
+[clear_filter]
+de = "Filter aufheben"
+en = "Clear filter"
+on = ["android", "ios"]
+
+[back_to_newest_first]
+de = "Wieder neueste zuerst"
+en = "Newest first again"
+on = ["android", "ios"]
+
+[no_messages_in_folder]
+de = "Keine Nachrichten in diesem Ordner."
+en = "No messages in this folder."
+on = ["desktop", "android"]
+
+[no_unread_in]
+de = "Keine ungelesenen Mails in {folder}"
+en = "No unread mails in {folder}"
+on = ["android", "ios"]
+note = "Android ends the sentence with a period, iOS does not; the app bees decide."
+
+[no_flagged_in]
+de = "Keine markierten Mails in {folder}"
+en = "No flagged mails in {folder}"
+on = ["android", "ios"]
+
+[no_attachments_in]
+de = "Keine Mails mit Anhang in {folder}"
+en = "No mails with attachments in {folder}"
+on = ["android", "ios"]
+
+[this_folder]
+de = "diesem Ordner"
+en = "this folder"
+on = ["android", "ios"]
+note = "Stands for {folder} in the three sentences above when no folder name is known."
+
+[draft]
+de = "Entwurf"
+en = "Draft"
+on = ["android", "ios"]
+
+[message_count]
+de.one = "{count:n} Nachricht"
+de.other = "{count:n} Nachrichten"
+en.one = "{count:n} message"
+en.other = "{count:n} messages"
+on = ["android", "ios"]
+note = "The apps showed only the plural form; the singular is new."
+
+[thread_count]
+de.one = "{count:n} Gespräch"
+de.other = "{count:n} Gespräche"
+en.one = "{count:n} conversation"
+en.other = "{count:n} conversations"
+on = ["desktop", "android"]
+note = "The apps showed only the plural form; the singular is new."
+
+[older_messages]
+de.one = "{count:n} ältere Nachricht"
+de.other = "{count:n} ältere Nachrichten"
+en.one = "{count:n} older message"
+en.other = "{count:n} older messages"
+on = ["desktop", "ios"]
+note = "The apps showed only the plural form; the singular is new."
+
+# ---------------------------------------------------------------- Fetching older mails
+
+[fetch_older]
+de = "Ältere vom Server holen"
+en = "Fetch older from the server"
+on = ["desktop", "android", "ios"]
+
+[fetching_older]
+de = "Ältere Mails werden geholt …"
+en = "Fetching older mails …"
+on = ["desktop", "android", "ios"]
+
+[no_older_mails]
+de = "Keine älteren Mails in diesem Ordner."
+en = "No older mails in this folder."
+on = ["desktop", "android", "ios"]
+
+[not_fetched]
+de = "Nicht geholt: {reason}"
+en = "Not fetched: {reason}"
+on = ["desktop", "android", "ios"]
+
+[only_mails_on_device]
+de = "Nur Mails auf diesem Gerät."
+en = "Only mails on this device."
+on = ["desktop", "android", "ios"]
+
+[offline_older_on_server]
+de = "Offline. Ältere Mails liegen auf dem Server."
+en = "Offline. Older mails are on the server."
+on = ["android", "ios"]
+
+# ---------------------------------------------------------------- Search
+
+[search_on_server]
+de = "Auch auf dem Server suchen"
+en = "Also search on the server"
+on = ["desktop", "android", "ios"]
+
+[searching_on_server]
+de = "Suche auf dem Server …"
+en = "Searching on the server …"
+on = ["desktop", "android", "ios"]
+
+[searched_on_server]
+de = "Auch auf dem Server gesucht."
+en = "Also searched on the server."
+on = ["desktop", "android"]
+
+# ---------------------------------------------------------------- Conversation
+
+[today]
+de = "Heute"
+en = "Today"
+on = ["desktop", "android", "ios"]
+
+[yesterday]
+de = "Gestern"
+en = "Yesterday"
+on = ["desktop", "android", "ios"]
+
+[in_reply_to_you]
+de = "auf deine Nachricht"
+en = "to your message"
+on = ["desktop", "android", "ios"]
+note = "Under a message that answers one further up: “in reply to your message”."
+
+[in_reply_to]
+de = "auf {name}"
+en = "to {name}"
+on = ["desktop", "android", "ios"]
+
+[to_recipients]
+de = "an {recipients}"
+en = "to {recipients}"
+on = ["desktop", "android"]
+
+[plain_view]
+de = "Schlichte Ansicht"
+en = "Plain view"
+on = ["desktop", "android", "ios"]
+
+[original_view]
+de = "Originalansicht"
+en = "Original view"
+on = ["desktop", "android", "ios"]
+
+[show_history]
+de = "Verlauf zeigen"
+en = "Show history"
+on = ["desktop", "android", "ios"]
+
+[hide_history]
+de = "Verlauf ausblenden"
+en = "Hide history"
+on = ["desktop", "android", "ios"]
+
+[history_shown]
+de = "Verlauf eingeblendet"
+en = "History shown"
+on = ["desktop", "android", "ios"]
+
+[whole_signature]
+de = "Ganze Signatur"
+en = "Whole signature"
+on = ["desktop", "android", "ios"]
+
+[shorten_signature]
+de = "Signatur kürzen"
+en = "Shorten signature"
+on = ["desktop", "android", "ios"]
+
+[signature_as_before]
+de = "Signatur wie zuvor: {row}"
+en = "Signature as before: {row}"
+on = ["desktop", "android", "ios"]
+
+[quoted_hidden]
+de.one = "1 zitierte Nachricht ausgeblendet, sie steht im Gespräch"
+de.other = "{count:n} zitierte Nachrichten ausgeblendet, alle stehen im Gespräch"
+en.one = "1 quoted message hidden, it is in the conversation"
+en.other = "{count:n} quoted messages hidden, all are in the conversation"
+on = ["android", "ios"]
+
+[attachment]
+de = "Anhang"
+en = "Attachment"
+on = ["desktop", "android", "ios"]
+
+[image]
+de = "Bild"
+en = "Image"
+on = ["android", "ios"]
+
+# ---------------------------------------------------------------- Remote images
+
+[load_images]
+de = "Bilder laden"
+en = "Load images"
+on = ["desktop", "android", "ios"]
+
+[always_load_from]
+de = "Immer von {sender} laden"
+en = "Always load from {sender}"
+on = ["desktop", "android", "ios"]
+
+[images_load_automatically_from]
+de = "Bilder von {sender} laden automatisch."
+en = "Images from {sender} load automatically."
+on = ["desktop", "android", "ios"]
+
+[stop_loading_automatically]
+de = "Nicht mehr automatisch laden"
+en = "Stop loading automatically"
+on = ["desktop", "android", "ios"]
+
+[images_blocked]
+de = "Bilder gesperrt: Sie verraten dem Absender, wann du liest."
+en = "Images blocked: they tell the sender when you read."
+on = ["android", "ios"]
+
+[load_images_automatically]
+de = "Bilder automatisch laden"
+en = "Load images automatically"
+on = ["desktop", "android", "ios"]
+
+[approved_senders_learn]
+de = "Diese Absender erfahren, wann du ihre Mails öffnest."
+en = "These senders learn when you open their mails."
+on = ["desktop", "android", "ios"]
+
+[no_approved_sender]
+de = "Noch kein Absender. In einer Mail mit gesperrten Bildern: „Immer von … laden“."
+en = "No sender yet. In a mail with blocked images: “Always load from …”."
+on = ["android", "ios"]
+
+# ---------------------------------------------------------------- Composing
+
+[new_message]
+de = "Neue Nachricht"
+en = "New message"
+on = ["android", "ios"]
+
+[send]
+de = "Senden"
+en = "Send"
+on = ["desktop", "android", "ios"]
+
+[sent_done]
+de = "Gesendet."
+en = "Sent."
+on = ["desktop", "android", "ios"]
+
+[discarded]
+de = "Verworfen."
+en = "Discarded."
+on = ["android", "ios"]
+
+[draft_discard_question]
+de = "Entwurf verwerfen?"
+en = "Discard draft?"
+on = ["android", "ios"]
+
+[draft_discarded]
+de = "Entwurf verworfen."
+en = "Draft discarded."
+on = ["android", "ios"]
+
+[drafts_discarded]
+de.one = "1 Entwurf verworfen."
+de.other = "{count:n} Entwürfe verworfen."
+en.one = "1 draft discarded."
+en.other = "{count:n} drafts discarded."
+on = ["android", "ios"]
+note = "The apps showed only the plural form; draft_discarded is the single one."
+
+[send_anyway]
+de = "Trotzdem senden"
+en = "Send anyway"
+on = ["desktop", "android"]
+
+[treat_as_sent]
+de = "Als gesendet behandeln"
+en = "Treat as sent"
+on = ["desktop", "android"]
+
+[treated_as_sent]
+de = "Als gesendet behandelt."
+en = "Treated as sent."
+on = ["android", "ios"]
+
+[message_empty]
+de = "Die Nachricht ist leer."
+en = "The message is empty."
+on = ["desktop", "android", "ios"]
+
+[subject]
+de = "Betreff"
+en = "Subject"
+on = ["desktop", "android", "ios"]
+
+[message]
+de = "Nachricht"
+en = "Message"
+on = ["desktop", "android"]
+
+[cc]
+de = "Kopie"
+en = "Cc"
+on = ["android", "ios"]
+
+[bcc]
+de = "Blindkopie"
+en = "Bcc"
+on = ["android", "ios"]
+
+[cc_and_bcc]
+de = "Kopie, Blindkopie"
+en = "Cc, Bcc"
+on = ["android", "ios"]
+
+[attach]
+de = "Anhängen"
+en = "Attach"
+on = ["desktop", "android", "ios"]
+
+[attach_signature]
+de = "Signatur anhängen"
+en = "Add signature"
+on = ["android", "ios"]
+
+[formatted]
+de = "Formatiert"
+en = "Formatted"
+on = ["desktop", "android", "ios"]
+
+[plain_text]
+de = "Nur Text"
+en = "Plain text"
+on = ["desktop", "android", "ios"]
+
+[write_formatted]
+de = "Formatiert schreiben"
+en = "Write formatted"
+on = ["desktop", "android"]
+
+[write_plain_question]
+de = "Als reinen Text schreiben?"
+en = "Write as plain text?"
+on = ["android", "ios"]
+
+# ---------------------------------------------------------------- Reply and forward header (goes into the mail)
+
+[quote_attribution]
+de = "Am {date} schrieb {sender}:"
+en = "On {date}, {sender} wrote:"
+on = ["desktop", "android", "ios"]
+note = "Above the quote of a reply; goes into the mail, in the app's language. The core recognises the line by its trailing colon."
+
+[forward_header]
+de = "---------- Weitergeleitete Nachricht ----------"
+en = "---------- Forwarded message ----------"
+on = ["desktop", "android", "ios"]
+note = "The core recognises both languages (signature placement), so the English text must stay as it is once released."
+
+[forward_from]
+de = "Von: {from}"
+en = "From: {from}"
+on = ["desktop", "android", "ios"]
+
+[forward_date]
+de = "Datum: {date}"
+en = "Date: {date}"
+on = ["desktop", "android", "ios"]
+
+[forward_subject]
+de = "Betreff: {subject}"
+en = "Subject: {subject}"
+on = ["desktop", "android", "ios"]
+
+[forward_to]
+de = "An: {to}"
+en = "To: {to}"
+on = ["desktop", "android", "ios"]
+
+[forward_cc]
+de = "Kopie: {cc}"
+en = "Cc: {cc}"
+on = ["desktop", "android", "ios"]
+
+# ---------------------------------------------------------------- Editor
+
+[bold]
+de = "Fett"
+en = "Bold"
+on = ["android", "ios"]
+
+[italic]
+de = "Kursiv"
+en = "Italic"
+on = ["android", "ios"]
+
+[underlined]
+de = "Unterstrichen"
+en = "Underlined"
+on = ["android", "ios"]
+
+[strikethrough]
+de = "Durchgestrichen"
+en = "Strikethrough"
+on = ["desktop", "android", "ios"]
+
+[bulleted_list]
+de = "Aufzählung"
+en = "Bulleted list"
+on = ["desktop", "android", "ios"]
+
+[numbered_list]
+de = "Nummerierte Liste"
+en = "Numbered list"
+on = ["desktop", "android", "ios"]
+
+[block_quote]
+de = "Zitat"
+en = "Quote"
+on = ["desktop", "android", "ios"]
+
+[indent]
+de = "Einrücken"
+en = "Indent"
+on = ["android", "ios"]
+
+[outdent]
+de = "Ausrücken"
+en = "Outdent"
+on = ["android", "ios"]
+
+[alignment]
+de = "Ausrichtung"
+en = "Alignment"
+on = ["android", "ios"]
+
+[align_left]
+de = "Links"
+en = "Left"
+on = ["android", "ios"]
+
+[align_center]
+de = "Zentriert"
+en = "Centered"
+on = ["desktop", "android"]
+
+[align_right]
+de = "Rechts"
+en = "Right"
+on = ["android", "ios"]
+
+[link]
+de = "Link"
+en = "Link"
+on = ["android", "ios"]
+
+[link_hint]
+de = "https://… oder name@…"
+en = "https://… or name@…"
+on = ["desktop", "ios"]
+
+[insert_image]
+de = "Bild einfügen"
+en = "Insert image"
+on = ["android", "ios"]
+
+[clear_formatting]
+de = "Formatierung entfernen"
+en = "Clear formatting"
+on = ["desktop", "android", "ios"]
+
+[font_size]
+de = "Schriftgröße"
+en = "Font size"
+on = ["desktop", "ios"]
+
+[size_small]
+de = "Klein"
+en = "Small"
+on = ["desktop", "android", "ios"]
+
+[size_normal]
+de = "Normal"
+en = "Normal"
+on = ["desktop", "ios"]
+
+[size_large]
+de = "Groß"
+en = "Large"
+on = ["desktop", "android", "ios"]
+
+[text_color]
+de = "Textfarbe"
+en = "Text colour"
+on = ["desktop", "ios"]
+
+[no_color]
+de = "Ohne Farbe"
+en = "No colour"
+on = ["desktop", "ios"]
+
+[heading_1]
+de = "Überschrift 1"
+en = "Heading 1"
+on = ["desktop", "ios"]
+
+[heading_2]
+de = "Überschrift 2"
+en = "Heading 2"
+on = ["desktop", "ios"]
+
+[heading_3]
+de = "Überschrift 3"
+en = "Heading 3"
+on = ["desktop", "ios"]
+
+[text]
+de = "Text"
+en = "Text"
+on = ["desktop", "android", "ios"]
+
+[color_black]
+de = "Schwarz"
+en = "Black"
+on = ["desktop", "android"]
+
+[color_grey]
+de = "Grau"
+en = "Grey"
+on = ["desktop", "android", "ios"]
+
+[color_red]
+de = "Rot"
+en = "Red"
+on = ["desktop", "android", "ios"]
+
+[color_orange]
+de = "Orange"
+en = "Orange"
+on = ["desktop", "android", "ios"]
+
+[color_brown]
+de = "Braun"
+en = "Brown"
+on = ["desktop", "android"]
+
+[color_green]
+de = "Grün"
+en = "Green"
+on = ["desktop", "android", "ios"]
+
+[color_blue]
+de = "Blau"
+en = "Blue"
+on = ["desktop", "android", "ios"]
+
+[color_purple]
+de = "Lila"
+en = "Purple"
+on = ["desktop", "android", "ios"]
+
+# ---------------------------------------------------------------- Signature
+
+[signature]
+de = "Signatur"
+en = "Signature"
+on = ["desktop", "android", "ios"]
+
+[signature_hint]
+de = "Unter jeder neuen Mail (leer: keine)"
+en = "Below every new mail (empty: none)"
+on = ["android", "ios"]
+
+[insert_html]
+de = "HTML einfügen"
+en = "Insert HTML"
+on = ["android", "ios"]
+
+[insert_html_ellipsis]
+de = "HTML einfügen …"
+en = "Insert HTML …"
+on = ["desktop", "ios"]
+
+[load_from_file]
+de = "Aus Datei laden …"
+en = "Load from file …"
+on = ["desktop", "ios"]
+
+[take_over_images]
+de = "Bilder übernehmen ({count:n})"
+en = "Take over images ({count:n})"
+on = ["desktop", "android"]
+
+# ---------------------------------------------------------------- Snooze suggestions
+
+[this_evening]
+de = "Heute Abend"
+en = "This evening"
+on = ["desktop", "android", "ios"]
+
+[tomorrow_morning]
+de = "Morgen früh"
+en = "Tomorrow morning"
+on = ["desktop", "android", "ios"]
+
+[next_week]
+de = "Nächste Woche"
+en = "Next week"
+on = ["desktop", "android", "ios"]
+
+[tomorrow_at]
+de = "morgen {time}"
+en = "tomorrow {time}"
+on = ["desktop", "android", "ios"]
+
+[pick_date]
+de = "Datum wählen…"
+en = "Pick a date…"
+on = ["desktop", "android"]
+
+# ---------------------------------------------------------------- Accounts
+
+[accounts]
+de = "Konten"
+en = "Accounts"
+on = ["desktop", "android", "ios"]
+
+[account]
+de = "Konto"
+en = "Account"
+on = ["desktop", "ios"]
+
+[add_account]
+de = "Konto hinzufügen"
+en = "Add account"
+on = ["desktop", "android", "ios"]
+
+[set_up_account]
+de = "Konto einrichten"
+en = "Set up account"
+on = ["android", "ios"]
+
+[create_account]
+de = "Konto anlegen"
+en = "Create account"
+on = ["desktop", "ios"]
+
+[remove_account]
+de = "Konto entfernen"
+en = "Remove account"
+on = ["desktop", "android", "ios"]
+
+[remove_account_question]
+de = "Konto entfernen?"
+en = "Remove account?"
+on = ["android", "ios"]
+
+[no_account_yet]
+de = "Noch kein Konto eingerichtet."
+en = "No account set up yet."
+on = ["desktop", "android", "ios"]
+
+[address]
+de = "Adresse"
+en = "Address"
+on = ["desktop", "android", "ios"]
+
+[password]
+de = "Passwort"
+en = "Password"
+on = ["desktop", "android", "ios"]
+
+[new_password_keep]
+de = "Neues Passwort (leer: bleibt)"
+en = "New password (empty: unchanged)"
+on = ["android", "ios"]
+
+[server]
+de = "Server"
+en = "Server"
+on = ["android", "ios"]
+
+[server_jmap]
+de = "Server (JMAP)"
+en = "Server (JMAP)"
+on = ["android", "ios"]
+
+[port]
+de = "Port"
+en = "Port"
+on = ["android", "ios"]
+
+[protocol]
+de = "Protokoll"
+en = "Protocol"
+on = ["desktop", "ios"]
+
+[incoming_imap]
+de = "Posteingang (IMAP)"
+en = "Incoming (IMAP)"
+on = ["android", "ios"]
+
+[outgoing_smtp]
+de = "Postausgang (SMTP)"
+en = "Outgoing (SMTP)"
+on = ["desktop", "android", "ios"]
+
+[incoming]
+de = "Posteingang"
+en = "Incoming"
+on = ["android", "ios"]
+note = "The incoming server in the account form; the folder is folder_inbox (core)."
+
+[outgoing]
+de = "Postausgang"
+en = "Outgoing"
+on = ["android", "ios"]
+
+[login]
+de = "Anmeldung"
+en = "Login"
+on = ["desktop", "android"]
+
+[check_connection]
+de = "Verbindung prüfen"
+en = "Check connection"
+on = ["desktop", "android"]
+
+[relogin_reason]
+de = "Neu anmelden: {reason}"
+en = "Log in again: {reason}"
+on = ["android", "ios"]
+
+[address_needs_at]
+de = "Die Adresse braucht ein @."
+en = "The address needs an @."
+on = ["android", "ios"]
+
+[needs_password]
+de = "Ohne Passwort geht es nicht."
+en = "A password is required."
+on = ["desktop", "android", "ios"]
+
+[needs_server]
+de = "Ohne Server geht es nicht."
+en = "A server is required."
+on = ["desktop", "android", "ios"]
+
+[port_not_a_number]
+de = "Der Port für den {which} ist keine Zahl zwischen 1 und 65535."
+en = "The port for the {which} is not a number between 1 and 65535."
+on = ["android", "ios"]
+note = "{which} is incoming or outgoing (lower case in English is fine after “the”)."
+
+# ---------------------------------------------------------------- Settings
+
+[appearance]
+de = "Darstellung"
+en = "Appearance"
+on = ["desktop", "android", "ios"]
+
+[appearance_light]
+de = "Hell"
+en = "Light"
+on = ["desktop", "android"]
+
+[appearance_dark]
+de = "Dunkel"
+en = "Dark"
+on = ["desktop", "android"]
+
+[appearance_system]
+de = "Wie das System"
+en = "Like the system"
+on = ["desktop", "android"]
+
+[color_scheme]
+de = "Farbschema"
+en = "Colour scheme"
+on = ["desktop", "android", "ios"]
+
+[color_scheme_standard]
+de = "Standard"
+en = "Standard"
+on = ["desktop", "android", "ios"]
+
+[color_scheme_beehive]
+de = "Bienenstock"
+en = "Beehive"
+on = ["desktop", "android", "ios"]
+
+[reading]
+de = "Lesen"
+en = "Reading"
+on = ["desktop", "ios"]
+
+[notifications]
+de = "Benachrichtigungen"
+en = "Notifications"
+on = ["desktop", "android"]
+
+[new_mail]
+de = "Neue Post"
+en = "New mail"
+on = ["desktop", "android"]
+
+[no_subject_notification]
+de = "(kein Betreff)"
+en = "(no subject)"
+on = ["desktop", "android"]
+
+[and_more]
+de = "… und {count:n} weitere"
+en = "… and {count:n} more"
+on = ["desktop", "android"]
+
+[mail_font]
+de = "Schrift in Mails"
+en = "Font in mails"
+on = ["desktop", "android"]
+
+[mail_font_hint]
+de = "Für Mails, die keine Schrift nennen. Thunderbird zeigt sie serifenlos."
+en = "For mails that name no font. Thunderbird shows them sans-serif."
+on = ["desktop", "android"]
+
+[font_sans]
+de = "Serifenlos"
+en = "Sans-serif"
+on = ["desktop", "android"]
+
+[font_serif]
+de = "Mit Serifen"
+en = "Serif"
+on = ["desktop", "android"]
+
+# ---------------------------------------------------------------- Assistant
+
+[assistant]
+de = "Assistent"
+en = "Assistant"
+on = ["desktop", "android", "ios"]
+
+[settings_assistant]
+de = "Einstellungen → Assistent"
+en = "Settings → Assistant"
+on = ["desktop", "ios"]
+
+[summarize]
+de = "Zusammenfassen"
+en = "Summarize"
+on = ["desktop", "android", "ios"]
+
+[summary]
+de = "Zusammenfassung"
+en = "Summary"
+on = ["desktop", "android", "ios"]
+
+[source]
+de = "Quelle"
+en = "Source"
+on = ["desktop", "android", "ios"]
+
+[model]
+de = "Modell"
+en = "Model"
+on = ["desktop", "android", "ios"]
+
+[fetch_models]
+de = "Modelle abrufen"
+en = "Fetch models"
+on = ["desktop", "android", "ios"]
+
+[api_key]
+de = "API-Schlüssel"
+en = "API key"
+on = ["desktop", "android", "ios"]
+
+[new_api_key]
+de = "Neuer API-Schlüssel"
+en = "New API key"
+on = ["desktop", "android", "ios"]
+
+[api_key_saved]
+de = "API-Schlüssel gespeichert."
+en = "API key saved."
+on = ["desktop", "android", "ios"]
+
+[api_key_removed]
+de = "API-Schlüssel entfernt."
+en = "API key removed."
+on = ["desktop", "android", "ios"]
+
+[claude_api_key]
+de = "Claude (API-Schlüssel)"
+en = "Claude (API key)"
+on = ["desktop", "android"]
+
+[pick_source_first]
+de = "Erst eine Quelle wählen."
+en = "Pick a source first."
+on = ["desktop", "android", "ios"]
+
+[assistant_is_off]
+de = "Der Assistent ist aus."
+en = "The assistant is off."
+on = ["desktop", "android", "ios"]
+
+[saved_sentence]
+de = "Gespeichert. {sentence}"
+en = "Saved. {sentence}"
+on = ["desktop", "android", "ios"]
+
+[accounts_switched_off_again]
+de = "Die Konten sind wieder ausgeschaltet; schalte sie unten neu ein."
+en = "The accounts are switched off again; switch them on below."
+on = ["desktop", "ios"]
+
+[switch_target_warning]
+de = "Wechselst du zu einem anderen Ziel, musst du den Assistenten für jedes Konto neu einschalten."
+en = "If you switch to another target, you have to switch the assistant on again for each account."
+on = ["desktop", "ios"]
+
+[source_explained]
+de = "Welches Modell die Mails liest. Ohne Quelle ist RustyMail ein Mail-Client ohne Assistent."
+en = "Which model reads the mails. Without a source RustyMail is a mail client without an assistant."
+on = ["desktop", "ios"]
+
+[target_anthropic]
+de = "Der Text der Mails, die du zusammenfassen lässt, geht an Anthropic (USA)."
+en = "The text of the mails you have summarized goes to Anthropic (USA)."
+on = ["desktop", "android", "ios"]
+note = "The apps glued this from a START constant; it is one sentence now."
+
+[target_subscription]
+de = "Der Text der Mails, die du zusammenfassen lässt, geht über dein installiertes claude an Anthropic (USA), abgerechnet über dein Abo."
+en = "The text of the mails you have summarized goes through your installed claude to Anthropic (USA), billed through your subscription."
+on = ["desktop", "ios"]
+
+[target_ollama_remote]
+de = "Der Text der Mails, die du zusammenfassen lässt, geht an das Ollama unter {address}."
+en = "The text of the mails you have summarized goes to the Ollama at {address}."
+on = ["desktop", "android", "ios"]
+
+[target_ollama_this_computer]
+de = "Der Text der Mails, die du zusammenfassen lässt, bleibt auf diesem Rechner (Ollama unter {address})."
+en = "The text of the mails you have summarized stays on this computer (Ollama at {address})."
+on = ["desktop"]
+
+[target_ollama_this_device]
+de = "Der Text der Mails, die du zusammenfassen lässt, bleibt auf diesem Gerät (Ollama unter {address})."
+en = "The text of the mails you have summarized stays on this device (Ollama at {address})."
+on = ["android", "ios"]
+
+[origin_claude]
+de = "von Claude"
+en = "by Claude"
+on = ["desktop", "android", "ios"]
+
+[origin_claude_subscription]
+de = "von Claude (Abo)"
+en = "by Claude (subscription)"
+on = ["desktop", "ios"]
+
+[origin_ollama]
+de = "von Ollama {model}"
+en = "by Ollama {model}"
+on = ["desktop", "android", "ios"]
+
+[summarizing]
+de = "{who} fasst zusammen …"
+en = "{who} is summarizing …"
+on = ["desktop", "android", "ios"]
+note = "{who} is Claude, Claude (Abo) or Ollama <model> — the apps stripped “von ” from the origin; pass the name instead."
+
+[summarizing_ollama]
+de = "{who} fasst zusammen … Ist das Modell noch nicht geladen, lädt Ollama es zuerst; das kann eine Weile dauern."
+en = "{who} is summarizing … If the model is not loaded yet, Ollama loads it first; that can take a while."
+on = ["desktop", "android", "ios"]
+
+[suggestion_check]
+de = "Vorschlag {origin} · bitte prüfen"
+en = "Suggestion {origin} · please check"
+on = ["desktop", "ios"]
+
+[claude_no_api_key]
+de = "Für Claude ist noch kein API-Schlüssel hinterlegt."
+en = "No API key is stored for Claude yet."
+on = ["desktop", "android"]
+
+[too_many_requests_retry_in]
+de = "Zu viele Anfragen an das Modell. Bitte in etwa {seconds:n} Sekunden noch einmal."
+en = "Too many requests to the model. Please try again in about {seconds:n} seconds."
+on = ["desktop", "android"]

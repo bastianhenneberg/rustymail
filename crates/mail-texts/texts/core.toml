@@ -1,0 +1,590 @@
+# Texts the core (mail-core) produces. The apps get them as finished text:
+# `core_error_text`, `assistant_error_text`, `folder_display_name` and the
+# view fields that carry text. German is byte for byte what the literal in
+# the code was before I1 (#11774).
+#
+# Keys: `error_…` a CoreError, `assistant_…` an AssistantError, `what_…` the
+# thing in "Nicht gefunden: …", `reason_…` the detail after a colon.
+
+# ---------------------------------------------------------------- CoreError
+
+[error_unreachable]
+de = "Postfach nicht erreichbar: {reason}"
+en = "Mailbox unreachable: {reason}"
+
+[error_login_rejected]
+de = "Anmeldung abgelehnt: {reason}"
+en = "Login rejected: {reason}"
+
+[error_unexpected]
+de = "Unerwartete Antwort vom Server: {reason}"
+en = "Unexpected response from the server: {reason}"
+
+[error_hub_unresponsive]
+de = "Die Mitte antwortet nicht: {reason}"
+en = "The hub does not respond: {reason}"
+
+[error_store]
+de = "Lokaler Speicher: {reason}"
+en = "Local storage: {reason}"
+
+[error_not_found]
+de = "Nicht gefunden: {what}"
+en = "Not found: {what}"
+
+[error_not_yet_built]
+de = "Noch nicht gebaut: {what}"
+en = "Not built yet: {what}"
+
+[error_sending_unclear]
+de = "Ob die Mail rausging, ist unklar — in „Gesendet“ nicht gefunden. Beim letzten Versuch brach das Senden ab. Bitte „Trotzdem senden“ oder „Als gesendet behandeln“ wählen."
+en = "Whether the mail went out is unclear — it is not in “Sent”. The last attempt to send broke off. Please choose “Send anyway” or “Treat as sent”."
+note = "The two choices are buttons next to the message: shared keys send_anyway and treat_as_sent."
+
+# ---------------------------------------------------------------- AssistantError
+
+[assistant_off]
+de = "Der Assistent ist ausgeschaltet."
+en = "The assistant is switched off."
+
+[assistant_no_consent]
+de = "Für dieses Konto ist der Assistent nicht freigegeben."
+en = "The assistant is not allowed for this account."
+
+[assistant_running]
+de = "Für dieses Gespräch läuft der Auftrag schon."
+en = "This request is already running for this conversation."
+
+[assistant_no_folder]
+de = "Es gibt keinen anderen Ordner, in den das Gespräch gehören könnte."
+en = "There is no other folder this conversation could belong in."
+
+[assistant_mail]
+de = "Das Gespräch ist nicht lesbar: {reason}"
+en = "The conversation cannot be read: {reason}"
+
+[assistant_store]
+de = "Der lokale Speicher dieser App ist nicht lesbar: {reason}"
+en = "This app's local storage cannot be read: {reason}"
+
+[assistant_keyring]
+de = "Der Tresor ist nicht erreichbar: {reason}"
+en = "The keyring is not reachable: {reason}"
+
+[assistant_missing_key]
+de = "Für Anthropic ist kein API-Schlüssel hinterlegt."
+en = "No API key is stored for Anthropic."
+
+[assistant_key_rejected]
+de = "Anthropic hat den API-Schlüssel abgelehnt."
+en = "Anthropic rejected the API key."
+
+[assistant_no_credit]
+de = "Das Anthropic-Konto hat kein Guthaben mehr, oder seine Ausgabengrenze ist erreicht."
+en = "The Anthropic account has no credit left, or its spending limit has been reached."
+
+[assistant_too_many_requests]
+de = "Zu viele Anfragen an das Modell. Bitte etwas später noch einmal."
+en = "Too many requests to the model. Please try again a little later."
+
+[assistant_model_not_found]
+de = "Das Modell „{model}“ gibt es bei Anthropic nicht (oder nicht für dieses Konto)."
+en = "Anthropic has no model “{model}” (or not for this account)."
+
+[assistant_rejected]
+de = "Das Modell hat abgelehnt."
+en = "The model declined."
+
+[assistant_truncated]
+de = "Das Modell hat seine Antwort nicht zu Ende geschrieben."
+en = "The model did not finish its answer."
+
+[assistant_unusable]
+de = "Die Antwort des Modells ist unbrauchbar: {reason}"
+en = "The model's answer is unusable: {reason}"
+
+[assistant_too_long]
+de = "Das Gespräch ist zu lang für den Assistenten ({chars:n} Zeichen, höchstens {limit:n})."
+en = "The conversation is too long for the assistant ({chars:n} characters, at most {limit:n})."
+
+[assistant_ollama_unreachable]
+de = "Ollama läuft nicht unter {address}."
+en = "Ollama is not running at {address}."
+
+[assistant_model_not_loaded]
+de = "Modell {model} ist nicht geladen."
+en = "Model {model} is not loaded."
+
+[assistant_invalid_address]
+de = "„{address}“ ist keine Adresse für Ollama (etwa http://127.0.0.1:11434)."
+en = "“{address}” is not an address for Ollama (such as http://127.0.0.1:11434)."
+
+[assistant_network]
+de = "Keine Verbindung zum Modell: {reason}"
+en = "No connection to the model: {reason}"
+
+[assistant_timeout]
+de = "Das Modell hat nicht innerhalb von {seconds:n} Sekunden geantwortet."
+en = "The model did not answer within {seconds:n} seconds."
+
+[assistant_service]
+de = "Der Dienst hat mit Fehler {status:n} geantwortet."
+en = "The service answered with error {status:n}."
+
+[assistant_program_not_found]
+de = "{program} nicht gefunden."
+en = "{program} not found."
+
+[assistant_not_logged_in]
+de = "{program} ist nicht angemeldet – bitte im Terminal `{program}` starten und anmelden."
+en = "{program} is not logged in – please start `{program}` in a terminal and log in."
+
+[assistant_subscription_limit]
+de = "Abo-Grenze erreicht. Bitte später noch einmal."
+en = "Subscription limit reached. Please try again later."
+
+[assistant_program_failed]
+de = "{program} ist mit einem Fehler beendet."
+en = "{program} ended with an error."
+
+[assistant_core_config]
+de = "Der Assistent ist nicht einrichtbar: {reason}"
+en = "The assistant cannot be set up: {reason}"
+
+[reason_no_ollama_model]
+de = "für Ollama ist kein Modell gewählt"
+en = "no model is chosen for Ollama"
+
+[reason_subscription_desktop_only]
+de = "Claude per Abo gibt es nur am Rechner"
+en = "Claude by subscription is only available on a computer"
+
+[reason_folder_not_listed]
+de = "der Ordner steht nicht in der Liste"
+en = "the folder is not in the list"
+
+# ---------------------------------------------------------------- Login
+
+[login_required]
+de = "Der Zugriff auf dieses Konto ist abgelaufen oder wurde widerrufen. Bitte neu anmelden."
+en = "Access to this account has expired or was revoked. Please log in again."
+
+[login_return_unknown]
+de = "Diese Rückkehr gehört zu keiner laufenden Anmeldung. Bitte neu beginnen."
+en = "This return does not belong to a login in progress. Please start again."
+
+[login_cancelled]
+de = "Die Anmeldung wurde abgebrochen."
+en = "The login was cancelled."
+
+[login_no_offline_access]
+de = "{provider} hat keinen dauerhaften Zugriff erteilt. Bitte noch einmal anmelden."
+en = "{provider} did not grant lasting access. Please log in once more."
+
+[login_no_free_port]
+de = "Kein freier Port für die Rückkehr aus dem Browser: {error}"
+en = "No free port for the return from the browser: {error}"
+
+[login_no_answer]
+de = "Aus dem Browser kam keine Antwort. Bitte noch einmal versuchen."
+en = "No answer came from the browser. Please try again."
+
+[login_return_unheard]
+de = "Die Rückkehr aus dem Browser ist nicht zu hören: {error}"
+en = "The return from the browser cannot be received: {error}"
+
+[login_page_back]
+de = "Zurück zu RustyMail"
+en = "Back to RustyMail"
+note = "Heading and link of the page the browser shows after a login."
+
+[login_page_continue]
+de = "Dort geht es weiter. Dieses Fenster kannst du schließen."
+en = "Continue there. You can close this window."
+
+[login_page_signed_in]
+de = "Angemeldet"
+en = "Logged in"
+
+[reason_no_token]
+de = "kein Token im Tresor"
+en = "no token in the keyring"
+
+[reason_core_ended]
+de = "der Kern ist beendet"
+en = "the core has ended"
+
+# ---------------------------------------------------------------- Accounts and access
+
+[account_needs_address]
+de = "Das Konto braucht eine Adresse."
+en = "The account needs an address."
+
+[account_needs_server]
+de = "Das Konto braucht einen Server."
+en = "The account needs a server."
+
+[reason_dir_not_creatable]
+de = "{dir} ist nicht anlegbar: {error}"
+en = "{dir} cannot be created: {error}"
+
+[reason_access_not_writable]
+de = "Verbindungsdaten nicht schreibbar: {error}"
+en = "Connection details cannot be written: {error}"
+
+[reason_access_unreadable]
+de = "Verbindungsdaten unlesbar: {error}"
+en = "Connection details unreadable: {error}"
+
+[reason_no_secret]
+de = "kein Geheimnis im Tresor — Konto neu anmelden"
+en = "no secret in the keyring — log the account in again"
+
+[reason_lock_poisoned]
+de = "Sperre vergiftet — ein voriger Zugriff ist abgebrochen"
+en = "lock poisoned — an earlier access broke off"
+
+[reason_lock_poisoned_syncs]
+de = "Sperre der Abgleiche vergiftet"
+en = "lock of the syncs poisoned"
+
+[reason_lock_poisoned_connections]
+de = "Sperre der Verbindungen vergiftet"
+en = "lock of the connections poisoned"
+
+[reason_lock_poisoned_logins]
+de = "Sperre der Anmeldungen vergiftet"
+en = "lock of the logins poisoned"
+
+[reason_lock_poisoned_return]
+de = "Sperre des Rückwegs vergiftet"
+en = "lock of the return path poisoned"
+
+[reason_job_not_writable]
+de = "Auftrag nicht schreibbar: {error}"
+en = "Job cannot be written: {error}"
+
+[reason_job_unreadable]
+de = "Auftrag unlesbar: {error}"
+en = "Job unreadable: {error}"
+
+[reason_message_unparsable]
+de = "Nachricht {id} ist nicht zerlegbar"
+en = "Message {id} cannot be parsed"
+
+[reason_draft_unparsable]
+de = "Entwurf {id} ist nicht zerlegbar"
+en = "Draft {id} cannot be parsed"
+
+[reason_backfill_no_headers]
+de = "{path}: keine Kopfzeilen zu Mails, die der Server nennt"
+en = "{path}: no headers for mails the server names"
+
+# ---------------------------------------------------------------- What was not found
+
+[what_an_address]
+de = "eine Adresse"
+en = "an address"
+
+[what_account]
+de = "Konto {account}"
+en = "Account {account}"
+
+[what_thread]
+de = "Gespräch {thread}"
+en = "Conversation {thread}"
+
+[what_message]
+de = "Nachricht {message}"
+en = "Message {message}"
+
+[what_content]
+de = "Inhalt von {message}"
+en = "Content of {message}"
+
+[what_attachment]
+de = "Anhang {attachment}"
+en = "Attachment {attachment}"
+
+[what_image]
+de = "Bild {image}"
+en = "Image {image}"
+
+[what_draft]
+de = "Entwurf {draft}"
+en = "Draft {draft}"
+
+[what_flag]
+de = "Flagge {flag}"
+en = "Flag {flag}"
+
+[what_job_kind]
+de = "Auftragsart {kind}"
+en = "Job kind {kind}"
+
+[what_folder_with_role]
+de = "Ordner mit der Rolle „{role}“"
+en = "Folder with the role “{role}”"
+
+[what_sent_folder]
+de = "Gesendet-Ordner in Konto {account}"
+en = "Sent folder in account {account}"
+
+[what_access]
+de = "Verbindungsdaten für {account}"
+en = "Connection details for {account}"
+
+[what_folder_id_without_account]
+de = "Ordnerkennung „{folder}“ ohne Konto"
+en = "Folder id “{folder}” without an account"
+
+[what_message_id]
+de = "Nachrichtenkennung „{message}“"
+en = "Message id “{message}”"
+
+[what_page_marker]
+de = "Blättermarke „{marker}“"
+en = "Page marker “{marker}”"
+
+[what_threads_to_move]
+de = "Gespräche zum Verschieben"
+en = "Conversations to move"
+
+[what_threads_to_snooze]
+de = "Gespräche zum Schlummern"
+en = "Conversations to snooze"
+
+[what_core]
+de = "Kern"
+en = "Core"
+
+[what_inbox]
+de = "Eingang"
+en = "Inbox"
+
+[what_single_message]
+de = "Einzelne Nachricht — die Oberfläche holt das Gespräch"
+en = "Single message — the UI fetches the conversation"
+
+# ---------------------------------------------------------------- Mail, moving, snoozing
+
+[mail_no_recipient]
+de = "Die Mail hat noch keinen Empfänger."
+en = "The mail has no recipient yet."
+
+[mail_being_sent]
+de = "Diese Mail wird gerade gesendet."
+en = "This mail is being sent right now."
+
+[not_an_address]
+de = "„{piece}“ ist keine E-Mail-Adresse."
+en = "“{piece}” is not an email address."
+
+[not_a_sender_address]
+de = "„{sender}“ ist keine Absenderadresse."
+en = "“{sender}” is not a sender address."
+
+[move_between_accounts]
+de = "Zwischen zwei Konten lässt sich nichts verschieben."
+en = "Nothing can be moved between two accounts."
+
+[move_same_folder]
+de = "Das liegt schon in diesem Ordner."
+en = "That is already in this folder."
+
+[put_away_archive_or_trash]
+de = "Wegräumen geht nur ins Archiv oder in den Papierkorb."
+en = "Putting away only works into the archive or the trash."
+
+[snooze_time_past]
+de = "Dieser Zeitpunkt ist schon vorbei."
+en = "That time has already passed."
+
+[snooze_folder_not_created]
+de = "Der Ordner „{folder}“ ließ sich nicht anlegen: {error}"
+en = "The folder “{folder}” could not be created: {error}"
+
+# ---------------------------------------------------------------- Lists and previews
+
+[no_subject]
+de = "(ohne Betreff)"
+en = "(no subject)"
+
+[no_recipient]
+de = "(ohne Empfänger)"
+en = "(no recipient)"
+
+[to_prefix]
+de = "An: "
+en = "To: "
+note = "Before the recipients of a sent mail in the mail list."
+
+[to_me]
+de = "An: mich"
+en = "To: me"
+
+[sending_unclear_preview]
+de = "Vielleicht schon gesendet — beim Senden abgebrochen"
+en = "Maybe already sent — sending broke off"
+
+[attachment_fallback]
+de = "Anhang"
+en = "Attachment"
+note = "File name of an attachment that has none."
+
+[attachment_numbered]
+de = "Anhang-{position:n}"
+en = "Attachment-{position:n}"
+note = "File name of the n-th attachment that has none."
+
+[image_placeholder]
+de = "Bild"
+en = "Image"
+note = "Stands in brackets in the plain text of a mail where an image without alt text was."
+
+# ---------------------------------------------------------------- Folders
+
+[folder_inbox]
+de = "Posteingang"
+en = "Inbox"
+
+[folder_drafts]
+de = "Entwürfe"
+en = "Drafts"
+
+[folder_sent]
+de = "Gesendet"
+en = "Sent"
+
+[folder_archive]
+de = "Archiv"
+en = "Archive"
+
+[folder_spam]
+de = "Spam"
+en = "Spam"
+
+[folder_trash]
+de = "Papierkorb"
+en = "Trash"
+
+[folder_snoozed]
+de = "Schlummern"
+en = "Snoozed"
+note = "Only the displayed name. The folder on the server stays “Schlummern” in every language."
+
+# ---------------------------------------------------------------- Signatures
+
+[signature_html_too_big]
+de = "Das HTML ist zu groß für eine Signatur."
+en = "The HTML is too big for a signature."
+
+[signature_too_big]
+de = "Die Signatur ist {size:n} KB groß. Mehr als {max:n} KB braucht keine Signatur."
+en = "The signature is {size:n} KB. No signature needs more than {max:n} KB."
+
+[signature_image_not_loaded]
+de = "{address}: nicht geladen ({error})"
+en = "{address}: not loaded ({error})"
+
+[signature_images_embedded]
+de.one = "1 Bild eingebettet."
+de.other = "{count:n} Bilder eingebettet."
+en.one = "1 image embedded."
+en.other = "{count:n} images embedded."
+
+[signature_removed_style]
+de = "Stilblöcke (<style>)"
+en = "style blocks (<style>)"
+
+[signature_removed_scripts]
+de = "Skripte, Formulare, Rahmen oder Ereignis-Attribute"
+en = "scripts, forms, frames or event attributes"
+
+[signature_removed_remote_css]
+de = "Verweise auf fremdes CSS oder Hintergrundbilder"
+en = "links to remote CSS or background images"
+
+[signature_removed_dangerous_css]
+de = "CSS-Ausdrücke und festgesetzte Positionen"
+en = "CSS expressions and fixed positions"
+
+[signature_cleaned]
+de = "Beim Bereinigen entfernt: {removed}. Empfänger blockieren so etwas ohnehin."
+en = "Removed while cleaning: {removed}. Recipients block such things anyway."
+
+[signature_image_unreadable]
+de = "Ein eingebettetes Bild war unlesbar und wurde entfernt."
+en = "An embedded image was unreadable and has been removed."
+
+[signature_image_removed]
+de = "Ein eingebettetes Bild wurde entfernt: {error}"
+en = "An embedded image was removed: {error}"
+
+[image_without_size]
+de = "„{file_name}“ hat keine Bildgröße."
+en = "“{file_name}” has no image size."
+
+[remote_images_not_taken]
+de = "{count:n} Bild(er) von fremden Servern nicht übernommen — bitte als Datei einfügen."
+en = "{count:n} image(s) from remote servers not taken over — please insert them as files."
+
+# ---------------------------------------------------------------- Found by no_fixed_user_text (multi-line literals)
+
+[attachments_too_big]
+de = "Die Anhänge sind zusammen {size} MB groß. Mehr als {max:n} MB nehmen viele Mailserver nicht an — bitte eine Datei weglassen oder als Link schicken."
+en = "The attachments are {size} MB together. Many mail servers do not accept more than {max:n} MB — please leave out a file or send it as a link."
+note = "{size} has one decimal, with the language's decimal separator."
+
+[inline_image_too_big]
+de = "„{file_name}“ ist {size:n} MB groß. Ein Bild im Text darf höchstens {max:n} MB haben — größere bitte als Anhang."
+en = "“{file_name}” is {size:n} MB. An image in the text may be at most {max:n} MB — please attach larger ones."
+
+[inline_image_wrong_format]
+de = "„{file_name}“ ist kein PNG-, JPEG- oder GIF-Bild. Andere Formate zeigen viele Mailprogramme nicht."
+en = "“{file_name}” is not a PNG, JPEG or GIF image. Many mail programs do not show other formats."
+
+[sent_copy_failed]
+de = "Die Mail ist unterwegs, aber die Kopie in „Gesendet“ konnte nicht abgelegt werden: {error}"
+en = "The mail is on its way, but its copy could not be put in “Sent”: {error}"
+
+[sent_draft_not_removed]
+de = "Die Mail ist gesendet, ihr Entwurf ließ sich aber nicht entfernen. Bitte nicht noch einmal senden."
+en = "The mail has been sent, but its draft could not be removed. Please do not send it again."
+
+[folder_rebuilt]
+de = "Der Ordner {path} wurde auf dem Server neu aufgebaut und deshalb vollständig neu geladen."
+en = "The folder {path} was rebuilt on the server and has therefore been loaded again completely."
+
+[login_provider_not_set_up]
+de = "Die Anmeldung mit {provider} ist in dieser Fassung noch nicht eingerichtet: RustyMail ist bei {provider} noch nicht registriert."
+en = "Login with {provider} is not set up in this version yet: RustyMail is not registered with {provider} yet."
+
+[login_other_account]
+de = "Im Browser wurde {signed_in} angemeldet, dieses Konto gehört aber zu {account}. Bitte mit {account} anmelden — oder für {signed_in} ein neues Konto hinzufügen."
+en = "{signed_in} was logged in in the browser, but this account belongs to {account}. Please log in with {account} — or add a new account for {signed_in}."
+
+[snooze_message_without_id]
+de = "In diesem Gespräch ist eine Nachricht ohne Message-ID — sie fände nach dem Schlummern niemand wieder."
+en = "This conversation has a message without a Message-ID — nobody would find it again after snoozing."
+
+[signature_too_big_after_cleaning]
+de = "Das HTML ist nach dem Bereinigen {size:n} KB groß. Mehr als {max:n} KB braucht keine Signatur."
+en = "After cleaning, the HTML is {size:n} KB. No signature needs more than {max:n} KB."
+
+[signature_images_unusable_source]
+de = "{count:n} Bild(er) mit einer Quelle, die beim Empfänger nicht funktioniert (Datei auf diesem Rechner, relativer Pfad), entfernt. Bitte über „Bild einfügen“ neu einfügen."
+en = "{count:n} image(s) with a source that does not work for the recipient (file on this computer, relative path) removed. Please insert them again with “Insert image”."
+note = "“Insert image” is the button insert_image (shared)."
+
+[signature_image_too_big]
+de = "„{file_name}“ ist {size:n} KB groß. Ein Bild in der Signatur darf höchstens {max:n} KB haben — sie geht mit jeder Mail mit. Bitte verkleinern."
+en = "“{file_name}” is {size:n} KB. An image in the signature may be at most {max:n} KB — it goes along with every mail. Please make it smaller."
+
+[signature_image_wrong_format]
+de = "„{file_name}“ ist kein PNG-, JPEG- oder GIF-Bild. Andere Formate (SVG, WebP, HEIC) zeigen viele Mailprogramme nicht an."
+en = "“{file_name}” is not a PNG, JPEG or GIF image. Many mail programs do not show other formats (SVG, WebP, HEIC)."
+
+[signature_image_too_many_pixels]
+de = "„{file_name}“ ist {width:n} × {height:n} Pixel groß. Für eine Signatur genügen wenige hundert; höchstens {max:n} Pixel je Seite. Bitte verkleinern."
+en = "“{file_name}” is {width:n} × {height:n} pixels. A few hundred are enough for a signature; at most {max:n} pixels per side. Please make it smaller."

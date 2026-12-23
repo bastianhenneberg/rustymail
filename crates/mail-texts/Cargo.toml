@@ -1,0 +1,19 @@
+[package]
+name = "mail-texts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# Every text a person reads in RustyMail, German (default) and English.
+#
+# No dependencies, and it should stay that way: mail-proto, mail-ai and
+# mail-assistant take their texts from here as well, and the Android and iOS
+# builds of the core link it. The source is `texts/*.toml`; the Rust files in
+# `src/generated/`, Android's `strings.xml` and the iOS String Catalog are
+# written from it by `TEXTS_WRITE=1 cargo test -p mail-texts`.
+[dependencies]
+
+[dev-dependencies]
+# Only the generator reads TOML, and it runs as a test.
+toml = "0.8"

@@ -4983,6 +4983,7 @@ dependencies = [
  "mail-proto",
  "mail-store",
  "mail-sync",
+ "mail-texts",
  "markup5ever_rcdom 0.40.1+unofficial",
  "rustls",
  "serde",
@@ -5129,6 +5130,13 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tracing",
+]
+
+[[package]]
+name = "mail-texts"
+version = "0.1.0"
+dependencies = [
+ "toml 0.8.23",
 ]
 
 [[package]]
