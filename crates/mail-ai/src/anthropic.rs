@@ -32,7 +32,7 @@ use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue, RETRY_AFTER};
 use reqwest::{StatusCode, Url};
 use serde::{Deserialize, Serialize};
 
-use crate::{Assistentfehler, Quelle, klient, vorbereiten};
+use crate::{AssistantError, Source, client, prepare};
 
 /// Die Adresse der API.
 const API: &str = "https://api.anthropic.com";
@@ -43,26 +43,26 @@ const API_VERSION: &str = "2026-10-21";
 /// Bis die ganze Antwort da ist. Ohne Streaming muss die Frist eine volle
 /// Antwort abdecken; [`HOECHSTENS_TOKEN`] bei grob 100 Token je Sekunde
 /// sind rund 160 Sekunden. Länger wartet niemand vor einem Knopf.
-const FRIST: Duration = Duration::from_secs(180);
+const TIMEOUT: Duration = Duration::from_secs(180);
 
 /// `max_tokens` — eine Obergrenze, keine Vorgabe: Bezahlt wird, was das
 /// Modell schreibt. Denken zählt mit; zu knapp schnitte es die Antwort ab.
 /// 16.000 ist die Empfehlung ohne Streaming.
-const HOECHSTENS_TOKEN: u32 = 16_000;
+const MAX_TOKENS: u32 = 16_000;
 
 /// Eine Quelle, die Claude über die Messages-API fragt.
 pub struct Anthropic {
-    klient: reqwest::Client,
-    adresse: Url,
-    modell: String,
+    client: reqwest::Client,
+    address: Url,
+    model: String,
 }
 
 /// Ohne Schlüssel: Der steckt nur in den Kopfzeilen des Klienten.
 impl fmt::Debug for Anthropic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Anthropic")
-            .field("adresse", &self.adresse.as_str())
-            .field("modell", &self.modell)
+            .field("adresse", &self.address.as_str())
+            .field("modell", &self.model)
             .finish_non_exhaustive()
     }
 }
@@ -70,22 +70,22 @@ impl fmt::Debug for Anthropic {
 // --- Die Anfrage, wie die API sie erwartet --------------------------------
 
 #[derive(Serialize)]
-struct Anfrage<'a> {
+struct Request<'a> {
     model: &'a str,
     max_tokens: u32,
     system: &'a str,
-    messages: [Nachricht<'a>; 1],
-    output_config: Ausgabe,
+    messages: [Message<'a>; 1],
+    output_config: OutputConfig,
 }
 
 #[derive(Serialize)]
-struct Nachricht<'a> {
+struct Message<'a> {
     role: &'static str,
     content: &'a str,
 }
 
 #[derive(Serialize)]
-struct Ausgabe {
+struct OutputConfig {
     format: Format,
     #[serde(skip_serializing_if = "Option::is_none")]
     effort: Option<&'static str>,
@@ -94,14 +94,14 @@ struct Ausgabe {
 #[derive(Serialize)]
 struct Format {
     #[serde(rename = "type")]
-    art: &'static str,
+    kind: &'static str,
     schema: serde_json::Value,
 }
 
 // --- Die Antwort ----------------------------------------------------------
 
 #[derive(Deserialize)]
-struct Antwort {
+struct Response {
     #[serde(default)]
     content: Vec<Block>,
     #[serde(default)]
@@ -111,223 +111,217 @@ struct Antwort {
 #[derive(Deserialize)]
 struct Block {
     #[serde(rename = "type")]
-    art: String,
+    kind: String,
     #[serde(default)]
     text: String,
 }
 
 #[derive(Deserialize)]
-struct Fehlerhuelle {
-    error: Fehlerinhalt,
+struct ErrorEnvelope {
+    error: ErrorBody,
 }
 
 #[derive(Deserialize)]
-struct Fehlerinhalt {
+struct ErrorBody {
     #[serde(rename = "type", default)]
-    art: String,
+    kind: String,
     #[serde(default)]
-    details: Option<Fehlerdetails>,
+    details: Option<ErrorDetails>,
 }
 
 #[derive(Deserialize)]
-struct Fehlerdetails {
+struct ErrorDetails {
     #[serde(default)]
     error_code: Option<String>,
 }
 
 impl Anthropic {
     /// Bastians Wahl vom 22.12.2026, in den Einstellungen änderbar.
-    pub const VORGABEMODELL: &'static str = "claude-sonnet-5-5";
+    pub const DEFAULT_MODEL: &'static str = "claude-sonnet-5-5";
 
-    pub fn neu(schluessel: &str, modell: &str) -> Result<Self, Assistentfehler> {
-        Self::bauen(schluessel, modell, API)
+    pub fn new(key: &str, model: &str) -> Result<Self, AssistantError> {
+        Self::build(key, model, API)
     }
 
     /// Wie [`neu`](Self::neu), gegen eine andere Adresse — für Attrappen in
     /// Tests. `http` nur auf diesem Rechner, sonst ginge der Schlüssel
     /// unverschlüsselt hinaus.
-    pub fn mit_adresse(
-        schluessel: &str,
-        modell: &str,
-        adresse: &str,
-    ) -> Result<Self, Assistentfehler> {
-        let erlaubt = adresse.starts_with("https://")
+    pub fn with_address(key: &str, model: &str, address: &str) -> Result<Self, AssistantError> {
+        let allowed = address.starts_with("https://")
             || ["http://127.0.0.1:", "http://[::1]:", "http://localhost:"]
                 .iter()
-                .any(|lokal| adresse.starts_with(lokal));
-        if !erlaubt {
-            return Err(Assistentfehler::Einrichtung {
-                grund: "unverschlüsselt nur zu diesem Rechner".into(),
+                .any(|local| address.starts_with(local));
+        if !allowed {
+            return Err(AssistantError::Setup {
+                reason: "unverschlüsselt nur zu diesem Rechner".into(),
             });
         }
-        Self::bauen(schluessel, modell, adresse)
+        Self::build(key, model, address)
     }
 
-    fn bauen(schluessel: &str, modell: &str, adresse: &str) -> Result<Self, Assistentfehler> {
-        let schluessel = schluessel.trim();
-        if schluessel.is_empty() {
-            return Err(Assistentfehler::KeinSchluessel);
+    fn build(key: &str, model: &str, address: &str) -> Result<Self, AssistantError> {
+        let key = key.trim();
+        if key.is_empty() {
+            return Err(AssistantError::MissingKey);
         }
         // Der Fehler von `from_str` nennt den Wert nicht, aber sicher ist
         // sicher: eigener Text.
-        let mut wert =
-            HeaderValue::from_str(schluessel).map_err(|_| Assistentfehler::Einrichtung {
-                grund: "der API-Schlüssel enthält Zeichen, die in keine Kopfzeile passen".into(),
-            })?;
-        wert.set_sensitive(true);
-        let mut koepfe = HeaderMap::new();
-        koepfe.insert("x-api-key", wert);
-        koepfe.insert("anthropic-version", HeaderValue::from_static(API_VERSION));
-        let adresse = Url::parse(adresse).map_err(|_| Assistentfehler::Einrichtung {
-            grund: "die Adresse der API ist ungültig".into(),
+        let mut value = HeaderValue::from_str(key).map_err(|_| AssistantError::Setup {
+            reason: "der API-Schlüssel enthält Zeichen, die in keine Kopfzeile passen".into(),
         })?;
-        let bauer = reqwest::Client::builder()
-            .default_headers(koepfe)
-            .connect_timeout(klient::VERBINDEN)
-            .timeout(FRIST)
+        value.set_sensitive(true);
+        let mut header_fields = HeaderMap::new();
+        header_fields.insert("x-api-key", value);
+        header_fields.insert("anthropic-version", HeaderValue::from_static(API_VERSION));
+        let address = Url::parse(address).map_err(|_| AssistantError::Setup {
+            reason: "die Adresse der API ist ungültig".into(),
+        })?;
+        let client_builder = reqwest::Client::builder()
+            .default_headers(header_fields)
+            .connect_timeout(client::CONNECT_TIMEOUT)
+            .timeout(TIMEOUT)
             // Eine Weiterleitung nähme den Schlüssel mit zu einer anderen
             // Adresse. Die API leitet nicht weiter.
             .redirect(reqwest::redirect::Policy::none());
         Ok(Self {
-            klient: klient::klient(bauer)?,
-            adresse,
-            modell: modell.to_owned(),
+            client: client::client(client_builder)?,
+            address,
+            model: model.to_owned(),
         })
     }
 
-    fn fehler_aus_status(
+    fn error_from_status(
         &self,
         status: StatusCode,
-        koepfe: &HeaderMap,
-        koerper: &[u8],
-    ) -> Assistentfehler {
+        header_fields: &HeaderMap,
+        payload: &[u8],
+    ) -> AssistantError {
         // Nur Art und Code werden gelesen, nie die Meldung: Sie ist für
         // Menschen und könnte sich ändern (und Teile der Anfrage zitieren).
-        let inhalt = serde_json::from_slice::<Fehlerhuelle>(koerper)
+        let contents = serde_json::from_slice::<ErrorEnvelope>(payload)
             .ok()
             .map(|h| h.error);
-        let art = inhalt.as_ref().map(|i| i.art.as_str()).unwrap_or_default();
-        let code = inhalt
+        let kind = contents
+            .as_ref()
+            .map(|i| i.kind.as_str())
+            .unwrap_or_default();
+        let code = contents
             .as_ref()
             .and_then(|i| i.details.as_ref())
             .and_then(|d| d.error_code.as_deref())
             .unwrap_or_default();
-        match (status.as_u16(), art) {
-            (401, _) | (_, "authentication_error") => Assistentfehler::SchluesselAbgelehnt,
-            (402, _) | (_, "billing_error") => Assistentfehler::KeinGuthaben,
-            (429, _) if code.ends_with("spend_limit_reached") => Assistentfehler::KeinGuthaben,
-            (429, _) => Assistentfehler::ZuVieleAnfragen {
-                erneut_in_s: koepfe
+        match (status.as_u16(), kind) {
+            (401, _) | (_, "authentication_error") => AssistantError::KeyRejected,
+            (402, _) | (_, "billing_error") => AssistantError::NoCredit,
+            (429, _) if code.ends_with("spend_limit_reached") => AssistantError::NoCredit,
+            (429, _) => AssistantError::TooManyRequests {
+                retry_after_s: header_fields
                     .get(RETRY_AFTER)
-                    .and_then(|wert| wert.to_str().ok())
+                    .and_then(|value| value.to_str().ok())
                     .and_then(|text| text.trim().parse::<u64>().ok()),
             },
-            (404, _) => Assistentfehler::ModellNichtGefunden {
-                modell: self.modell.clone(),
+            (404, _) => AssistantError::ModelNotFound {
+                model: self.model.clone(),
             },
-            (status, _) => Assistentfehler::Dienst { status },
+            (status, _) => AssistantError::Service { status },
         }
     }
 
-    fn netzfehler(fehler: &reqwest::Error) -> Assistentfehler {
+    fn network_error(error: &reqwest::Error) -> AssistantError {
         // Der Text eines reqwest-Fehlers nennt die Adresse, nie Kopfzeilen;
         // wir nehmen ihn trotzdem nicht, damit nichts Fremdes durchrutscht.
-        if fehler.is_timeout() {
-            Assistentfehler::Zeitueberschreitung {
-                sekunden: FRIST.as_secs(),
+        if error.is_timeout() {
+            AssistantError::Timeout {
+                seconds: TIMEOUT.as_secs(),
             }
         } else {
-            Assistentfehler::Netz {
-                grund: "Anthropic ist nicht erreichbar".into(),
+            AssistantError::Network {
+                reason: "Anthropic ist nicht erreichbar".into(),
             }
         }
     }
 }
 
 #[async_trait]
-impl Quelle for Anthropic {
-    async fn bearbeiten(
-        &self,
-        auftrag: &Action,
-        mail: &MailContent,
-    ) -> Result<Suggestion, Assistentfehler> {
-        let anfrage = vorbereiten(auftrag, mail)?;
+impl Source for Anthropic {
+    async fn run(&self, action: &Action, mail: &MailContent) -> Result<Suggestion, AssistantError> {
+        let request = prepare(action, mail)?;
         // Zusammenfassen und Einsortieren sind kurz und klar umrissen: `low`
         // überspringt das Denken bei einfachen Fällen und hält die Wartezeit
         // nach dem Knopfdruck klein. Eine Antwort schreibt sich für einen
         // Menschen, da gilt die Vorgabe des Modells (Sonnet 5.5: `high`).
-        let effort = match anfrage.kind {
+        let effort = match request.kind {
             ActionKind::Summarize | ActionKind::Folder => Some("low"),
             ActionKind::Reply => None,
         };
-        let koerper = Anfrage {
-            model: &self.modell,
-            max_tokens: HOECHSTENS_TOKEN,
-            system: &anfrage.system,
-            messages: [Nachricht {
+        let payload = Request {
+            model: &self.model,
+            max_tokens: MAX_TOKENS,
+            system: &request.system,
+            messages: [Message {
                 role: "user",
-                content: &anfrage.user,
+                content: &request.user,
             }],
-            output_config: Ausgabe {
+            output_config: OutputConfig {
                 format: Format {
-                    art: "json_schema",
-                    schema: anfrage.schema,
+                    kind: "json_schema",
+                    schema: request.schema,
                 },
                 effort,
             },
         };
-        let koerper = serde_json::to_vec(&koerper).map_err(|_| Assistentfehler::Einrichtung {
-            grund: "die Anfrage ließ sich nicht schreiben".into(),
+        let payload = serde_json::to_vec(&payload).map_err(|_| AssistantError::Setup {
+            reason: "die Anfrage ließ sich nicht schreiben".into(),
         })?;
 
-        tracing::debug!(modell = %self.modell, art = ?auftrag.kind(), "Anfrage an Anthropic");
-        let ziel = self
-            .adresse
+        tracing::debug!(model = %self.model, kind = ?action.kind(), "Anfrage an Anthropic");
+        let destination = self
+            .address
             .join("v1/messages")
-            .map_err(|_| Assistentfehler::Einrichtung {
-                grund: "die Adresse der API ist ungültig".into(),
+            .map_err(|_| AssistantError::Setup {
+                reason: "die Adresse der API ist ungültig".into(),
             })?;
-        let antwort = self
-            .klient
-            .post(ziel)
+        let response = self
+            .client
+            .post(destination)
             .header(CONTENT_TYPE, "application/json")
-            .body(koerper)
+            .body(payload)
             .send()
             .await
-            .map_err(|fehler| Self::netzfehler(&fehler))?;
-        let status = antwort.status();
-        let koepfe = antwort.headers().clone();
-        let inhalt = antwort
+            .map_err(|error| Self::network_error(&error))?;
+        let status = response.status();
+        let header_fields = response.headers().clone();
+        let contents = response
             .bytes()
             .await
-            .map_err(|fehler| Self::netzfehler(&fehler))?;
+            .map_err(|error| Self::network_error(&error))?;
         if !status.is_success() {
-            let fehler = self.fehler_aus_status(status, &koepfe, &inhalt);
+            let error = self.error_from_status(status, &header_fields, &contents);
             tracing::debug!(status = status.as_u16(), "Anthropic hat abgewiesen");
-            return Err(fehler);
+            return Err(error);
         }
 
-        let antwort: Antwort =
-            serde_json::from_slice(&inhalt).map_err(|_| Assistentfehler::Unbrauchbar {
-                grund: "die Antwort von Anthropic ist nicht lesbar".into(),
+        let response: Response =
+            serde_json::from_slice(&contents).map_err(|_| AssistantError::Unusable {
+                reason: "die Antwort von Anthropic ist nicht lesbar".into(),
             })?;
-        match antwort.stop_reason.as_deref() {
+        match response.stop_reason.as_deref() {
             Some("end_turn") => {}
-            Some("refusal") => return Err(Assistentfehler::Abgelehnt),
-            Some("max_tokens") => return Err(Assistentfehler::Abgebrochen),
+            Some("refusal") => return Err(AssistantError::Refused),
+            Some("max_tokens") => return Err(AssistantError::Truncated),
             _ => {
-                return Err(Assistentfehler::Unbrauchbar {
-                    grund: "das Modell hat unerwartet aufgehört".into(),
+                return Err(AssistantError::Unusable {
+                    reason: "das Modell hat unerwartet aufgehört".into(),
                 });
             }
         }
         // Denkblöcke (bei Sonnet 5.5 standardmäßig leer) zählen nicht.
-        let text: String = antwort
+        let text: String = response
             .content
             .iter()
-            .filter(|block| block.art == "text")
+            .filter(|block| block.kind == "text")
             .map(|block| block.text.as_str())
             .collect();
-        Ok(mail_assistant::validate(auftrag, &text)?)
+        Ok(mail_assistant::validate(action, &text)?)
     }
 }

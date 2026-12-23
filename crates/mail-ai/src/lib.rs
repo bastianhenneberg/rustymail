@@ -20,42 +20,35 @@
 //! Wiederholt wird nicht: Ein Fehler geht mit seinem Grund (bei 429 mit der
 //! Wartezeit) zur Oberfläche, und der Mensch drückt erneut.
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-mod abo;
 mod anthropic;
-mod fehler;
-mod klient;
+mod client;
+mod error;
 mod ollama;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod subscription;
 
 use async_trait::async_trait;
-use mail_assistant::{Request, Action, MailContent, Suggestion};
+use mail_assistant::{Action, MailContent, Request, Suggestion};
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub use abo::{
-    Aboprogramm, Anmeldestand, ClaudeAbo, DURCHGELASSEN, FESTE_UMGEBUNG, anmeldung_pruefen,
-    fremdes_startskript, programm_finden, programm_suchen, programm_suchen_in,
-};
 pub use anthropic::Anthropic;
-pub use fehler::Assistentfehler;
-pub use ollama::{Adresshinweis, Ollama, Ollamaadresse, ollama_adresse_pruefen};
+pub use error::AssistantError;
+pub use ollama::{AddressHint, Ollama, OllamaAddress, validate_ollama_address};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub use subscription::{
+    ClaudeSubscription, FIXED_ENV, LoginStatus, PASSED_THROUGH, SubscriptionCli, check_login,
+    find_program, foreign_launcher_script, search_program, search_program_in,
+};
 
 /// Wo der Assistent denkt. Jede Umsetzung bekommt dieselbe Eingabe und
 /// muss einen nach `mail_assistent::pruefen` geprüften Vorschlag liefern.
 #[async_trait]
-pub trait Quelle: Send + Sync {
-    async fn bearbeiten(
-        &self,
-        auftrag: &Action,
-        mail: &MailContent,
-    ) -> Result<Suggestion, Assistentfehler>;
+pub trait Source: Send + Sync {
+    async fn run(&self, action: &Action, mail: &MailContent) -> Result<Suggestion, AssistantError>;
 }
 
 /// Die Anfrage mit einer frischen, zufälligen Kennung für die Marken.
 /// Prüft auch, ob das Gespräch zu lang ist — vor jedem Netzzugriff.
-pub(crate) fn vorbereiten(
-    auftrag: &Action,
-    mail: &MailContent,
-) -> Result<Request, Assistentfehler> {
-    let kennung = uuid::Uuid::new_v4().simple().to_string();
-    Ok(mail_assistant::request(auftrag, mail, &kennung)?)
+pub(crate) fn prepare(action: &Action, mail: &MailContent) -> Result<Request, AssistantError> {
+    let marker_id = uuid::Uuid::new_v4().simple().to_string();
+    Ok(mail_assistant::request(action, mail, &marker_id)?)
 }

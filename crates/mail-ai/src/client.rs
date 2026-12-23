@@ -6,11 +6,13 @@ use std::time::Duration;
 
 use mail_proto::tls::{Trust, http_client};
 
-use crate::Assistentfehler;
+use crate::AssistantError;
 
-pub(crate) fn klient(bauer: reqwest::ClientBuilder) -> Result<reqwest::Client, Assistentfehler> {
-    http_client(Trust::Platform, bauer).map_err(|grund| Assistentfehler::Einrichtung { grund })
+pub(crate) fn client(
+    client_builder: reqwest::ClientBuilder,
+) -> Result<reqwest::Client, AssistantError> {
+    http_client(Trust::Platform, client_builder).map_err(|reason| AssistantError::Setup { reason })
 }
 
 /// Bis die Verbindung steht. Länger heißt: nicht erreichbar.
-pub(crate) const VERBINDEN: Duration = Duration::from_secs(10);
+pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);

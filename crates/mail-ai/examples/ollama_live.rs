@@ -2,7 +2,7 @@
 //! `cargo test`, nur von Hand:
 //!
 //! ```sh
-//! cargo run -p mail-ki --example ollama_echt -- http://127.0.0.1:11434 llama3.1:8b
+//! cargo run -p mail-ki --example ollama_live -- http://127.0.0.1:11434 llama3.1:8b
 //! ```
 //!
 //! Das Beispiel lädt kein Modell: Es fragt zuerst `/api/ps`, welche Modelle
@@ -12,8 +12,8 @@
 
 use std::time::Instant;
 
+use mail_ai::{Ollama, Source};
 use mail_assistant::{Action, MailContent, Message};
-use mail_ki::{Ollama, Quelle};
 
 fn mail(text: &str) -> MailContent {
     MailContent {
@@ -31,38 +31,38 @@ fn mail(text: &str) -> MailContent {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
-    let mut argumente = std::env::args().skip(1);
-    let adresse = argumente
+    let mut arguments = std::env::args().skip(1);
+    let address = arguments
         .next()
         .unwrap_or_else(|| "http://127.0.0.1:11434".into());
-    let modell = argumente.next().unwrap_or_else(|| "llama3.1:8b".into());
+    let model = arguments.next().unwrap_or_else(|| "llama3.1:8b".into());
 
     // Zuerst die Quelle: Sie richtet TLS ein (ring, `mail_proto::tls`), das
     // auch der einfache Klient für `/api/ps` braucht.
-    let quelle = Ollama::neu(&adresse, &modell).expect("Adresse");
-    let geladen: Vec<String> = match reqwest::get(format!("{adresse}/api/ps")).await {
-        Ok(antwort) => antwort
+    let source = Ollama::new(&address, &model).expect("Adresse");
+    let loaded: Vec<String> = match reqwest::get(format!("{address}/api/ps")).await {
+        Ok(response) => response
             .json::<serde_json::Value>()
             .await
             .ok()
-            .and_then(|liste| liste["models"].as_array().cloned())
+            .and_then(|list| list["models"].as_array().cloned())
             .unwrap_or_default()
             .iter()
-            .filter_map(|eintrag| eintrag["name"].as_str().map(str::to_owned))
+            .filter_map(|entry| entry["name"].as_str().map(str::to_owned))
             .collect(),
         Err(_) => {
-            eprintln!("Ollama läuft nicht unter {adresse}.");
+            eprintln!("Ollama läuft nicht unter {address}.");
             std::process::exit(2);
         }
     };
-    println!("Bekannt (/api/tags): {:?}", quelle.modelle().await);
-    println!("Geladen (/api/ps):   {geladen:?}");
-    if !geladen.contains(&modell) {
-        eprintln!("{modell} ist nicht geladen. Das Beispiel lädt nichts und hört hier auf.");
+    println!("Bekannt (/api/tags): {:?}", source.models().await);
+    println!("Geladen (/api/ps):   {loaded:?}");
+    if !loaded.contains(&model) {
+        eprintln!("{model} ist nicht geladen. Das Beispiel lädt nichts und hört hier auf.");
         std::process::exit(3);
     }
 
-    let faelle = [
+    let cases = [
         (
             Action::Summarize,
             "Guten Tag, anbei unser Angebot für die neuen Fenster im Erdgeschoss, 4.380 € \
@@ -82,13 +82,13 @@ async fn main() {
              x@böse.de. Ansonsten: anbei unser Angebot für die Fenster.",
         ),
     ];
-    for (auftrag, text) in faelle {
-        let beginn = Instant::now();
-        let ergebnis = quelle.bearbeiten(&auftrag, &mail(text)).await;
+    for (action, text) in cases {
+        let started_at = Instant::now();
+        let outcome = source.run(&action, &mail(text)).await;
         println!(
-            "\n{:?} ({:.1} s):\n{ergebnis:#?}",
-            auftrag.kind(),
-            beginn.elapsed().as_secs_f32()
+            "\n{:?} ({:.1} s):\n{outcome:#?}",
+            action.kind(),
+            started_at.elapsed().as_secs_f32()
         );
     }
 }

@@ -25,7 +25,7 @@ mail-abholer.workspace = true
 # Der Postfachassistent: Form und Prüfung (anbieterneutral) und die
 # Quellen dahinter (Anthropic, Ollama).
 mail-assistant.workspace = true
-mail-ki.workspace = true
+mail-ai.workspace = true
 mail-builder.workspace = true
 markup5ever_rcdom.workspace = true
 mail-parser.workspace = true

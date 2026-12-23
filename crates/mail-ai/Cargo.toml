@@ -1,5 +1,5 @@
 [package]
-name = "mail-ki"
+name = "mail-ai"
 description = "Der Postfachassistent auf diesem Gerät: Anthropic-API, ein schon laufendes Ollama oder (am Rechner) das installierte claude, hinter dem Merkmal `Quelle`."
 version.workspace = true
 edition.workspace = true

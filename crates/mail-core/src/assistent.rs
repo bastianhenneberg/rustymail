@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use mail_assistant::{Action, MailContent, Message};
-use mail_ki::{Anthropic, Ollama, Quelle};
+use mail_ai::{Anthropic, Ollama, Source};
 use thiserror::Error;
 
 use crate::ansicht::{NachrichtAnsicht, OrdnerAnsicht, Ordnerrolle};
@@ -75,7 +75,7 @@ impl Assistentquelle {
     /// Was beim ersten Einschalten gilt.
     pub fn vorgabe() -> Self {
         Self::Anthropic {
-            modell: Anthropic::VORGABEMODELL.into(),
+            modell: Anthropic::DEFAULT_MODEL.into(),
         }
     }
 
@@ -266,33 +266,33 @@ pub enum Assistentfehler {
     Einrichtung { grund: String },
 }
 
-impl From<mail_ki::Assistentfehler> for Assistentfehler {
-    fn from(fehler: mail_ki::Assistentfehler) -> Self {
-        use mail_ki::Assistentfehler as Ki;
+impl From<mail_ai::AssistantError> for Assistentfehler {
+    fn from(fehler: mail_ai::AssistantError) -> Self {
+        use mail_ai::AssistantError as Ki;
         match fehler {
-            Ki::KeinSchluessel => Self::KeinSchluessel,
-            Ki::SchluesselAbgelehnt => Self::SchluesselAbgelehnt,
-            Ki::KeinGuthaben => Self::KeinGuthaben,
-            Ki::ZuVieleAnfragen { erneut_in_s } => Self::ZuVieleAnfragen { erneut_in_s },
-            Ki::ModellNichtGefunden { modell } => Self::ModellNichtGefunden { modell },
-            Ki::Abgelehnt => Self::Abgelehnt,
-            Ki::Abgebrochen => Self::Abgebrochen,
-            Ki::Unbrauchbar { grund } => Self::Unbrauchbar { grund },
-            Ki::ZuLang { zeichen, grenze } => Self::ZuLang {
+            Ki::MissingKey => Self::KeinSchluessel,
+            Ki::KeyRejected => Self::SchluesselAbgelehnt,
+            Ki::NoCredit => Self::KeinGuthaben,
+            Ki::TooManyRequests { retry_after_s: erneut_in_s } => Self::ZuVieleAnfragen { erneut_in_s },
+            Ki::ModelNotFound { model: modell } => Self::ModellNichtGefunden { modell },
+            Ki::Refused => Self::Abgelehnt,
+            Ki::Truncated => Self::Abgebrochen,
+            Ki::Unusable { reason: grund } => Self::Unbrauchbar { grund },
+            Ki::TooLong { char_count: zeichen, limit: grenze } => Self::ZuLang {
                 zeichen: zeichen as u64,
                 grenze: grenze as u64,
             },
-            Ki::OllamaNichtErreichbar { adresse } => Self::OllamaNichtErreichbar { adresse },
-            Ki::ModellNichtGeladen { modell } => Self::ModellNichtGeladen { modell },
-            Ki::AdresseUngueltig { adresse } => Self::AdresseUngueltig { adresse },
-            Ki::Netz { grund } => Self::Netz { grund },
-            Ki::Zeitueberschreitung { sekunden } => Self::Zeitueberschreitung { sekunden },
-            Ki::Dienst { status } => Self::Dienst { status },
-            Ki::ProgrammNichtGefunden { programm } => Self::ProgrammNichtGefunden { programm },
-            Ki::NichtAngemeldet { programm } => Self::NichtAngemeldet { programm },
-            Ki::AboGrenze => Self::AboGrenze,
-            Ki::ProgrammFehler { programm } => Self::ProgrammFehler { programm },
-            Ki::Einrichtung { grund } => Self::Einrichtung { grund },
+            Ki::OllamaUnreachable { address: adresse } => Self::OllamaNichtErreichbar { adresse },
+            Ki::ModelNotLoaded { model: modell } => Self::ModellNichtGeladen { modell },
+            Ki::InvalidAddress { address: adresse } => Self::AdresseUngueltig { adresse },
+            Ki::Network { reason: grund } => Self::Netz { grund },
+            Ki::Timeout { seconds: sekunden } => Self::Zeitueberschreitung { sekunden },
+            Ki::Service { status } => Self::Dienst { status },
+            Ki::ProgramNotFound { program: programm } => Self::ProgrammNichtGefunden { programm },
+            Ki::NotLoggedIn { program: programm } => Self::NichtAngemeldet { programm },
+            Ki::SubscriptionLimit => Self::AboGrenze,
+            Ki::ProgramFailed { program: programm } => Self::ProgrammFehler { programm },
+            Ki::Setup { reason: grund } => Self::Einrichtung { grund },
         }
     }
 }
@@ -488,14 +488,14 @@ fn testbau_suchen(
     testbau_claude: Option<String>,
     suchpfad: Option<std::ffi::OsString>,
 ) -> Option<std::path::PathBuf> {
-    let claude = mail_ki::Aboprogramm::Claude;
+    let claude = mail_ai::SubscriptionCli::Claude;
     match eigener_pfad
         .map(str::to_owned)
         .or(testbau_claude)
         .filter(|pfad| !pfad.trim().is_empty())
     {
-        Some(eigen) => mail_ki::programm_suchen_in(claude, Some(&eigen), &[], None),
-        None => mail_ki::programm_suchen_in(claude, None, &[], Some(suchpfad?)),
+        Some(eigen) => mail_ai::search_program_in(claude, Some(&eigen), &[], None),
+        None => mail_ai::search_program_in(claude, None, &[], Some(suchpfad?)),
     }
 }
 
@@ -555,14 +555,14 @@ impl Kern {
                 let modell = modell.trim();
                 Assistentquelle::Anthropic {
                     modell: if modell.is_empty() {
-                        Anthropic::VORGABEMODELL.into()
+                        Anthropic::DEFAULT_MODEL.into()
                     } else {
                         modell.into()
                     },
                 }
             }
             Assistentquelle::Ollama { adresse, modell } => {
-                let adresse = mail_ki::ollama_adresse_pruefen(&adresse)?.adresse;
+                let adresse = mail_ai::validate_ollama_address(&adresse)?.address;
                 let modell = modell.trim();
                 if modell.is_empty() {
                     return Err(Assistentfehler::Einrichtung {
@@ -620,10 +620,10 @@ impl Kern {
         &self,
         adresse: String,
     ) -> Result<Ollamaangabe, Assistentfehler> {
-        let geprueft = mail_ki::ollama_adresse_pruefen(&adresse)?;
+        let geprueft = mail_ai::validate_ollama_address(&adresse)?;
         Ok(Ollamaangabe {
-            adresse: geprueft.adresse,
-            hinweis: geprueft.hinweis.map(|hinweis| hinweis.to_string()),
+            adresse: geprueft.address,
+            hinweis: geprueft.hint.map(|hinweis| hinweis.to_string()),
         })
     }
 
@@ -633,7 +633,7 @@ impl Kern {
         &self,
         adresse: String,
     ) -> Result<Vec<String>, Assistentfehler> {
-        Ok(Ollama::neu(&adresse, "")?.modelle().await?)
+        Ok(Ollama::new(&adresse, "")?.models().await?)
     }
 
     // --- Schlüssel ---------------------------------------------------------
@@ -797,7 +797,7 @@ impl Kern {
     fn assistent_quelle(
         &self,
         einstellung: &Assistentquelle,
-    ) -> Result<Arc<dyn Quelle>, Assistentfehler> {
+    ) -> Result<Arc<dyn Source>, Assistentfehler> {
         Ok(match einstellung {
             Assistentquelle::Aus => return Err(Assistentfehler::Aus),
             Assistentquelle::Anthropic { modell } => {
@@ -812,7 +812,7 @@ impl Kern {
                     .unwrap_or_else(PoisonError::into_inner)
                     .clone()
                 {
-                    return Ok(Arc::new(Anthropic::mit_adresse(
+                    return Ok(Arc::new(Anthropic::with_address(
                         &schluessel,
                         modell,
                         &adresse,
@@ -825,7 +825,7 @@ impl Kern {
                 #[cfg(feature = "test-support")]
                 {
                     let adresse = testbau_anthropic_adresse(std::env::var(TESTBAU_ANTHROPIC).ok())?;
-                    return Ok(Arc::new(Anthropic::mit_adresse(
+                    return Ok(Arc::new(Anthropic::with_address(
                         &schluessel,
                         modell,
                         &adresse,
@@ -834,15 +834,15 @@ impl Kern {
                 #[cfg(not(feature = "test-support"))]
                 Arc::new(Anthropic::neu(&schluessel, modell)?)
             }
-            Assistentquelle::Ollama { adresse, modell } => Arc::new(Ollama::neu(adresse, modell)?),
+            Assistentquelle::Ollama { adresse, modell } => Arc::new(Ollama::new(adresse, modell)?),
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             Assistentquelle::ClaudeAbo { pfad, modell } => {
                 let pfad = abo_programm_finden(pfad.as_deref()).ok_or_else(|| {
                     Assistentfehler::ProgrammNichtGefunden {
-                        programm: mail_ki::Aboprogramm::Claude.befehl().into(),
+                        programm: mail_ai::SubscriptionCli::Claude.command().into(),
                     }
                 })?;
-                Arc::new(mail_ki::ClaudeAbo::neu(
+                Arc::new(mail_ai::ClaudeSubscription::new(
                     pfad,
                     modell.clone(),
                     self.assistentbuch.arbeitsordner.clone(),
@@ -868,10 +868,10 @@ impl Kern {
             };
         };
         let anmeldung =
-            match mail_ki::anmeldung_pruefen(mail_ki::Aboprogramm::Claude, &gefunden).await {
-                mail_ki::Anmeldestand::Angemeldet { abo } => Abomeldung::Angemeldet { abo },
-                mail_ki::Anmeldestand::NichtAngemeldet => Abomeldung::NichtAngemeldet,
-                mail_ki::Anmeldestand::Unbekannt => Abomeldung::Unbekannt,
+            match mail_ai::check_login(mail_ai::SubscriptionCli::Claude, &gefunden).await {
+                mail_ai::LoginStatus::LoggedIn { subscription: abo } => Abomeldung::Angemeldet { abo },
+                mail_ai::LoginStatus::NotLoggedIn => Abomeldung::NichtAngemeldet,
+                mail_ai::LoginStatus::Unknown => Abomeldung::Unbekannt,
             };
         Aboerkennung {
             pfad: Some(gefunden.to_string_lossy().into_owned()),
@@ -926,7 +926,7 @@ impl Kern {
 
     async fn assistent_ausfuehren(
         &self,
-        quelle: &dyn Quelle,
+        quelle: &dyn Source,
         konto_id: &str,
         ordner_id: &str,
         thread_id: &str,
@@ -940,7 +940,7 @@ impl Kern {
         let mail = mailinhalt(&nachrichten);
         match art {
             Assistentauftrag::Zusammenfassen => {
-                let vorschlag = quelle.bearbeiten(&Action::Summarize, &mail).await?;
+                let vorschlag = quelle.run(&Action::Summarize, &mail).await?;
                 Ok(Ausbeute::Text(
                     vorschlag.summary.unwrap_or_default(),
                 ))
@@ -949,7 +949,7 @@ impl Kern {
                 let auftrag = Action::Reply {
                     hint: hinweis.filter(|hinweis| !hinweis.trim().is_empty()),
                 };
-                let vorschlag = quelle.bearbeiten(&auftrag, &mail).await?;
+                let vorschlag = quelle.run(&auftrag, &mail).await?;
                 Ok(Ausbeute::Text(vorschlag.reply.unwrap_or_default()))
             }
             Assistentauftrag::Ordner => {
@@ -965,7 +965,7 @@ impl Kern {
                 let auftrag = Action::Folder {
                     folder: ordner.iter().map(|ordner| ordner.pfad.clone()).collect(),
                 };
-                let vorschlag = quelle.bearbeiten(&auftrag, &mail).await?;
+                let vorschlag = quelle.run(&auftrag, &mail).await?;
                 let gewaehlt = vorschlag.folder.unwrap_or_default();
                 // `mail_assistent::pruefen` lässt nur Einträge der Liste
                 // durch; hier noch einmal, damit nie eine Kennung entsteht,

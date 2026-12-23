@@ -13,105 +13,105 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 #[derive(Debug, Clone)]
-pub struct Anfrage {
-    pub methode: String,
-    pub pfad: String,
+pub struct Request {
+    pub method: String,
+    pub target_path: String,
     /// Namen klein geschrieben.
-    pub koepfe: Vec<(String, String)>,
-    pub koerper: String,
+    pub header_fields: Vec<(String, String)>,
+    pub payload: String,
 }
 
-impl Anfrage {
-    pub fn kopf(&self, name: &str) -> Option<&str> {
-        self.koepfe
+impl Request {
+    pub fn header_field(&self, name: &str) -> Option<&str> {
+        self.header_fields
             .iter()
-            .find(|(schluessel, _)| schluessel == name)
-            .map(|(_, wert)| wert.as_str())
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
     }
 
     pub fn json(&self) -> Value {
-        serde_json::from_str(&self.koerper).expect("Körper ist JSON")
+        serde_json::from_str(&self.payload).expect("Körper ist JSON")
     }
 }
 
-pub struct Antwort {
+pub struct Response {
     pub status: u16,
-    pub koepfe: Vec<(String, String)>,
-    pub koerper: String,
+    pub header_fields: Vec<(String, String)>,
+    pub payload: String,
     /// So lange wartet die Attrappe, bevor sie antwortet.
-    pub warten: Duration,
+    pub delay: Duration,
 }
 
-impl Antwort {
-    pub fn json(status: u16, koerper: Value) -> Self {
+impl Response {
+    pub fn json(status: u16, payload: Value) -> Self {
         Self {
             status,
-            koepfe: Vec::new(),
-            koerper: koerper.to_string(),
-            warten: Duration::ZERO,
+            header_fields: Vec::new(),
+            payload: payload.to_string(),
+            delay: Duration::ZERO,
         }
     }
 
-    pub fn kopf(mut self, name: &str, wert: &str) -> Self {
-        self.koepfe.push((name.into(), wert.into()));
+    pub fn header_field(mut self, name: &str, value: &str) -> Self {
+        self.header_fields.push((name.into(), value.into()));
         self
     }
 
-    pub fn nach(mut self, warten: Duration) -> Self {
-        self.warten = warten;
+    pub fn after(mut self, delay: Duration) -> Self {
+        self.delay = delay;
         self
     }
 }
 
-type Verhalten = dyn Fn(&Anfrage) -> Antwort + Send + Sync;
+type Behavior = dyn Fn(&Request) -> Response + Send + Sync;
 
-pub struct Attrappe {
-    pub adresse: String,
-    pub anfragen: Arc<Mutex<Vec<Anfrage>>>,
+pub struct Fake {
+    pub address: String,
+    pub requests: Arc<Mutex<Vec<Request>>>,
 }
 
-impl Attrappe {
-    pub async fn starten(verhalten: impl Fn(&Anfrage) -> Antwort + Send + Sync + 'static) -> Self {
-        let lauscher = TcpListener::bind("127.0.0.1:0").await.expect("Port");
-        let adresse = format!("http://{}", lauscher.local_addr().expect("Adresse"));
-        let anfragen = Arc::new(Mutex::new(Vec::new()));
-        let verhalten: Arc<Verhalten> = Arc::new(verhalten);
-        let gemerkt = anfragen.clone();
+impl Fake {
+    pub async fn start(behavior: impl Fn(&Request) -> Response + Send + Sync + 'static) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("Port");
+        let address = format!("http://{}", listener.local_addr().expect("Adresse"));
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let behavior: Arc<Behavior> = Arc::new(behavior);
+        let recorded = requests.clone();
         tokio::spawn(async move {
-            while let Ok((mut leitung, _)) = lauscher.accept().await {
-                let gemerkt = gemerkt.clone();
-                let verhalten = verhalten.clone();
+            while let Ok((mut connection, _)) = listener.accept().await {
+                let recorded = recorded.clone();
+                let behavior = behavior.clone();
                 tokio::spawn(async move {
-                    let Some(anfrage) = lesen(&mut leitung).await else {
+                    let Some(request) = read_request(&mut connection).await else {
                         return;
                     };
-                    gemerkt.lock().unwrap().push(anfrage.clone());
-                    let antwort = verhalten(&anfrage);
-                    tokio::time::sleep(antwort.warten).await;
+                    recorded.lock().unwrap().push(request.clone());
+                    let reply = behavior(&request);
+                    tokio::time::sleep(reply.delay).await;
                     let mut text = format!(
                         "HTTP/1.1 {} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n",
-                        antwort.status,
-                        antwort.koerper.len()
+                        reply.status,
+                        reply.payload.len()
                     );
-                    for (name, wert) in &antwort.koepfe {
-                        text.push_str(&format!("{name}: {wert}\r\n"));
+                    for (name, value) in &reply.header_fields {
+                        text.push_str(&format!("{name}: {value}\r\n"));
                     }
                     text.push_str("\r\n");
-                    text.push_str(&antwort.koerper);
-                    let _ = leitung.write_all(text.as_bytes()).await;
-                    let _ = leitung.shutdown().await;
+                    text.push_str(&reply.payload);
+                    let _ = connection.write_all(text.as_bytes()).await;
+                    let _ = connection.shutdown().await;
                 });
             }
         });
-        Self { adresse, anfragen }
+        Self { address, requests }
     }
 
-    pub fn anzahl(&self) -> usize {
-        self.anfragen.lock().unwrap().len()
+    pub fn count(&self) -> usize {
+        self.requests.lock().unwrap().len()
     }
 
-    pub fn letzte(&self) -> Anfrage {
-        self.anfragen
+    pub fn last_request(&self) -> Request {
+        self.requests
             .lock()
             .unwrap()
             .last()
@@ -120,51 +120,51 @@ impl Attrappe {
     }
 }
 
-async fn lesen(leitung: &mut tokio::net::TcpStream) -> Option<Anfrage> {
-    let mut puffer = Vec::new();
-    let mut stueck = [0u8; 8192];
-    let ende = loop {
-        let gelesen = leitung.read(&mut stueck).await.ok()?;
-        if gelesen == 0 {
+async fn read_request(connection: &mut tokio::net::TcpStream) -> Option<Request> {
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 8192];
+    let end = loop {
+        let bytes_read = connection.read(&mut chunk).await.ok()?;
+        if bytes_read == 0 {
             return None;
         }
-        puffer.extend_from_slice(&stueck[..gelesen]);
-        if let Some(stelle) = puffer.windows(4).position(|fenster| fenster == b"\r\n\r\n") {
-            break stelle + 4;
+        buffer.extend_from_slice(&chunk[..bytes_read]);
+        if let Some(index) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
+            break index + 4;
         }
     };
-    let kopf = String::from_utf8_lossy(&puffer[..ende]).to_string();
-    let mut zeilen = kopf.split("\r\n");
-    let mut erste = zeilen.next()?.split(' ');
-    let methode = erste.next()?.to_owned();
-    let pfad = erste.next()?.to_owned();
-    let koepfe: Vec<(String, String)> = zeilen
-        .filter_map(|zeile| zeile.split_once(':'))
-        .map(|(name, wert)| (name.trim().to_ascii_lowercase(), wert.trim().to_owned()))
+    let header_field = String::from_utf8_lossy(&buffer[..end]).to_string();
+    let mut header_lines = header_field.split("\r\n");
+    let mut request_line = header_lines.next()?.split(' ');
+    let method = request_line.next()?.to_owned();
+    let target_path = request_line.next()?.to_owned();
+    let header_fields: Vec<(String, String)> = header_lines
+        .filter_map(|line| line.split_once(':'))
+        .map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().to_owned()))
         .collect();
-    let laenge: usize = koepfe
+    let content_length: usize = header_fields
         .iter()
         .find(|(name, _)| name == "content-length")
-        .and_then(|(_, wert)| wert.parse().ok())
+        .and_then(|(_, value)| value.parse().ok())
         .unwrap_or(0);
-    let mut koerper = puffer[ende..].to_vec();
-    while koerper.len() < laenge {
-        let gelesen = leitung.read(&mut stueck).await.ok()?;
-        if gelesen == 0 {
+    let mut payload = buffer[end..].to_vec();
+    while payload.len() < content_length {
+        let bytes_read = connection.read(&mut chunk).await.ok()?;
+        if bytes_read == 0 {
             break;
         }
-        koerper.extend_from_slice(&stueck[..gelesen]);
+        payload.extend_from_slice(&chunk[..bytes_read]);
     }
-    Some(Anfrage {
-        methode,
-        pfad,
-        koepfe,
-        koerper: String::from_utf8_lossy(&koerper).to_string(),
+    Some(Request {
+        method,
+        target_path,
+        header_fields,
+        payload: String::from_utf8_lossy(&payload).to_string(),
     })
 }
 
 /// Eine erfundene Mail. Nie ein echtes Postfach.
-pub fn testmail(text: &str) -> MailContent {
+pub fn test_mail(text: &str) -> MailContent {
     MailContent {
         messages: vec![Message {
             sender_name: Some("Eva Klein".into()),
@@ -179,8 +179,8 @@ pub fn testmail(text: &str) -> MailContent {
 }
 
 /// Die Kennung zwischen den Marken, aus der Nachricht des Nutzers gelesen.
-pub fn kennung(nutzer: &str) -> String {
-    let anfang = nutzer.find("<<<MAIL-").expect("Anfangsmarke") + "<<<MAIL-".len();
-    let ende = nutzer[anfang..].find(">>>").expect("Ende der Marke") + anfang;
-    nutzer[anfang..ende].to_owned()
+pub fn marker_id(user: &str) -> String {
+    let begin = user.find("<<<MAIL-").expect("Anfangsmarke") + "<<<MAIL-".len();
+    let end = user[begin..].find(">>>").expect("Ende der Marke") + begin;
+    user[begin..end].to_owned()
 }
