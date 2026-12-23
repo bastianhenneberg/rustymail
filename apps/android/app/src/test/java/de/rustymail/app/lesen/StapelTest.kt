@@ -21,7 +21,9 @@ class StapelTest {
     private fun zeilen(
         nachrichten: List<NachrichtAnsicht>,
         stapel: Stapel,
-    ) = eintraege(nachrichten, stapel).map { if (it is Eintrag.Buendel) "+${it.anzahl}" else it.kennung }
+    ) = eintraege(nachrichten, stapel)
+        .filterNot { it is Eintrag.Day }
+        .map { if (it is Eintrag.Buendel) "+${it.anzahl}" else it.kennung }
 
     @Test
     fun offen_sind_anfangs_die_neueste_und_alle_ungelesenen() {

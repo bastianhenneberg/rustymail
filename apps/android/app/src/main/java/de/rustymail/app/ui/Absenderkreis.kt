@@ -1,6 +1,7 @@
 package de.rustymail.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -17,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import de.rustymail.kern.Absenderbild
 
@@ -30,6 +32,8 @@ import de.rustymail.kern.Absenderbild
 internal fun Absenderkreis(
     bild: Absenderbild?,
     gewaehlt: Boolean = false,
+    size: Dp = KREIS,
+    ring: Color? = null,
 ) {
     val farben = MaterialTheme.colorScheme
     val (grund, schrift) =
@@ -39,7 +43,11 @@ internal fun Absenderkreis(
             else -> farben.surfaceVariant to farben.onSurfaceVariant
         }
     Box(
-        Modifier.size(KREIS).background(grund, CircleShape).clearAndSetSemantics {},
+        Modifier
+            .size(size)
+            .background(grund, CircleShape)
+            .then(ring?.let { Modifier.border(RING, it, CircleShape) } ?: Modifier)
+            .clearAndSetSemantics {},
         contentAlignment = Alignment.Center,
     ) {
         when {
@@ -49,7 +57,7 @@ internal fun Absenderkreis(
 
             bild != null -> {
                 // In dp: Der Kreis wächst nicht mit der Schriftgröße des Systems.
-                val groesse = with(LocalDensity.current) { INITIALEN.toSp() }
+                val groesse = with(LocalDensity.current) { (size * INITIALEN).toSp() }
                 Text(bild.initialen, color = schrift, fontSize = groesse, fontWeight = FontWeight.Medium, maxLines = 1)
             }
 
@@ -65,4 +73,7 @@ internal fun deckend(rgb: UInt) = Color(DECKKRAFT or rgb.toLong())
 
 private const val DECKKRAFT = 0xFF000000L
 private val KREIS = 40.dp
-private val INITIALEN = 16.dp
+
+/** The initials take this share of the circle: 16 dp in the list's 40 dp. */
+private const val INITIALEN = 0.4f
+private val RING = 2.dp

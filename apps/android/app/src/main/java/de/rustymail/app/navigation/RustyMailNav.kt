@@ -69,6 +69,7 @@ import de.rustymail.kern.Signaturart
 import de.rustymail.kern.Sortierung
 import de.rustymail.kern.Suchtreffer
 import de.rustymail.kern.ThreadZeile
+import de.rustymail.kern.senderAvatar
 
 /** Die Bildschirme der App, nach [AppViewModel.stapel]. */
 @Composable
@@ -321,7 +322,7 @@ private fun Gespraech(
                 override fun meldungGezeigt() = gespraech.meldungGezeigt()
             }
         }
-    GespraechScreen(route.betreff, zustand, aktionen, gespraech.bilder)
+    GespraechScreen(route.betreff, zustand, aktionen, gespraech.bilder, ::senderAvatar)
 }
 
 @Composable

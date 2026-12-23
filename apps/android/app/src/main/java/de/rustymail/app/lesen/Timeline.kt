@@ -1,0 +1,178 @@
+package de.rustymail.app.lesen
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import de.rustymail.app.ui.Absenderkreis
+import de.rustymail.kern.Absenderbild
+import de.rustymail.kern.NachrichtAnsicht
+import java.time.LocalDate
+import java.time.format.TextStyle
+import java.util.Locale
+
+/*
+ * The conversation as a timeline (#11776, after the desktop's #11760): a line
+ * runs through the sender circles from the first message to the last. Where
+ * the day changes, a row with the date sits on the line, and the messages
+ * below it carry only the time.
+ */
+
+/** The sender circle in the conversation; a little smaller than in the list. */
+internal val AVATAR = 36.dp
+
+/** Where the line runs: the middle of the sender circle (16 dp margin + half of [AVATAR]). */
+internal val RAIL_X = 16.dp + AVATAR / 2
+
+/** Where the text beside the circle starts. */
+internal val CONTENT_START = 16.dp + AVATAR + 12.dp
+
+private val RAIL_WIDTH = 2.dp
+private val DOT = 8.dp
+
+/**
+ * Draws the line behind an entry: from the top to [middle] (the circle's
+ * centre, measured from the top) and from there to the bottom. The first entry
+ * has no upper piece, the last none below.
+ */
+internal fun Modifier.rail(
+    color: Color,
+    first: Boolean,
+    last: Boolean,
+    middle: Dp,
+): Modifier =
+    drawBehind {
+        val x = RAIL_X.toPx()
+        val width = RAIL_WIDTH.toPx()
+        val centre = middle.toPx()
+        if (!first) drawLine(color, Offset(x, 0f), Offset(x, centre), width)
+        if (!last) drawLine(color, Offset(x, centre), Offset(x, size.height), width)
+    }
+
+/** The colour of the line: quiet, like a divider. */
+@Composable
+internal fun railColor(): Color = MaterialTheme.colorScheme.outlineVariant
+
+/** „Heute“, „Gestern“, „Montag, 21. Dezember“; another year with the year. */
+internal fun dayName(
+    date: LocalDate,
+    today: LocalDate = LocalDate.now(),
+): String {
+    val weekday = date.dayOfWeek.getDisplayName(TextStyle.FULL, GERMAN)
+    val month = date.month.getDisplayName(TextStyle.FULL, GERMAN)
+    return when {
+        date == today -> "Heute"
+        date == today.minusDays(1) -> "Gestern"
+        date.year == today.year -> "$weekday, ${date.dayOfMonth}. $month"
+        else -> "$weekday, ${date.dayOfMonth}. $month ${date.year}"
+    }
+}
+
+private val GERMAN = Locale.GERMANY
+
+/** A day row: a dot on the line, the date beside it. A heading for screen readers. */
+@Composable
+internal fun DayRow(
+    day: Eintrag.Day,
+    first: Boolean,
+    last: Boolean,
+) {
+    val line = railColor()
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = DAY_ROW)
+            .rail(line, first, last, middle = DAY_ROW / 2)
+            .semantics { heading() },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.padding(start = RAIL_X - DOT / 2).size(DOT).background(line, CircleShape))
+        Text(
+            dayName(day.date),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = CONTENT_START - RAIL_X - DOT / 2),
+        )
+    }
+}
+
+private val DAY_ROW = 36.dp
+
+/**
+ * Where the view scrolls when the conversation opens (index in [entries]): to
+ * the first unread message, otherwise to the newest — where one reads on. If
+ * its day row stands right above it, to that, so the date is in view.
+ */
+internal fun scrollTarget(entries: List<Eintrag>): Int? {
+    val messages = entries.mapNotNull { (it as? Eintrag.Offen)?.nachricht ?: (it as? Eintrag.Zu)?.nachricht }
+    val target = messages.firstOrNull { it.ungelesen } ?: messages.maxByOrNull { it.gesendetAm }
+    val index = entries.indexOfFirst { it.kennung == target?.id }
+    return when {
+        index < 0 -> null
+        entries.getOrNull(index - 1) is Eintrag.Day -> index - 1
+        else -> index
+    }
+}
+
+/** What an open message needs from the screen: fold, images, links. */
+internal data class MessageTools(
+    val umklappen: ((Stapel) -> Stapel) -> Unit,
+    val bilder: Bilderquelle,
+    val verweis: (String) -> Unit,
+)
+
+/** Where an entry sits on the line, and the circle of its sender. */
+internal data class RailPlace(
+    val first: Boolean,
+    val last: Boolean,
+    val avatar: Absenderbild? = null,
+)
+
+/** The sender's circle on the line. Own messages wear a ring in the colour of „Du“. */
+@Composable
+internal fun Verlaufskreis(
+    nachricht: NachrichtAnsicht,
+    avatar: Absenderbild?,
+) {
+    val ring =
+        MaterialTheme.colorScheme.primary
+            .takeIf { nachricht.vonMir }
+            ?.copy(alpha = RINGKRAFT)
+    Absenderkreis(avatar, size = AVATAR, ring = ring)
+}
+
+/** Own messages lie on a breath of the colour of „Du“, as on the desktop. */
+@Composable
+internal fun ownBackground(nachricht: NachrichtAnsicht): Color {
+    if (!nachricht.vonMir) return Color.Transparent
+    val farben = MaterialTheme.colorScheme
+    val dark = farben.background.luminance() < HALF
+    return farben.primary.copy(alpha = if (dark) OWN_DARK else OWN_LIGHT)
+}
+
+/** Space above a card, and where the circle's centre lies. */
+internal val CARD_TOP = 12.dp
+internal val CARD_MIDDLE = CARD_TOP + AVATAR / 2
+internal val BUNDLE_ROW = 48.dp
+
+private const val RINGKRAFT = 0.55f
+private const val OWN_LIGHT = 0.045f
+private const val OWN_DARK = 0.07f
+private const val HALF = 0.5f
