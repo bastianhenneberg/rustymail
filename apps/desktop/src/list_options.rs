@@ -291,7 +291,7 @@ impl Mailbox {
             });
         let mailbox = cx.entity().downgrade();
         Some(
-            Button::new("filtern-und-sortieren")
+            Button::new("filtern-und-sortieren") // i18n: keep — element id
                 .ghost()
                 .small()
                 .icon(symbol)

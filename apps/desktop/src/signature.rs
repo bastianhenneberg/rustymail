@@ -468,7 +468,7 @@ impl Mailbox {
                     .flex_wrap()
                     .when(stored, |bar| {
                         bar.child(
-                            Button::new("signatur-speichern")
+                            Button::new("signatur-speichern") // i18n: keep — element id
                                 .small()
                                 .primary()
                                 .label(mail_texts::save_signature())
@@ -725,7 +725,7 @@ impl Mailbox {
                 .text_xs(),
             )
             .child(
-                Button::new("signatur-mit")
+                Button::new("signatur-mit") // i18n: keep — element id
                     .ghost()
                     .xsmall()
                     .label(if on {

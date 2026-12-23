@@ -298,7 +298,7 @@ impl Mailbox {
         };
         let flagged = {
             let target = target.clone();
-            Button::new("auswahl-markieren")
+            Button::new("auswahl-markieren") // i18n: keep — element id
                 .ghost()
                 .small()
                 .when(!flag, |button| {
@@ -327,7 +327,7 @@ impl Mailbox {
                 .border_color(theme.border)
                 .bg(theme.list_active)
                 .child(
-                    Button::new("auswahl-aufheben")
+                    Button::new("auswahl-aufheben") // i18n: keep — element id
                         .ghost()
                         .small()
                         .icon(Symbol::X)

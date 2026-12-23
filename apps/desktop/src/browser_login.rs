@@ -204,7 +204,7 @@ impl Mailbox {
                             .gap_2()
                             .when_some(address, |row, address| {
                                 row.child(
-                                    Button::new("browser-adresse")
+                                    Button::new("browser-adresse") // i18n: keep — element id
                                         .outline()
                                         .small()
                                         .label(mail_texts::no_browser_copy_address())
@@ -216,7 +216,7 @@ impl Mailbox {
                                 )
                             })
                             .child(
-                                Button::new("browser-abbrechen")
+                                Button::new("browser-abbrechen") // i18n: keep — element id
                                     .ghost()
                                     .small()
                                     .label(mail_texts::cancel())
@@ -236,7 +236,7 @@ impl Mailbox {
                     mail_texts::logged_in_via(provider.name())
                 }))
                 .child(h_flex().child(button(
-                    "browser-neu",
+                    "browser-neu", // i18n: keep — element id
                     mail_texts::log_in_again().to_owned(),
                     provider,
                     needed,

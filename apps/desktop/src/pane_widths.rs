@@ -169,7 +169,7 @@ pub(crate) fn save_to(pane_widths: &PaneWidths, target: &Path) -> std::io::Resul
     if let Some(width) = pane_widths.list {
         content.push_str(&format!("liste {width}\n"));
     }
-    let temporary = target.with_extension("neu");
+    let temporary = target.with_extension("neu"); // i18n: keep — a stored name
     std::fs::write(&temporary, content)?;
     std::fs::rename(temporary, target)
 }

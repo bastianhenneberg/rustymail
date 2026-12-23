@@ -765,7 +765,7 @@ impl Mailbox {
                             .child(mail_texts::saved()),
                     )
                     .child(
-                        Button::new("assistent-schluessel-aendern")
+                        Button::new("assistent-schluessel-aendern") // i18n: keep — element id
                             .outline()
                             .small()
                             .disabled(page.running)
@@ -776,7 +776,7 @@ impl Mailbox {
                             })),
                     )
                     .child(
-                        Button::new("assistent-schluessel-entfernen")
+                        Button::new("assistent-schluessel-entfernen") // i18n: keep — element id
                             .danger()
                             .small()
                             .disabled(page.running)
@@ -807,7 +807,7 @@ impl Mailbox {
                             .child(Input::new(&page.key_field).small()),
                     )
                     .child(
-                        Button::new("assistent-schluessel-speichern")
+                        Button::new("assistent-schluessel-speichern") // i18n: keep — element id
                             .primary()
                             .small()
                             .loading(page.running)
@@ -819,7 +819,7 @@ impl Mailbox {
                     )
                     .when(page.change_key, |strip| {
                         strip.child(
-                            Button::new("assistent-schluessel-abbrechen")
+                            Button::new("assistent-schluessel-abbrechen") // i18n: keep — element id
                                 .ghost()
                                 .small()
                                 .label(mail_texts::cancel())
@@ -939,7 +939,7 @@ impl Mailbox {
             h_flex()
                 .gap_2()
                 .child(
-                    Button::new("assistent-abo-speichern")
+                    Button::new("assistent-abo-speichern") // i18n: keep — element id
                         .primary()
                         .small()
                         .loading(page.running)
@@ -950,7 +950,7 @@ impl Mailbox {
                         })),
                 )
                 .child(
-                    Button::new("assistent-abo-pruefen")
+                    Button::new("assistent-abo-pruefen") // i18n: keep — element id
                         .outline()
                         .small()
                         .loading(page.check_subscription)
@@ -1082,7 +1082,7 @@ impl Mailbox {
                         .child(Input::new(&page.address_field).small()),
                 )
                 .child(
-                    Button::new("assistent-modelle-holen")
+                    Button::new("assistent-modelle-holen") // i18n: keep — element id
                         .outline()
                         .small()
                         .loading(page.load_models)

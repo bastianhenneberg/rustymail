@@ -532,7 +532,7 @@ impl Mailbox {
                         .child(latest.text.clone()),
                 )
                 .child(
-                    Button::new("rueckgaengig")
+                    Button::new("rueckgaengig") // i18n: keep — element id
                         .ghost()
                         .xsmall()
                         .icon(Symbol::Undo2)
@@ -543,7 +543,7 @@ impl Mailbox {
                         .on_click(cx.listener(|this, _, window, cx| this.undo(window, cx))),
                 )
                 .child(
-                    Button::new("rueckgaengig-schliessen")
+                    Button::new("rueckgaengig-schliessen") // i18n: keep — element id
                         .ghost()
                         .xsmall()
                         .icon(Symbol::X)
@@ -712,7 +712,7 @@ impl Mailbox {
                             None => mail_texts::pick_day().to_owned(),
                         }))
                         .child(
-                            Button::new("kalender-abbrechen")
+                            Button::new("kalender-abbrechen") // i18n: keep — element id
                                 .ghost()
                                 .small()
                                 .label(mail_texts::cancel())
@@ -723,7 +723,7 @@ impl Mailbox {
                                 })),
                         )
                         .child(
-                            Button::new("kalender-ok")
+                            Button::new("kalender-ok") // i18n: keep — element id
                                 .primary()
                                 .small()
                                 .label(mail_texts::snooze())

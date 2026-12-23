@@ -294,7 +294,7 @@ impl Mailbox {
 
     fn fetch_button(&self, text: &'static str, cx: &mut Context<Self>) -> Button {
         let running = self.list_options.paging.supply == Supply::Running;
-        Button::new("aeltere-holen")
+        Button::new("aeltere-holen") // i18n: keep — element id
             .outline()
             .xsmall()
             .flex_shrink_0()

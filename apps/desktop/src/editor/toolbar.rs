@@ -248,7 +248,7 @@ impl ComposeField {
                     )
                     .child(separator())
                     .child(
-                        Button::new("mehr-formate")
+                        Button::new("mehr-formate") // i18n: keep — element id
                             .ghost()
                             .small()
                             .label("Aa") // i18n: keep — a sign for "formats", the same in every language
@@ -386,7 +386,7 @@ impl ComposeField {
             .child(separator())
             .child(
                 button(
-                    "ohne",
+                    "ohne", // i18n: keep — element id
                     Symbol::RemoveFormatting,
                     mail_texts::clear_formatting().into(),
                     false,
@@ -444,7 +444,7 @@ impl ComposeField {
                 line.child(div().text_sm().child(mail_texts::link_to()))
                     .child(div().flex_1().child(Input::new(&self.link_field).small()))
                     .child(
-                        Button::new("verweis-ok")
+                        Button::new("verweis-ok") // i18n: keep — element id
                             .primary()
                             .xsmall()
                             .label(mail_texts::apply())
@@ -452,7 +452,7 @@ impl ComposeField {
                     )
                     .when(present, |line| {
                         line.child(
-                            Button::new("verweis-weg")
+                            Button::new("verweis-weg") // i18n: keep — element id
                                 .ghost()
                                 .xsmall()
                                 .label(mail_texts::remove())
@@ -464,7 +464,7 @@ impl ComposeField {
                         )
                     })
                     .child(
-                        Button::new("verweis-nicht")
+                        Button::new("verweis-nicht") // i18n: keep — element id
                             .ghost()
                             .xsmall()
                             .label(mail_texts::cancel())
@@ -502,13 +502,16 @@ impl ComposeField {
                         }))
                 }))
                 .child(
-                    choice("farbe-ohne".into(), mail_texts::no_color(), false).on_click(
-                        cx.listener(|f, _, window, cx| {
-                            f.set_color(None, cx);
-                            f.dropdown = None;
-                            f.focus(window, cx);
-                        }),
-                    ),
+                    choice(
+                        "farbe-ohne".into(), // i18n: keep — element id
+                        mail_texts::no_color(),
+                        false,
+                    )
+                    .on_click(cx.listener(|f, _, window, cx| {
+                        f.set_color(None, cx);
+                        f.dropdown = None;
+                        f.focus(window, cx);
+                    })),
                 ),
             Dropdown::Size => {
                 let now = self.size();

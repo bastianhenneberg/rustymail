@@ -311,7 +311,7 @@ pub(crate) fn draw_prompt(question: &Prompt, cx: &mut Context<Mailbox>) -> AnyEl
                 .gap_2()
                 .justify_end()
                 .child(
-                    Button::new("verweis-abbrechen")
+                    Button::new("verweis-abbrechen") // i18n: keep — element id
                         .ghost()
                         .small()
                         .label(mail_texts::cancel())
@@ -321,7 +321,7 @@ pub(crate) fn draw_prompt(question: &Prompt, cx: &mut Context<Mailbox>) -> AnyEl
                         })),
                 )
                 .child(
-                    Button::new("verweis-kopieren")
+                    Button::new("verweis-kopieren") // i18n: keep — element id
                         .outline()
                         .small()
                         .label(mail_texts::copy_address())
@@ -332,7 +332,7 @@ pub(crate) fn draw_prompt(question: &Prompt, cx: &mut Context<Mailbox>) -> AnyEl
                         })),
                 )
                 .child(
-                    Button::new("verweis-oeffnen")
+                    Button::new("verweis-oeffnen") // i18n: keep — element id
                         .when(warned, |button| button.danger())
                         .when(!warned, |button| button.primary())
                         .small()

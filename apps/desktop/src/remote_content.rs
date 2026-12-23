@@ -194,7 +194,7 @@ impl Mailbox {
         if loaded {
             return Some(
                 bar.child(
-                    Button::new(("bilder-nicht-mehr", position))
+                    Button::new(("bilder-nicht-mehr", position)) // i18n: keep — element id
                         .ghost()
                         .xsmall()
                         .label(mail_texts::stop_loading_automatically())

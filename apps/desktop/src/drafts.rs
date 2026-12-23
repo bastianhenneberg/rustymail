@@ -285,7 +285,7 @@ impl Mailbox {
     ) -> Button {
         let plain_text = compose_form.text.read(cx).is_plain_text();
         let field = compose_form.text.clone();
-        Button::new("schreibweise")
+        Button::new("schreibweise") // i18n: keep — element id
             .ghost()
             .xsmall()
             .label(if plain_text {
@@ -876,7 +876,7 @@ impl Mailbox {
                     h_flex()
                         .gap_2()
                         .child(
-                            Button::new("versand-trotzdem")
+                            Button::new("versand-trotzdem") // i18n: keep — element id
                                 .small()
                                 .label(mail_texts::send_anyway())
                                 .on_click(cx.listener(|this, _, window, cx| {
@@ -884,7 +884,7 @@ impl Mailbox {
                                 })),
                         )
                         .child(
-                            Button::new("versand-als-gesendet")
+                            Button::new("versand-als-gesendet") // i18n: keep — element id
                                 .small()
                                 .label(mail_texts::treat_as_sent())
                                 .on_click(cx.listener(|this, _, window, cx| {

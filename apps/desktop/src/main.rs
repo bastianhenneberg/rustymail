@@ -379,7 +379,7 @@ impl ColorMode {
         if let Some(folder) = target.parent() {
             std::fs::create_dir_all(folder)?;
         }
-        let temporary = target.with_extension("neu");
+        let temporary = target.with_extension("neu"); // i18n: keep — a stored name
         std::fs::write(&temporary, format!("{}\n", self.word()))?;
         std::fs::rename(temporary, target)
     }
@@ -4019,7 +4019,7 @@ impl Mailbox {
                 let id = account.id.clone();
                 group = group.child(
                     h_flex().px_2().pb_1().child(
-                        Button::new(("neu-anmelden", index))
+                        Button::new(("neu-anmelden", index)) // i18n: keep — element id
                             .outline()
                             .xsmall()
                             .label(mail_texts::log_in_again())
@@ -4094,7 +4094,7 @@ impl Mailbox {
                 }
             }));
 
-        let new = Button::new("neue-mail")
+        let new = Button::new("neue-mail") // i18n: keep — element id
             .primary()
             .w_full()
             .icon(Symbol::SquarePen)
@@ -4366,7 +4366,7 @@ impl Mailbox {
         if result.local_only {
             return sidebar
                 .child(
-                    Button::new("auf-dem-server-suchen")
+                    Button::new("auf-dem-server-suchen") // i18n: keep — element id
                         .outline()
                         .xsmall()
                         .icon(Icon::new(Symbol::Search))
@@ -4777,7 +4777,7 @@ impl Mailbox {
                 })),
             )
             .child(
-                Button::new("markieren")
+                Button::new("markieren") // i18n: keep — element id
                     .ghost()
                     .small()
                     .when(is_flagged, |button| {
@@ -5679,7 +5679,7 @@ impl Mailbox {
                 })),
             )
             .child(
-                Button::new("senden")
+                Button::new("senden") // i18n: keep — element id
                     .primary()
                     .small()
                     .icon(Symbol::Send)
@@ -5708,7 +5708,7 @@ impl Mailbox {
                     .child(div().flex_1().child(drafts::header_field(&compose_form.to)))
                     .when(!compose_form.show_cc, |row| {
                         row.child(
-                            Button::new("kopie-zeigen")
+                            Button::new("kopie-zeigen") // i18n: keep — element id
                                 .ghost()
                                 .xsmall()
                                 .label(mail_texts::cc_label())
@@ -5720,7 +5720,7 @@ impl Mailbox {
                     })
                     .when(!compose_form.show_bcc, |row| {
                         row.child(
-                            Button::new("blindkopie-zeigen")
+                            Button::new("blindkopie-zeigen") // i18n: keep — element id
                                 .ghost()
                                 .xsmall()
                                 .label(mail_texts::bcc_label())
@@ -5813,7 +5813,7 @@ impl Mailbox {
             .child(div().flex_1())
             .child(self.compose_format_button(compose_form, cx))
             .child(
-                Button::new("verwerfen")
+                Button::new("verwerfen") // i18n: keep — element id
                     .ghost()
                     .xsmall()
                     .icon(Symbol::Trash)

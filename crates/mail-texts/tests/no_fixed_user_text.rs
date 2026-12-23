@@ -31,12 +31,11 @@ const CONVERTED: &[&str] = &[
     "crates/mail-store/src",
     "apps/ios/RustyMail",
     "apps/android/app/src/main",
+    "apps/desktop/src",
 ];
 
 /// Not converted yet, with the step that converts it.
-const PENDING: &[(&str, &str)] = &[
-    ("apps/desktop/src", "I2"),
-];
+const PENDING: &[(&str, &str)] = &[];
 
 /// Fewer files than this means the walk has broken (an empty walk finds
 /// nothing and passes). mail-core alone has 35 outside its tests.
@@ -202,11 +201,16 @@ fn scan(name: &str, source: &str) -> Vec<Finding> {
                 in_test_module = line != "}";
                 continue;
             }
-            if after_cfg_test && line.starts_with("mod ") && line.ends_with('{') {
+            let module = ["mod ", "pub mod ", "pub(crate) mod "]
+                .iter()
+                .any(|start| line.starts_with(start));
+            if after_cfg_test && module && line.ends_with('{') {
                 in_test_module = true;
                 continue;
             }
-            after_cfg_test = line == "#[cfg(test)]";
+            // `#[cfg(test)]`, and `#[cfg(all(test, unix))]` for tests that
+            // need a platform; never `#[cfg(not(test))]`.
+            after_cfg_test = line == "#[cfg(test)]" || line.starts_with("#[cfg(all(test");
         }
         if line.contains("i18n: keep-start") {
             in_kept_block = true;
@@ -440,6 +444,29 @@ fn g() {
     let found = scan("middle.rs", rust);
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].line, 9);
+}
+
+#[test]
+fn a_test_module_with_visibility_or_platform_is_test_code() {
+    let rust = "\
+#[cfg(test)]
+pub(crate) mod tests {
+    fn t() { assert_eq!(x, \"Für dich\"); }
+}
+
+#[cfg(all(test, unix))]
+mod unix_tests {
+    fn t() { assert_eq!(x, \"nicht löschbar\"); }
+}
+
+#[cfg(not(test))]
+mod real {
+    fn f() { fail(\"der Server antwortet nicht\"); }
+}
+";
+    let found = scan("forms.rs", rust);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].line, 13);
 }
 
 #[test]

@@ -130,7 +130,7 @@ impl Mailbox {
                 .and_then(|key| self.summaries.per.get(&key)),
             Some(Display::Running { .. })
         );
-        let button = Button::new("zusammenfassen")
+        let button = Button::new("zusammenfassen") // i18n: keep — element id
             .ghost()
             .small()
             .icon(Symbol::Sparkles)
@@ -301,7 +301,7 @@ impl Mailbox {
                             .items_start()
                             .child(div().whitespace_normal().child(notice))
                             .child(
-                                Button::new("zusammenfassung-einschalten")
+                                Button::new("zusammenfassung-einschalten") // i18n: keep — element id
                                     .outline()
                                     .small()
                                     .label(mail_texts::settings_assistant())
@@ -329,7 +329,7 @@ impl Mailbox {
                             .child(div().whitespace_normal().child(notice))
                             .when(to_settings, |column| {
                                 column.child(
-                                    Button::new("zusammenfassung-einstellungen")
+                                    Button::new("zusammenfassung-einstellungen") // i18n: keep — element id
                                         .outline()
                                         .small()
                                         .label(mail_texts::settings_assistant())

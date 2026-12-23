@@ -133,7 +133,7 @@ impl Notifications {
     /// No file, or something unknown in it: on.
     pub(crate) fn read_from(target: &Path) -> Self {
         let on = std::fs::read_to_string(target)
-            .map(|content| content.trim() != "aus")
+            .map(|content| content.trim() != "aus") // i18n: keep — a stored name
             .unwrap_or(true);
         Self { on }
     }
@@ -143,8 +143,8 @@ impl Notifications {
         if let Some(folder) = target.parent() {
             std::fs::create_dir_all(folder)?;
         }
-        let temporary = target.with_extension("neu");
-        std::fs::write(&temporary, if self.on { "an\n" } else { "aus\n" })?;
+        let temporary = target.with_extension("neu"); // i18n: keep — a stored name
+        std::fs::write(&temporary, if self.on { "an\n" } else { "aus\n" })?; // i18n: keep — a stored name
         std::fs::rename(temporary, target)
     }
 }

@@ -62,7 +62,7 @@ impl CollapseState {
                 format!("{} {account_id}\n", if *is_open { "auf" } else { "zu" })
             })
             .collect();
-        let temporary = target.with_extension("neu");
+        let temporary = target.with_extension("neu"); // i18n: keep — a stored name
         std::fs::write(&temporary, content)?;
         std::fs::rename(temporary, target)
     }

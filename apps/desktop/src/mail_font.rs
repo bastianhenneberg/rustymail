@@ -68,7 +68,7 @@ pub(crate) fn save_to(default: &DefaultFont, target: &Path) -> std::io::Result<(
         GenericFamily::Serif => "serif",
     };
     let font = default.font.as_deref().unwrap_or_default();
-    let temporary = target.with_extension("neu");
+    let temporary = target.with_extension("neu"); // i18n: keep — a stored name
     std::fs::write(&temporary, format!("{family}\n{font}\n"))?;
     std::fs::rename(temporary, target)
 }

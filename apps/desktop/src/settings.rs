@@ -258,7 +258,7 @@ impl Mailbox {
                             .id(SharedString::from(format!(
                                 "einstellungen-seite-{:?}-{}",
                                 settings.section,
-                                settings.account_id.as_deref().unwrap_or("neu")
+                                settings.account_id.as_deref().unwrap_or("neu") // i18n: keep — element id
                             )))
                             .flex_1()
                             .overflow_y_scroll()
@@ -314,7 +314,7 @@ impl Mailbox {
         }
         accounts = accounts.child(
             self.page_row(
-                ElementId::from("konto-neu"),
+                ElementId::from("konto-neu"), // i18n: keep — element id
                 Symbol::Plus,
                 mail_texts::add_account().to_owned(),
                 0,
@@ -359,7 +359,7 @@ impl Mailbox {
             .text_color(theme.sidebar_foreground)
             .child(
                 div().p_3().child(
-                    Button::new("zur-post")
+                    Button::new("zur-post") // i18n: keep — element id
                         .outline()
                         .w_full()
                         .icon(Symbol::ArrowLeft)
@@ -588,7 +588,7 @@ impl Mailbox {
                         h_flex()
                             .gap_2()
                             .child(
-                                Button::new("entfernen-ja")
+                                Button::new("entfernen-ja") // i18n: keep — element id
                                     .danger()
                                     .small()
                                     .label(mail_texts::yes_remove())
@@ -597,7 +597,7 @@ impl Mailbox {
                                     })),
                             )
                             .child(
-                                Button::new("entfernen-nein")
+                                Button::new("entfernen-nein") // i18n: keep — element id
                                     .ghost()
                                     .small()
                                     .label(mail_texts::cancel())
@@ -612,7 +612,7 @@ impl Mailbox {
             } else {
                 danger = danger.child(
                     h_flex().child(
-                        Button::new("entfernen")
+                        Button::new("entfernen") // i18n: keep — element id
                             .danger()
                             .small()
                             .label(mail_texts::remove_account_ellipsis())
@@ -677,7 +677,7 @@ impl Mailbox {
             .border_color(theme.border)
             .bg(theme.background)
             .child(
-                Button::new("einst-speichern")
+                Button::new("einst-speichern") // i18n: keep — element id
                     .primary()
                     .small()
                     .loading(settings.running)
@@ -690,7 +690,7 @@ impl Mailbox {
                     .on_click(cx.listener(|this, _, window, cx| this.save_settings(window, cx))),
             )
             .child(
-                Button::new("einst-pruefen")
+                Button::new("einst-pruefen") // i18n: keep — element id
                     .outline()
                     .small()
                     .loading(settings.check_running)

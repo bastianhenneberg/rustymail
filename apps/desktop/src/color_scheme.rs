@@ -62,7 +62,7 @@ impl ColorScheme {
         if let Some(folder) = target.parent() {
             std::fs::create_dir_all(folder)?;
         }
-        let temporary = target.with_extension("neu");
+        let temporary = target.with_extension("neu"); // i18n: keep — a stored name
         std::fs::write(&temporary, format!("{}\n", self.word()))?;
         std::fs::rename(temporary, target)
     }
