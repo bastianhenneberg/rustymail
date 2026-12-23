@@ -14,7 +14,7 @@ use super::{ComposeField, Group};
 
 /// A piece of own text on its way to the assistant, and the blocks as they
 /// were then.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub(crate) struct Revision {
     lines: Vec<RevisionLine>,
     first_block: usize,
@@ -194,7 +194,7 @@ mod tests {
     #[test]
     fn without_a_selection_the_own_text_goes_out() {
         let document = reply("hallo\n\nvielen dank");
-        let revision = Revision::new(&document, None).ok().expect("own text");
+        let revision = Revision::new(&document, None).expect("own text");
         assert_eq!(revision.text(), "hallo\nvielen dank");
         assert_eq!(
             Revision::new(&reply(""), None).err(),
@@ -213,7 +213,7 @@ mod tests {
         );
         // Everything selected is still only the own text.
         let all = (Position::default(), end(&document));
-        let revision = Revision::new(&document, Some(all)).ok().expect("own text");
+        let revision = Revision::new(&document, Some(all)).expect("own text");
         assert_eq!(revision.text(), "hallo");
     }
 
@@ -221,7 +221,7 @@ mod tests {
     #[test]
     fn a_text_changed_since_is_left_alone() {
         let mut document = reply("hallo\nvielen dank");
-        let revision = Revision::new(&document, None).ok().expect("own text");
+        let revision = Revision::new(&document, None).expect("own text");
         let new = "Hallo\nvielen Dank";
         assert!(revision.plan(&document, new).is_some());
         document.blocks[1] = ComposeDocument::from_plain_text("vielen herzlichen dank")
