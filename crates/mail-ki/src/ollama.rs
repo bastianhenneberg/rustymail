@@ -19,7 +19,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use mail_assistent::{Auftrag, Mailinhalt, Vorschlag};
+use mail_assistant::{Action, MailContent, Suggestion};
 use reqwest::Url;
 use reqwest::header::CONTENT_TYPE;
 use serde::Deserialize;
@@ -252,20 +252,20 @@ impl Ollama {
 impl Quelle for Ollama {
     async fn bearbeiten(
         &self,
-        auftrag: &Auftrag,
-        mail: &Mailinhalt,
-    ) -> Result<Vorschlag, Assistentfehler> {
+        auftrag: &Action,
+        mail: &MailContent,
+    ) -> Result<Suggestion, Assistentfehler> {
         let anfrage = vorbereiten(auftrag, mail)?;
         let koerper = json!({
             "model": self.modell,
             "messages": [
                 { "role": "system", "content": anfrage.system },
-                { "role": "user", "content": anfrage.nutzer },
+                { "role": "user", "content": anfrage.user },
             ],
             "format": anfrage.schema,
             "stream": false,
         });
-        tracing::debug!(modell = %self.modell, art = ?auftrag.art(), "Anfrage an Ollama");
+        tracing::debug!(modell = %self.modell, art = ?auftrag.kind(), "Anfrage an Ollama");
         let antwort = self
             .klient
             .post(self.pfad("api/chat"))
@@ -315,7 +315,7 @@ impl Quelle for Ollama {
                 });
             }
         }
-        Ok(mail_assistent::pruefen(auftrag, &antwort.message.content)?)
+        Ok(mail_assistant::validate(auftrag, &antwort.message.content)?)
     }
 }
 

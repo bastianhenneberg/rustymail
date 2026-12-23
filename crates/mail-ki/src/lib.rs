@@ -28,7 +28,7 @@ mod klient;
 mod ollama;
 
 use async_trait::async_trait;
-use mail_assistent::{Anfrage, Auftrag, Mailinhalt, Vorschlag};
+use mail_assistant::{Request, Action, MailContent, Suggestion};
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub use abo::{
@@ -45,17 +45,17 @@ pub use ollama::{Adresshinweis, Ollama, Ollamaadresse, ollama_adresse_pruefen};
 pub trait Quelle: Send + Sync {
     async fn bearbeiten(
         &self,
-        auftrag: &Auftrag,
-        mail: &Mailinhalt,
-    ) -> Result<Vorschlag, Assistentfehler>;
+        auftrag: &Action,
+        mail: &MailContent,
+    ) -> Result<Suggestion, Assistentfehler>;
 }
 
 /// Die Anfrage mit einer frischen, zufälligen Kennung für die Marken.
 /// Prüft auch, ob das Gespräch zu lang ist — vor jedem Netzzugriff.
 pub(crate) fn vorbereiten(
-    auftrag: &Auftrag,
-    mail: &Mailinhalt,
-) -> Result<Anfrage, Assistentfehler> {
+    auftrag: &Action,
+    mail: &MailContent,
+) -> Result<Request, Assistentfehler> {
     let kennung = uuid::Uuid::new_v4().simple().to_string();
-    Ok(mail_assistent::anfrage(auftrag, mail, &kennung)?)
+    Ok(mail_assistant::request(auftrag, mail, &kennung)?)
 }

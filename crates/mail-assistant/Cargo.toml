@@ -1,5 +1,5 @@
 [package]
-name = "mail-assistent"
+name = "mail-assistant"
 description = "Was der Postfachassistent bekommt und zurückgibt: Form, Prüfung, Anweisungen. Ohne Netz, ohne Kern, ohne Datenbank."
 version.workspace = true
 edition.workspace = true

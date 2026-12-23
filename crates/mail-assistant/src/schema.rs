@@ -11,32 +11,32 @@
 
 use serde_json::{Value, json};
 
-use crate::form::Auftrag;
+use crate::shape::Action;
 
 /// Ein Objekt mit genau dem einen Feld des Auftrags
 /// ([`crate::Auftragsart::feld`]). Beim Ordner ist der Wert auf die
 /// übergebenen Namen beschränkt.
-pub fn schema(auftrag: &Auftrag) -> Value {
-    let feld = auftrag.art().feld();
-    let wert = match auftrag {
-        Auftrag::Zusammenfassen => json!({
+pub fn schema(action: &Action) -> Value {
+    let field = action.kind().field();
+    let value = match action {
+        Action::Summarize => json!({
             "type": "string",
             "description": "Die Zusammenfassung des Gesprächs, reiner Text.",
         }),
-        Auftrag::Antworten { .. } => json!({
+        Action::Reply { .. } => json!({
             "type": "string",
             "description": "Nur der Text der Antwort, ohne Betreff und ohne Empfänger.",
         }),
-        Auftrag::Ordner { ordner } => json!({
+        Action::Folder { folder } => json!({
             "type": "string",
-            "enum": ordner,
+            "enum": folder,
             "description": "Genau einer der vorhandenen Ordner.",
         }),
     };
     json!({
         "type": "object",
-        "properties": { feld: wert },
-        "required": [feld],
+        "properties": { field: value },
+        "required": [field],
         "additionalProperties": false,
     })
 }
@@ -44,14 +44,14 @@ pub fn schema(auftrag: &Auftrag) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Auftragsart, Vorschlag};
+    use crate::{ActionKind, Suggestion};
 
-    fn auftraege() -> [Auftrag; 3] {
+    fn actions() -> [Action; 3] {
         [
-            Auftrag::Zusammenfassen,
-            Auftrag::Antworten { hinweis: None },
-            Auftrag::Ordner {
-                ordner: vec!["Rechnungen".into(), "Privat".into()],
+            Action::Summarize,
+            Action::Reply { hint: None },
+            Action::Folder {
+                folder: vec!["Rechnungen".into(), "Privat".into()],
             },
         ]
     }
@@ -60,41 +60,40 @@ mod tests {
     /// Auftrags hat genau die Schlüssel, die das Schema verlangt. Benennt
     /// jemand ein Feld in `Vorschlag` um, wird dieser Test rot.
     #[test]
-    fn schema_verlangt_genau_das_feld_des_vorschlags() {
-        for auftrag in auftraege() {
-            let mut vorschlag = Vorschlag::default();
-            let wert = Some("x".to_owned());
-            match auftrag.art() {
-                Auftragsart::Zusammenfassen => vorschlag.zusammenfassung = wert,
-                Auftragsart::Antworten => vorschlag.antwort = wert,
-                Auftragsart::Ordner => vorschlag.ordner = wert,
+    fn schema_requires_exactly_the_suggestion_field() {
+        for action in actions() {
+            let mut suggestion = Suggestion::default();
+            let value = Some("x".to_owned());
+            match action.kind() {
+                ActionKind::Summarize => suggestion.summary = value,
+                ActionKind::Reply => suggestion.reply = value,
+                ActionKind::Folder => suggestion.folder = value,
             }
-            let geschrieben = serde_json::to_value(&vorschlag).expect("schreiben");
-            let schluessel: Vec<&String> =
-                geschrieben.as_object().expect("Objekt").keys().collect();
+            let serialized = serde_json::to_value(&suggestion).expect("schreiben");
+            let key_names: Vec<&String> = serialized.as_object().expect("Objekt").keys().collect();
 
-            let schema = schema(&auftrag);
-            let verlangt: Vec<&str> = schema["required"]
+            let schema = schema(&action);
+            let required: Vec<&str> = schema["required"]
                 .as_array()
                 .expect("required")
                 .iter()
-                .map(|wert| wert.as_str().expect("Name"))
+                .map(|value| value.as_str().expect("Name"))
                 .collect();
-            let felder: Vec<&String> = schema["properties"]
+            let fields: Vec<&String> = schema["properties"]
                 .as_object()
                 .expect("properties")
                 .keys()
                 .collect();
-            assert_eq!(schluessel, felder, "{auftrag:?}");
-            assert_eq!(verlangt, [auftrag.art().feld()]);
+            assert_eq!(key_names, fields, "{action:?}");
+            assert_eq!(required, [action.kind().field()]);
             assert_eq!(schema["additionalProperties"], false);
         }
     }
 
     #[test]
-    fn ordner_nur_aus_der_liste() {
-        let schema = schema(&Auftrag::Ordner {
-            ordner: vec!["Rechnungen".into(), "Privat".into()],
+    fn folder_only_from_the_list() {
+        let schema = schema(&Action::Folder {
+            folder: vec!["Rechnungen".into(), "Privat".into()],
         });
         assert_eq!(
             schema["properties"]["ordner"]["enum"],

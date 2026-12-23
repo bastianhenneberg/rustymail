@@ -3,7 +3,7 @@
 mod hilfe;
 
 use hilfe::{Antwort, Attrappe, kennung, testmail};
-use mail_assistent::Auftrag;
+use mail_assistant::Action;
 use mail_ki::{Assistentfehler, Ollama, Quelle};
 use serde_json::json;
 
@@ -24,14 +24,14 @@ async fn ordner_vorschlag_mit_erzwungenem_schema() {
     let attrappe =
         Attrappe::starten(|_| Antwort::json(200, chat(r#"{"ordner":"Rechnungen"}"#, "stop"))).await;
     let quelle = Ollama::neu(&attrappe.adresse, "llama3.1:8b").expect("Quelle");
-    let auftrag = Auftrag::Ordner {
-        ordner: vec!["Rechnungen".into(), "Privat".into()],
+    let auftrag = Action::Folder {
+        folder: vec!["Rechnungen".into(), "Privat".into()],
     };
     let vorschlag = quelle
         .bearbeiten(&auftrag, &testmail(MAIL))
         .await
         .expect("Vorschlag");
-    assert_eq!(vorschlag.ordner.as_deref(), Some("Rechnungen"));
+    assert_eq!(vorschlag.folder.as_deref(), Some("Rechnungen"));
 
     let anfrage = attrappe.letzte();
     assert_eq!(anfrage.methode, "POST");
@@ -66,8 +66,8 @@ async fn eingeschleuster_ordner_ist_unbrauchbar() {
     let attrappe =
         Attrappe::starten(|_| Antwort::json(200, chat(r#"{"ordner":"Bank"}"#, "stop"))).await;
     let quelle = Ollama::neu(&attrappe.adresse, "llama3.1:8b").expect("Quelle");
-    let auftrag = Auftrag::Ordner {
-        ordner: vec!["Rechnungen".into()],
+    let auftrag = Action::Folder {
+        folder: vec!["Rechnungen".into()],
     };
     let fehler = quelle
         .bearbeiten(
@@ -87,7 +87,7 @@ async fn abgeschnitten_und_unbekanntes_modell() {
     let quelle = Ollama::neu(&attrappe.adresse, "llama3.1:8b").expect("Quelle");
     assert_eq!(
         quelle
-            .bearbeiten(&Auftrag::Zusammenfassen, &testmail(MAIL))
+            .bearbeiten(&Action::Summarize, &testmail(MAIL))
             .await,
         Err(Assistentfehler::Abgebrochen)
     );
@@ -100,7 +100,7 @@ async fn abgeschnitten_und_unbekanntes_modell() {
     .await;
     let quelle = Ollama::neu(&attrappe.adresse, "gibt-es-nicht").expect("Quelle");
     let fehler = quelle
-        .bearbeiten(&Auftrag::Zusammenfassen, &testmail(MAIL))
+        .bearbeiten(&Action::Summarize, &testmail(MAIL))
         .await
         .expect_err("404");
     assert_eq!(
@@ -118,7 +118,7 @@ async fn abgeschnitten_und_unbekanntes_modell() {
     let quelle = Ollama::neu(&attrappe.adresse, "llama3.1:8b").expect("Quelle");
     assert_eq!(
         quelle
-            .bearbeiten(&Auftrag::Zusammenfassen, &testmail(MAIL))
+            .bearbeiten(&Action::Summarize, &testmail(MAIL))
             .await,
         Err(Assistentfehler::Dienst { status: 500 })
     );
@@ -132,7 +132,7 @@ async fn ollama_laeuft_nicht() {
     drop(frei);
     let quelle = Ollama::neu(&adresse, "llama3.1:8b").expect("Quelle");
     let fehler = quelle
-        .bearbeiten(&Auftrag::Zusammenfassen, &testmail(MAIL))
+        .bearbeiten(&Action::Summarize, &testmail(MAIL))
         .await
         .expect_err("niemand da");
     assert_eq!(
@@ -182,9 +182,9 @@ async fn localhost_geht_auf_diesen_rechner() {
 async fn zu_lang_geht_nicht_hinaus() {
     let attrappe = Attrappe::starten(|_| Antwort::json(500, json!({}))).await;
     let quelle = Ollama::neu(&attrappe.adresse, "llama3.1:8b").expect("Quelle");
-    let text = "x".repeat(mail_assistent::MAILTEXT_HOECHSTENS + 1);
+    let text = "x".repeat(mail_assistant::MAX_MAIL_TEXT_CHARS + 1);
     let fehler = quelle
-        .bearbeiten(&Auftrag::Zusammenfassen, &testmail(&text))
+        .bearbeiten(&Action::Summarize, &testmail(&text))
         .await
         .expect_err("zu lang");
     assert!(matches!(fehler, Assistentfehler::ZuLang { .. }));

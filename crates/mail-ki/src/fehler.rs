@@ -5,7 +5,7 @@
 //! des Modells. Die Varianten tragen nur, was die Oberfläche braucht
 //! (Status, Wartezeit, Modellname, Adresse).
 
-use mail_assistent::Formfehler;
+use mail_assistant::ShapeError;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Assistentfehler {
@@ -67,12 +67,12 @@ pub enum Assistentfehler {
     Einrichtung { grund: String },
 }
 
-impl From<Formfehler> for Assistentfehler {
-    fn from(fehler: Formfehler) -> Self {
+impl From<ShapeError> for Assistentfehler {
+    fn from(fehler: ShapeError) -> Self {
         match fehler {
-            Formfehler::ZuLang { zeichen, grenze } => Self::ZuLang { zeichen, grenze },
-            Formfehler::Unbrauchbar { grund } => Self::Unbrauchbar { grund },
-            Formfehler::Leer | Formfehler::Kennung => Self::Unbrauchbar {
+            ShapeError::TooLong { char_count: zeichen, limit: grenze } => Self::ZuLang { zeichen, grenze },
+            ShapeError::Unusable { reason: grund } => Self::Unbrauchbar { grund },
+            ShapeError::Empty | ShapeError::InvalidId => Self::Unbrauchbar {
                 grund: fehler.to_string(),
             },
         }

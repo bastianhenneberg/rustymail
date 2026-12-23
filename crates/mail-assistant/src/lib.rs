@@ -16,14 +16,12 @@
 //! mitgegebenen Liste steht. Eine eingeschleuste Anweisung erzeugt höchstens
 //! einen schlechten Vorschlag, und den sieht ein Mensch.
 
-mod anfrage;
-mod form;
-mod pruefung;
+mod request;
 mod schema;
+mod shape;
+mod validation;
 
-pub use anfrage::{Anfrage, MAILTEXT_HOECHSTENS, anfrage};
-pub use form::{Aufgabe, Auftrag, Auftragsart, Mailinhalt, Nachricht, Termin, Vorschlag};
-pub use pruefung::{
-    ANTWORT_HOECHSTENS_BYTES, Formfehler, ZUSAMMENFASSUNG_HOECHSTENS, bereinigen, pruefen,
-};
+pub use request::{MAX_MAIL_TEXT_CHARS, Request, request};
 pub use schema::schema;
+pub use shape::{Action, ActionKind, Appointment, MailContent, Message, Suggestion, Task};
+pub use validation::{MAX_REPLY_BYTES, MAX_SUMMARY_CHARS, ShapeError, sanitize, validate};

@@ -27,7 +27,7 @@ use std::fmt;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use mail_assistent::{Auftrag, Auftragsart, Mailinhalt, Vorschlag};
+use mail_assistant::{Action, ActionKind, MailContent, Suggestion};
 use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue, RETRY_AFTER};
 use reqwest::{StatusCode, Url};
 use serde::{Deserialize, Serialize};
@@ -248,17 +248,17 @@ impl Anthropic {
 impl Quelle for Anthropic {
     async fn bearbeiten(
         &self,
-        auftrag: &Auftrag,
-        mail: &Mailinhalt,
-    ) -> Result<Vorschlag, Assistentfehler> {
+        auftrag: &Action,
+        mail: &MailContent,
+    ) -> Result<Suggestion, Assistentfehler> {
         let anfrage = vorbereiten(auftrag, mail)?;
         // Zusammenfassen und Einsortieren sind kurz und klar umrissen: `low`
         // überspringt das Denken bei einfachen Fällen und hält die Wartezeit
         // nach dem Knopfdruck klein. Eine Antwort schreibt sich für einen
         // Menschen, da gilt die Vorgabe des Modells (Sonnet 5.5: `high`).
-        let effort = match anfrage.art {
-            Auftragsart::Zusammenfassen | Auftragsart::Ordner => Some("low"),
-            Auftragsart::Antworten => None,
+        let effort = match anfrage.kind {
+            ActionKind::Summarize | ActionKind::Folder => Some("low"),
+            ActionKind::Reply => None,
         };
         let koerper = Anfrage {
             model: &self.modell,
@@ -266,7 +266,7 @@ impl Quelle for Anthropic {
             system: &anfrage.system,
             messages: [Nachricht {
                 role: "user",
-                content: &anfrage.nutzer,
+                content: &anfrage.user,
             }],
             output_config: Ausgabe {
                 format: Format {
@@ -280,7 +280,7 @@ impl Quelle for Anthropic {
             grund: "die Anfrage ließ sich nicht schreiben".into(),
         })?;
 
-        tracing::debug!(modell = %self.modell, art = ?auftrag.art(), "Anfrage an Anthropic");
+        tracing::debug!(modell = %self.modell, art = ?auftrag.kind(), "Anfrage an Anthropic");
         let ziel = self
             .adresse
             .join("v1/messages")
@@ -328,6 +328,6 @@ impl Quelle for Anthropic {
             .filter(|block| block.art == "text")
             .map(|block| block.text.as_str())
             .collect();
-        Ok(mail_assistent::pruefen(auftrag, &text)?)
+        Ok(mail_assistant::validate(auftrag, &text)?)
     }
 }

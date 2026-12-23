@@ -4,10 +4,10 @@
 //! sich dort ein Bereich, wird dieser Test rot, und die Änderung ist eine
 //! Entscheidung, kein Versehen.
 
-use mail_assistent::bereinigen;
+use mail_assistant::sanitize;
 
 /// Ausgeschrieben als `<U+XXXX>`.
-const AUSGESCHRIEBEN: &[(u32, u32)] = &[
+const ESCAPED: &[(u32, u32)] = &[
     (0x00AD, 0x00AD),
     (0x034F, 0x034F),
     (0x0600, 0x0605),
@@ -37,7 +37,7 @@ const AUSGESCHRIEBEN: &[(u32, u32)] = &[
 
 /// Entfernt: Richtungszeichen und Steuerzeichen außer Zeilenumbruch und
 /// Tabulator.
-const ENTFERNT: &[(u32, u32)] = &[
+const REMOVED: &[(u32, u32)] = &[
     (0x0000, 0x0008),
     (0x000B, 0x001F),
     (0x007F, 0x009F),
@@ -47,33 +47,37 @@ const ENTFERNT: &[(u32, u32)] = &[
     (0x2066, 0x206F),
 ];
 
-fn in_tabelle(tabelle: &[(u32, u32)], code: u32) -> bool {
-    tabelle.iter().any(|(von, bis)| (*von..=*bis).contains(&code))
+fn in_table(table: &[(u32, u32)], code: u32) -> bool {
+    table.iter().any(|(from, to)| (*from..=*to).contains(&code))
 }
 
 #[test]
-fn unsichtbares_nach_fester_tabelle() {
-    let (mut aus, mut weg, mut bleibt) = (0, 0, 0);
+fn invisible_chars_match_fixed_table() {
+    let (mut escaped, mut removed, mut kept) = (0, 0, 0);
     for code in 0..=0x10FFFF_u32 {
-        let Some(zeichen) = char::from_u32(code) else {
+        let Some(char_count) = char::from_u32(code) else {
             continue;
         };
         // \r fasst `bereinigen` mit \n zusammen; das prüft ein eigener Test.
-        if zeichen == '\r' {
+        if char_count == '\r' {
             continue;
         }
-        let erwartet = if in_tabelle(ENTFERNT, code) {
-            weg += 1;
+        let expected = if in_table(REMOVED, code) {
+            removed += 1;
             "ab".to_owned()
-        } else if in_tabelle(AUSGESCHRIEBEN, code) {
-            aus += 1;
+        } else if in_table(ESCAPED, code) {
+            escaped += 1;
             format!("a<U+{code:04X}>b")
         } else {
-            bleibt += 1;
-            format!("a{zeichen}b")
+            kept += 1;
+            format!("a{char_count}b")
         };
-        assert_eq!(bereinigen(&format!("a{zeichen}b")), erwartet, "U+{code:04X}");
+        assert_eq!(
+            sanitize(&format!("a{char_count}b")),
+            expected,
+            "U+{code:04X}"
+        );
     }
-    assert_eq!((aus, weg), (4191, 80));
-    assert!(bleibt > 1_000_000);
+    assert_eq!((escaped, removed), (4191, 80));
+    assert!(kept > 1_000_000);
 }

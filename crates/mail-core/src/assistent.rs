@@ -19,7 +19,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use mail_assistent::{Auftrag, Mailinhalt, Nachricht};
+use mail_assistant::{Action, MailContent, Message};
 use mail_ki::{Anthropic, Ollama, Quelle};
 use thiserror::Error;
 
@@ -391,18 +391,18 @@ enum Ausbeute {
 /// Die Nachrichten des Gesprächs, wie der Assistent sie sieht: Absender,
 /// Datum, Betreff, Text, ob vom Konto selbst, und von den Anhängen nur die
 /// Namen (eingebettete Bilder nicht).
-fn mailinhalt(nachrichten: &[NachrichtAnsicht]) -> Mailinhalt {
-    Mailinhalt {
-        nachrichten: nachrichten
+fn mailinhalt(nachrichten: &[NachrichtAnsicht]) -> MailContent {
+    MailContent {
+        messages: nachrichten
             .iter()
-            .map(|nachricht| Nachricht {
-                absender_name: nachricht.von.name.clone(),
-                absender_adresse: nachricht.von.adresse.clone(),
-                datum_ms: nachricht.gesendet_am,
-                betreff: nachricht.betreff.clone(),
+            .map(|nachricht| Message {
+                sender_name: nachricht.von.name.clone(),
+                sender_address: nachricht.von.adresse.clone(),
+                date_ms: nachricht.gesendet_am,
+                subject: nachricht.betreff.clone(),
                 text: nachricht.koerper_text(),
-                von_mir: nachricht.von_mir,
-                anhaenge: nachricht
+                from_me: nachricht.von_mir,
+                attachments: nachricht
                     .anhaenge
                     .iter()
                     .filter(|anhang| !anhang.inline)
@@ -940,17 +940,17 @@ impl Kern {
         let mail = mailinhalt(&nachrichten);
         match art {
             Assistentauftrag::Zusammenfassen => {
-                let vorschlag = quelle.bearbeiten(&Auftrag::Zusammenfassen, &mail).await?;
+                let vorschlag = quelle.bearbeiten(&Action::Summarize, &mail).await?;
                 Ok(Ausbeute::Text(
-                    vorschlag.zusammenfassung.unwrap_or_default(),
+                    vorschlag.summary.unwrap_or_default(),
                 ))
             }
             Assistentauftrag::Antworten => {
-                let auftrag = Auftrag::Antworten {
-                    hinweis: hinweis.filter(|hinweis| !hinweis.trim().is_empty()),
+                let auftrag = Action::Reply {
+                    hint: hinweis.filter(|hinweis| !hinweis.trim().is_empty()),
                 };
                 let vorschlag = quelle.bearbeiten(&auftrag, &mail).await?;
-                Ok(Ausbeute::Text(vorschlag.antwort.unwrap_or_default()))
+                Ok(Ausbeute::Text(vorschlag.reply.unwrap_or_default()))
             }
             Assistentauftrag::Ordner => {
                 let ordner = zur_wahl(
@@ -962,11 +962,11 @@ impl Kern {
                 }
                 // Das Modell sieht die Pfade: Die sind im Konto eindeutig,
                 // die Beschriftungen nicht unbedingt.
-                let auftrag = Auftrag::Ordner {
-                    ordner: ordner.iter().map(|ordner| ordner.pfad.clone()).collect(),
+                let auftrag = Action::Folder {
+                    folder: ordner.iter().map(|ordner| ordner.pfad.clone()).collect(),
                 };
                 let vorschlag = quelle.bearbeiten(&auftrag, &mail).await?;
-                let gewaehlt = vorschlag.ordner.unwrap_or_default();
+                let gewaehlt = vorschlag.folder.unwrap_or_default();
                 // `mail_assistent::pruefen` lässt nur Einträge der Liste
                 // durch; hier noch einmal, damit nie eine Kennung entsteht,
                 // die es nicht gibt.

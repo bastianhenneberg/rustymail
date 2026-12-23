@@ -11,7 +11,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use mail_assistent::Auftrag;
+use mail_assistant::Action;
 use mail_ki::{
     Aboprogramm, Anmeldestand, Assistentfehler, ClaudeAbo, DURCHGELASSEN, FESTE_UMGEBUNG, Quelle,
     anmeldung_pruefen, programm_suchen, programm_suchen_in,
@@ -75,7 +75,7 @@ fn quelle(ordner: &Ordner, claude: PathBuf, modell: Option<&str>) -> ClaudeAbo {
     ClaudeAbo::neu(claude, modell.map(str::to_owned), ordner.pfad("arbeit"))
 }
 
-fn mail() -> mail_assistent::Mailinhalt {
+fn mail() -> mail_assistant::MailContent {
     hilfe::testmail(&format!("Hallo, {MAILMARKE}. Wann kommt das Angebot?"))
 }
 
@@ -84,11 +84,11 @@ async fn zusammenfassung_ueber_die_attrappe() {
     let ordner = Ordner::neu();
     let claude = attrappe(&ordner, &json_antwort(GUT));
     let vorschlag = quelle(&ordner, claude, None)
-        .bearbeiten(&Auftrag::Zusammenfassen, &mail())
+        .bearbeiten(&Action::Summarize, &mail())
         .await
         .expect("Vorschlag");
     assert_eq!(
-        vorschlag.zusammenfassung.as_deref(),
+        vorschlag.summary.as_deref(),
         Some("Herr Beispiel fragt nach dem Angebot.")
     );
 }
@@ -100,7 +100,7 @@ async fn schalter_ohne_werkzeuge() {
     let ordner = Ordner::neu();
     let claude = attrappe(&ordner, &json_antwort(GUT));
     quelle(&ordner, claude, None)
-        .bearbeiten(&Auftrag::Zusammenfassen, &mail())
+        .bearbeiten(&Action::Summarize, &mail())
         .await
         .expect("Vorschlag");
     let argv: Vec<String> = ordner.lies("argv").lines().map(str::to_owned).collect();
@@ -146,7 +146,7 @@ async fn mailtext_nur_ueber_stdin() {
     let ordner = Ordner::neu();
     let claude = attrappe(&ordner, &json_antwort(GUT));
     quelle(&ordner, claude, None)
-        .bearbeiten(&Auftrag::Zusammenfassen, &mail())
+        .bearbeiten(&Action::Summarize, &mail())
         .await
         .expect("Vorschlag");
     assert!(ordner.lies("stdin").contains(MAILMARKE));
@@ -161,7 +161,7 @@ async fn umgebung_ist_geleert() {
     let ordner = Ordner::neu();
     let claude = attrappe(&ordner, &json_antwort(GUT));
     quelle(&ordner, claude, None)
-        .bearbeiten(&Auftrag::Zusammenfassen, &mail())
+        .bearbeiten(&Action::Summarize, &mail())
         .await
         .expect("Vorschlag");
     let von_der_shell = ["PWD", "SHLVL", "_", "OLDPWD"];
@@ -190,7 +190,7 @@ async fn arbeitsordner_ist_der_eigene() {
     let ordner = Ordner::neu();
     let claude = attrappe(&ordner, &json_antwort(GUT));
     quelle(&ordner, claude, None)
-        .bearbeiten(&Auftrag::Zusammenfassen, &mail())
+        .bearbeiten(&Action::Summarize, &mail())
         .await
         .expect("Vorschlag");
     let pwd = ordner.lies("pwd");
@@ -208,7 +208,7 @@ async fn arbeitsordner_nicht_leer_laeuft_nicht() {
     std::fs::create_dir_all(ordner.pfad("arbeit")).unwrap();
     std::fs::write(ordner.pfad("arbeit/CLAUDE.md"), "fremd").unwrap();
     let fehler = quelle(&ordner, claude, None)
-        .bearbeiten(&Auftrag::Zusammenfassen, &mail())
+        .bearbeiten(&Action::Summarize, &mail())
         .await
         .unwrap_err();
     assert!(
@@ -223,7 +223,7 @@ async fn eigenes_modell_geht_mit() {
     let ordner = Ordner::neu();
     let claude = attrappe(&ordner, &json_antwort(GUT));
     quelle(&ordner, claude, Some("opus"))
-        .bearbeiten(&Auftrag::Zusammenfassen, &mail())
+        .bearbeiten(&Action::Summarize, &mail())
         .await
         .expect("Vorschlag");
     let argv = ordner.lies("argv");
@@ -241,7 +241,7 @@ async fn ungueltige_antwort_ist_fehler() {
         ),
     );
     let fehler = quelle(&ordner, claude, None)
-        .bearbeiten(&Auftrag::Zusammenfassen, &mail())
+        .bearbeiten(&Action::Summarize, &mail())
         .await
         .unwrap_err();
     assert!(
@@ -251,7 +251,7 @@ async fn ungueltige_antwort_ist_fehler() {
 
     let claude = attrappe(&ordner, "echo 'kein json'");
     let fehler = quelle(&ordner, claude, None)
-        .bearbeiten(&Auftrag::Zusammenfassen, &mail())
+        .bearbeiten(&Action::Summarize, &mail())
         .await
         .unwrap_err();
     assert!(
@@ -273,7 +273,7 @@ async fn nicht_angemeldet() {
         ),
     );
     let fehler = quelle(&ordner, claude, None)
-        .bearbeiten(&Auftrag::Zusammenfassen, &mail())
+        .bearbeiten(&Action::Summarize, &mail())
         .await
         .unwrap_err();
     assert_eq!(
@@ -295,7 +295,7 @@ async fn abo_grenze() {
         ),
     );
     let fehler = quelle(&ordner, claude, None)
-        .bearbeiten(&Auftrag::Zusammenfassen, &mail())
+        .bearbeiten(&Action::Summarize, &mail())
         .await
         .unwrap_err();
     assert_eq!(fehler, Assistentfehler::AboGrenze);
@@ -310,7 +310,7 @@ async fn stderr_nie_im_fehlertext() {
         &format!("echo 'Fehler bei {MAILMARKE}' >&2\nexit 3"),
     );
     let fehler = quelle(&ordner, claude, None)
-        .bearbeiten(&Auftrag::Zusammenfassen, &mail())
+        .bearbeiten(&Action::Summarize, &mail())
         .await
         .unwrap_err();
     assert!(!fehler.to_string().contains(MAILMARKE));
@@ -330,7 +330,7 @@ async fn zeitgrenze_beendet_die_gruppe() {
     let beginn = Instant::now();
     let fehler = quelle(&ordner, claude, None)
         .mit_frist(Duration::from_secs(1))
-        .bearbeiten(&Auftrag::Zusammenfassen, &mail())
+        .bearbeiten(&Action::Summarize, &mail())
         .await
         .unwrap_err();
     assert_eq!(fehler, Assistentfehler::Zeitueberschreitung { sekunden: 1 });
@@ -363,7 +363,7 @@ async fn abbruch_beendet_die_gruppe() {
     );
     let quelle = quelle(&ordner, claude, None);
     let mail = mail();
-    let auftrag = quelle.bearbeiten(&Auftrag::Zusammenfassen, &mail);
+    let auftrag = quelle.bearbeiten(&Action::Summarize, &mail);
     let _ = tokio::time::timeout(Duration::from_millis(800), auftrag).await;
     let pid = std::fs::read_to_string(&kindpid).expect("Kind lief");
     let pid = pid.trim();
@@ -383,7 +383,7 @@ async fn abbruch_beendet_die_gruppe() {
 async fn nicht_gefunden() {
     let ordner = Ordner::neu();
     let fehler = quelle(&ordner, ordner.pfad("gibtsnicht"), None)
-        .bearbeiten(&Auftrag::Zusammenfassen, &mail())
+        .bearbeiten(&Action::Summarize, &mail())
         .await
         .unwrap_err();
     assert_eq!(fehler.to_string(), "claude nicht gefunden.");

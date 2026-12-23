@@ -43,7 +43,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use mail_assistent::{Auftrag, Mailinhalt, Vorschlag};
+use mail_assistant::{Action, MailContent, Suggestion};
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
@@ -596,9 +596,9 @@ fn fehler_einordnen(
 impl Quelle for ClaudeAbo {
     async fn bearbeiten(
         &self,
-        auftrag: &Auftrag,
-        mail: &Mailinhalt,
-    ) -> Result<Vorschlag, Assistentfehler> {
+        auftrag: &Action,
+        mail: &MailContent,
+    ) -> Result<Suggestion, Assistentfehler> {
         let anfrage = vorbereiten(auftrag, mail)?;
         if !ausfuehrbar(&self.pfad) {
             return Err(Assistentfehler::ProgrammNichtGefunden {
@@ -613,10 +613,10 @@ impl Quelle for ClaudeAbo {
         let mut befehl = befehl(&self.pfad, &self.arbeitsordner);
         befehl.args(self.schalter(&anfrage.system, &schema));
 
-        tracing::debug!(modell = ?self.modell, art = ?auftrag.art(), "Anfrage über claude");
+        tracing::debug!(modell = ?self.modell, art = ?auftrag.kind(), "Anfrage über claude");
         let lauf = laufen(
             befehl,
-            anfrage.nutzer.as_bytes(),
+            anfrage.user.as_bytes(),
             self.frist,
             Aboprogramm::Claude,
         )
@@ -661,7 +661,7 @@ impl Quelle for ClaudeAbo {
             Some(form) => serde_json::to_string(&form).unwrap_or_default(),
             None => ergebnis.result.unwrap_or_default(),
         };
-        Ok(mail_assistent::pruefen(auftrag, &text)?)
+        Ok(mail_assistant::validate(auftrag, &text)?)
     }
 }
 

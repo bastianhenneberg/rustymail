@@ -7,7 +7,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use mail_assistent::{Mailinhalt, Nachricht};
+use mail_assistant::{MailContent, Message};
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -164,16 +164,16 @@ async fn lesen(leitung: &mut tokio::net::TcpStream) -> Option<Anfrage> {
 }
 
 /// Eine erfundene Mail. Nie ein echtes Postfach.
-pub fn testmail(text: &str) -> Mailinhalt {
-    Mailinhalt {
-        nachrichten: vec![Nachricht {
-            absender_name: Some("Eva Klein".into()),
-            absender_adresse: "eva@beispiel.de".into(),
-            datum_ms: 1_798_207_380_000,
-            betreff: "Angebot Fenster".into(),
+pub fn testmail(text: &str) -> MailContent {
+    MailContent {
+        messages: vec![Message {
+            sender_name: Some("Eva Klein".into()),
+            sender_address: "eva@beispiel.de".into(),
+            date_ms: 1_798_207_380_000,
+            subject: "Angebot Fenster".into(),
             text: text.into(),
-            von_mir: false,
-            anhaenge: vec!["angebot.pdf".into()],
+            from_me: false,
+            attachments: vec!["angebot.pdf".into()],
         }],
     }
 }
