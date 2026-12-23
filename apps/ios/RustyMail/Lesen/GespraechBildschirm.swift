@@ -140,6 +140,8 @@ struct GespraechBildschirm: View {
         }
         .task { await modell.laden() }
         .task { await modell.hoeren(umgebung.ereignisse.strom()) }
+        // Which senders may load images at once; again when messages come in.
+        .task(id: modell.nachrichten.map(\.id)) { await bilder.refresh(modell.nachrichten.map(\.id)) }
         .onChange(of: app.schreiben) { _, neu in
             // Zurück aus der Schreibmaske: die eben gesendete Antwort aus
             // „Gesendet“ holen; das Ereignis des Abgleichs zieht sie nach.
