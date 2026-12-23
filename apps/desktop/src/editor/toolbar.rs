@@ -22,8 +22,11 @@ pub(crate) enum Dropdown {
     Paragraph,
 }
 
+/// The name of a colour in the app language, and its value in the mail.
+type NamedColor = (fn() -> &'static str, &'static str);
+
 /// A small palette that looks the same in every mail program.
-const COLORS: [(fn() -> &'static str, &str); 8] = [
+const COLORS: [NamedColor; 8] = [
     (mail_texts::color_black, "#000000"),
     (mail_texts::color_grey, "#666666"),
     (mail_texts::color_red, "#c0392b"),

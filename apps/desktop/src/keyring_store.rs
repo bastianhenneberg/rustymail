@@ -227,7 +227,7 @@ impl RawStore for SystemStore {
 }
 
 fn entry(service: &str, name: &str) -> Result<keyring::Entry, String> {
-    keyring::Entry::new(service, name).map_err(|error| mail_texts::keyring_unreachable(error))
+    keyring::Entry::new(service, name).map_err(mail_texts::keyring_unreachable)
 }
 
 /// On Windows: the `SystemKeyring` through `Distributed`. Otherwise the
