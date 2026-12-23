@@ -101,9 +101,9 @@ class PostfachViewModel(
             zaehlen()
         }
 
-    /** Read, unread, flag. */
-    val marks =
-        ListMarks(zustandFluss, quelle, viewModelScope) {
+    /** Seen/unread and flagged. */
+    val flags =
+        ListFlags(zustandFluss, quelle, viewModelScope) {
             lokalLesen()
             zaehlen()
         }

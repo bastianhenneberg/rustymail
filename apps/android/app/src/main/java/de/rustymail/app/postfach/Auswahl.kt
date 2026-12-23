@@ -114,7 +114,7 @@ internal fun Auswahlleiste(
     }
 }
 
-/** Unread among the chosen: mark them read (open envelope); otherwise mark all unread. */
+/** Unread among the chosen: set them seen (open envelope); otherwise set all unread. */
 @Composable
 private fun ReadToggle(
     zustand: PostfachZustand,
@@ -122,7 +122,7 @@ private fun ReadToggle(
     aktionen: PostfachAktionen,
 ) {
     val anyUnread = zustand.zeilen.any { it.threadId in zustand.auswahl && it.ungelesen }
-    IconButton(onClick = { aktionen.markRead(gewaehlt, read = anyUnread) }) {
+    IconButton(onClick = { aktionen.setSeen(gewaehlt, seen = anyUnread) }) {
         if (anyUnread) {
             Icon(Icons.Outlined.MailOutline, contentDescription = "Als gelesen markieren")
         } else {
@@ -154,7 +154,7 @@ private fun Mehrmenue(
         })
     }
     DropdownMenu(expanded = offen, onDismissRequest = schliessen) {
-        eintrag(if (allFlagged) "Markierung entfernen" else "Markieren") { aktionen.flag(gewaehlt, !allFlagged) }
+        eintrag(if (allFlagged) "Markierung entfernen" else "Markieren") { aktionen.setFlagged(gewaehlt, !allFlagged) }
         eintrag("Schlummern …") { weiter(Weiter.SCHLUMMERN) }
         eintrag("Verschieben …") { weiter(Weiter.VERSCHIEBEN) }
         if (spam != null) eintrag("Als Spam") { aktionen.verschieben(gewaehlt, spam.id) }

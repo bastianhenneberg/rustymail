@@ -328,6 +328,8 @@ Persisted names stay byte for byte, otherwise existing devices lose their data:
 | Reihenfolge (älteste/neueste zuerst) | ReadingOrder (OLDEST_FIRST, NEWEST_FIRST) | |
 | Mailschrift | MailFont | the font for mails that name none |
 | Anzahl (in der Liste) | CountBadge | |
+| gelesen/markiert setzen (Auswahlleiste) | ListFlags, FlagActions (`setSeen`, `setFlagged`) | |
+| Spam-Ordner | spamFolder | found by the core’s `folder_for_role(…, Spam)`, also by name (`Junk`) |
 
 ## Tests
 

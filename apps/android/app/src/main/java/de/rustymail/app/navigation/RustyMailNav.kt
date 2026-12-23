@@ -274,15 +274,15 @@ private fun Postfach(
 
                 override fun quittungGezeigt() = postfach.umzug.quittungGezeigt()
 
-                override fun markRead(
+                override fun setSeen(
                     threadIds: List<String>,
-                    read: Boolean,
-                ) = postfach.marks.markRead(threadIds, read)
+                    seen: Boolean,
+                ) = postfach.flags.setSeen(threadIds, seen)
 
-                override fun flag(
+                override fun setFlagged(
                     threadIds: List<String>,
                     flagged: Boolean,
-                ) = postfach.marks.flag(threadIds, flagged)
+                ) = postfach.flags.setFlagged(threadIds, flagged)
             }
         }
     PostfachScreen(zustand, aktionen) { NeuereFassung(graph) }

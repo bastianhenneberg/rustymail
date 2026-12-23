@@ -10,45 +10,45 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** Read, unread and flag for chosen conversations, from the selection bar. */
-interface MarkActions {
-    fun markRead(
+/** Seen/unread and flagged for chosen conversations, from the selection bar. */
+interface FlagActions {
+    fun setSeen(
         threadIds: List<String>,
-        read: Boolean,
+        seen: Boolean,
     )
 
-    fun flag(
+    fun setFlagged(
         threadIds: List<String>,
         flagged: Boolean,
     )
 }
 
 /**
- * Read/unread and flag for chosen conversations: the rows change at once, the
+ * Seen/unread and flagged for chosen conversations: the rows change at once, the
  * core does the rest through its queue, then the list reads again. As in
  * Android's mail apps the selection ends with the action.
  */
-class ListMarks(
+class ListFlags(
     private val zustandFluss: MutableStateFlow<PostfachZustand>,
     private val quelle: KernQuelle,
     private val bereich: CoroutineScope,
     private val neuLesen: suspend () -> Unit,
 ) {
-    fun markRead(
+    fun setSeen(
         threadIds: List<String>,
-        read: Boolean,
-    ) = mark(threadIds, { it.copy(ungelesen = !read) }) { kern, ordnerId, threadId ->
-        kern.gelesenSetzen(ordnerId, threadId, read)
+        seen: Boolean,
+    ) = change(threadIds, { it.copy(ungelesen = !seen) }) { kern, ordnerId, threadId ->
+        kern.gelesenSetzen(ordnerId, threadId, seen)
     }
 
-    fun flag(
+    fun setFlagged(
         threadIds: List<String>,
         flagged: Boolean,
-    ) = mark(threadIds, { it.copy(markiert = flagged) }) { kern, ordnerId, threadId ->
+    ) = change(threadIds, { it.copy(markiert = flagged) }) { kern, ordnerId, threadId ->
         kern.markieren(ordnerId, threadId, flagged)
     }
 
-    private fun mark(
+    private fun change(
         threadIds: List<String>,
         row: (ThreadZeile) -> ThreadZeile,
         call: suspend (KernInterface, String, String) -> Unit,

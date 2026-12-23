@@ -20,7 +20,7 @@ interface ListenAktionen {
 interface PostfachAktionen :
     UmzugAktionen,
     ListenAktionen,
-    MarkActions {
+    FlagActions {
     fun kontoWaehlen(kontoId: String)
 
     fun ordnerWaehlen(ordnerId: String)

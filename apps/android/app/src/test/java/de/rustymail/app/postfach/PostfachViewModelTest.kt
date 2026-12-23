@@ -133,7 +133,7 @@ class PostfachViewModelTest {
                 threadId: String,
                 gelesen: Boolean,
             ) {
-                marked += "$ordnerId $threadId read=$gelesen"
+                marked += "$ordnerId $threadId seen=$gelesen"
             }
 
             override suspend fun markieren(
@@ -147,23 +147,23 @@ class PostfachViewModelTest {
 
     private val marked = mutableListOf<String>()
 
-    /** Read and flag change the rows at once and end the selection; the core gets each conversation. */
+    /** Seen and flagged change the rows at once and end the selection; the core gets each conversation. */
     @Test
-    fun read_and_flag_go_to_the_core_and_show_at_once() =
+    fun seen_and_flagged_go_to_the_core_and_show_at_once() =
         runTest(haupt.dispatcher) {
             eingang = listOf(zeile("a", ungelesen = true), zeile("b", ungelesen = true))
             val postfach = postfach()
             testScheduler.advanceUntilIdle()
             postfach.umzug.auswahlWechseln("a")
-            postfach.marks.markRead(listOf("a"), read = true)
+            postfach.flags.setSeen(listOf("a"), seen = true)
             val stand = postfach.zustand.value
             assertFalse(stand.zeilen.first { it.threadId == "a" }.ungelesen)
             assertTrue(stand.zeilen.first { it.threadId == "b" }.ungelesen)
             assertTrue(stand.auswahl.isEmpty())
-            postfach.marks.flag(listOf("a", "b"), flagged = true)
+            postfach.flags.setFlagged(listOf("a", "b"), flagged = true)
             testScheduler.advanceUntilIdle()
             assertEquals(
-                listOf("k1/INBOX a read=true", "k1/INBOX a flag=true", "k1/INBOX b flag=true"),
+                listOf("k1/INBOX a seen=true", "k1/INBOX a flag=true", "k1/INBOX b flag=true"),
                 marked,
             )
         }

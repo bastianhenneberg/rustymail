@@ -117,14 +117,14 @@ class PostfachScreenTest {
                 verschoben += threadIds to nachOrdnerId
             }
 
-            override fun markRead(
+            override fun setSeen(
                 threadIds: List<String>,
-                read: Boolean,
+                seen: Boolean,
             ) {
-                marked += "read=$read ${threadIds.joinToString()}"
+                marked += "seen=$seen ${threadIds.joinToString()}"
             }
 
-            override fun flag(
+            override fun setFlagged(
                 threadIds: List<String>,
                 flagged: Boolean,
             ) {
@@ -220,9 +220,9 @@ class PostfachScreenTest {
         compose.onNodeWithText("Gerade gekommen").assertIsDisplayed()
     }
 
-    /** With an unread one chosen the envelope marks read; flag and spam sit behind ⋮. */
+    /** With an unread one chosen the envelope sets seen; flag and spam sit behind ⋮. */
     @Test
-    fun the_selection_bar_marks_read_flags_and_moves_to_spam() {
+    fun the_selection_bar_sets_seen_flags_and_moves_to_spam() {
         val spam = ordner("Junk", Ordnerrolle.SONSTIGER)
         compose.setContent { PostfachScreen(zustand.copy(auswahl = setOf("a", "b"), spamFolder = spam), aktionen) }
         compose.onNodeWithContentDescription("Als gelesen markieren").performClick()
@@ -230,18 +230,18 @@ class PostfachScreenTest {
         compose.onNodeWithText("Markieren").performClick()
         compose.onNodeWithContentDescription("Mehr").performClick()
         compose.onNodeWithText("Als Spam").performClick()
-        assertEquals(listOf("read=true a, b", "flag=true a, b"), marked)
+        assertEquals(listOf("seen=true a, b", "flag=true a, b"), marked)
         assertEquals(listOf(listOf("a", "b") to "k1/Junk"), verschoben)
     }
 
-    /** Counter-check: all read → the envelope marks unread; no spam folder → no „Als Spam". */
+    /** Counter-check: all seen → the envelope sets unread; no spam folder → no „Als Spam". */
     @Test
-    fun all_read_marks_unread_and_without_spam_folder_there_is_no_spam() {
+    fun all_seen_sets_unread_and_without_spam_folder_there_is_no_spam() {
         compose.setContent { PostfachScreen(zustand.copy(auswahl = setOf("b")), aktionen) }
         compose.onNodeWithContentDescription("Als ungelesen markieren").performClick()
         compose.onNodeWithContentDescription("Mehr").performClick()
         compose.onNodeWithText("Als Spam").assertDoesNotExist()
-        assertEquals(listOf("read=false b"), marked)
+        assertEquals(listOf("seen=false b"), marked)
     }
 
     @Test
