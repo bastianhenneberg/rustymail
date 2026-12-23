@@ -344,8 +344,9 @@ struct KontoUndAppTests {
                                   protokoll: .imap, verbindung: try entwurf(aus: formular).verbindung, signatur: "-- \nAnna")
     }
 
-    /// Die Signatur steht im Editor (#11456) und geht als Dokument zurück —
-    /// geleert ist sie ein leeres Dokument, das der Kern als „keine“ speichert.
+    /// Formatiert steht die Signatur im Editor (#11456) und geht als Dokument
+    /// zurück — geleert ist sie ein leeres Dokument, das der Kern als „keine“
+    /// speichert.
     @Test func kontoSpeichertSignatur() async throws {
         let werte = try einstellungen()
         await attrappe.aendern { $0.einstellungen = werte }
@@ -353,6 +354,7 @@ struct KontoUndAppTests {
         await modell.laden()
         #expect(modell.beschriftung == "Arbeit")
         #expect(modell.signaturEditor.dokument() == schreibdokumentAusText(text: "-- \nAnna"))
+        modell.signatureKind = .html
         modell.signaturEditor.laden(Schreibdokument(bloecke: [Abbildung.leererBlock]), bilder: [:])
         modell.signaturEditor.geaendert?()
         await modell.speichern()
@@ -361,6 +363,25 @@ struct KontoUndAppTests {
         #expect(gespeichert.count == 1)
         #expect(gespeichert.first.map { schreibdokumentAlsText(dokument: $0.dokument) } == "")
         #expect(await !attrappe.aufrufe.contains("signaturSetzen"))
+    }
+
+    /// The plain-text kind, as on Android (#11776): the text goes to the core
+    /// as plain text and the account switches back from formatted.
+    @Test func plainSignatureSwitchesBack() async throws {
+        let werte = try einstellungen()
+        await attrappe.aendern {
+            $0.einstellungen = werte
+            $0.signaturStand = Signatur(art: .html, text: "Anna", html: "<b>Anna</b>", bilder: [], textfassung: "Anna", fremdeBilder: 0, hinweise: [])
+        }
+        let modell = KontoModell(quelle: FesteQuelle(attrappe: attrappe), kontoId: "k")
+        await modell.laden()
+        #expect(modell.signatureKind == .html)
+        modell.signatureKind = .text
+        modell.plainSignature = "Anna Muster"
+        await modell.speichern()
+        #expect(await attrappe.signaturen == ["Anna Muster"])
+        #expect(await attrappe.aufrufe.contains("signaturArtSetzen:text"))
+        #expect(await attrappe.signaturDokumente.isEmpty)
     }
 
     @Test func entfernen() async {

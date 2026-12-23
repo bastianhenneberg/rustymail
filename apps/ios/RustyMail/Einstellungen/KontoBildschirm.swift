@@ -38,9 +38,23 @@ struct KontoBildschirm: View {
                         Text("Gilt für die nächste neue Mail. In jeder Mail lässt es sich unter „Mehr“ umstellen.")
                     }
                     Section {
-                        EditorFeld(steuerung: modell.signaturEditor, kennung: "signatur")
-                            .frame(minHeight: 180)
-                            .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+                        Picker("Signatur", selection: $modell.signatureKind) {
+                            Text("Text").tag(Signaturart.text)
+                            Text("Formatiert").tag(Signaturart.html)
+                        }
+                        .pickerStyle(.segmented)
+                        .listRowSeparator(.hidden)
+                        .accessibilityIdentifier("signaturArt")
+                        if modell.signatureKind == .text {
+                            TextField("Unter jeder neuen Mail (leer: keine)", text: $modell.plainSignature, axis: .vertical)
+                                .lineLimit(4...12)
+                                .accessibilityIdentifier("signaturText")
+                        } else {
+                            EditorFeld(steuerung: modell.signaturEditor, kennung: "signatur")
+                                .frame(minHeight: 180)
+                                .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+                        }
+                        // In both: an imported signature is formatted, and the account switches to it.
                         Menu {
                             Button("HTML einfügen …", systemImage: "chevron.left.forwardslash.chevron.right") { htmlEinfuegen = true }
                             Button("Aus Datei laden …", systemImage: "doc") { dateiWaehlen = true }
@@ -48,7 +62,7 @@ struct KontoBildschirm: View {
                             Label("Signatur importieren", systemImage: "square.and.arrow.down")
                         }
                         .accessibilityIdentifier("signaturImport")
-                        if modell.fremdeBilder > 0 {
+                        if modell.signatureKind == .html, modell.fremdeBilder > 0 {
                             Button("\(modell.fremdeBilder) Bild(er) von fremden Servern übernehmen") {
                                 Task { await modell.signaturBilderUebernehmen() }
                             }
