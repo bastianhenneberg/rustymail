@@ -32,8 +32,8 @@ class AssistantTextsTest {
     /** Claude (subscription) is a computer's; a phone offers and names nothing for it. */
     @Test
     fun claude_subscription_has_no_sentence_on_the_phone() {
-        assertNull(targetSentence(AssistantSource.ClaudeAbo(null, null)))
-        assertNull(origin(AssistantSource.ClaudeAbo(null, null)))
+        assertNull(targetSentence(AssistantSource.ClaudeSubscription(null, null)))
+        assertNull(origin(AssistantSource.ClaudeSubscription(null, null)))
     }
 
     @Test

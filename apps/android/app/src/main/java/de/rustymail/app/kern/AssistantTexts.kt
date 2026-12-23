@@ -41,7 +41,7 @@ fun targetSentence(source: AssistantSource): String? =
         }
 
         // Only a computer can choose this; a phone shares no database with one.
-        is AssistantSource.ClaudeAbo -> {
+        is AssistantSource.ClaudeSubscription -> {
             null
         }
     }
@@ -51,7 +51,7 @@ fun origin(source: AssistantSource): String? =
     when (source) {
         is AssistantSource.Anthropic -> "von Claude"
         is AssistantSource.Ollama -> "von Ollama ${source.model}"
-        is AssistantSource.Off, is AssistantSource.ClaudeAbo -> null
+        is AssistantSource.Off, is AssistantSource.ClaudeSubscription -> null
     }
 
 /**
