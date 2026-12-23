@@ -249,42 +249,42 @@ impl Postfach {
                 )
             })
             .collect();
-        let empfang = self.zeichner.zeichnen(
+        let empfang = self.zeichner.paint(
             format!("signatur:{konto_id}"),
-            mail_html::Auftrag {
+            mail_html::RenderRequest {
                 html: Arc::from(format!(
                     "<!DOCTYPE html><html><body style=\"margin:0;font-family:sans-serif\">{html}</body></html>"
                 )),
-                breite: VORSCHAU_BREITE,
-                skala,
-                bilder,
+                width: VORSCHAU_BREITE,
+                scale: skala,
+                images: bilder,
                 // Wie beim Empfänger: fast überall hell.
-                dunkel: false,
+                dark: false,
                 // Die Vorschau hat ihren eigenen Rahmen.
-                rand: 0.0,
+                margin: 0.0,
                 // Die Vorschau nennt ihre Schrift selbst.
-                vorgabeschrift: mail_html::Vorgabeschrift::default(),
+                default_font: mail_html::DefaultFont::default(),
             },
         );
         cx.spawn_in(window, async move |dies, cx| {
             let Ok(darstellung) = empfang.await else {
                 return;
             };
-            let skala = darstellung.skala;
-            let hoehe = darstellung.hoehe;
-            let breite = darstellung.breite;
-            let fehlende = darstellung.fehlende;
+            let skala = darstellung.scale;
+            let hoehe = darstellung.height;
+            let breite = darstellung.width;
+            let fehlende = darstellung.missing;
             let kacheln = cx
                 .background_spawn(async move {
                     darstellung
-                        .kacheln
+                        .tiles
                         .into_iter()
                         .map(|kachel| {
                             let bild = kachelbild(&kachel);
                             (
-                                kachel.oben as f32 / skala,
-                                kachel.breite as f32 / skala,
-                                kachel.hoehe as f32 / skala,
+                                kachel.top as f32 / skala,
+                                kachel.width as f32 / skala,
+                                kachel.height as f32 / skala,
                                 bild,
                             )
                         })

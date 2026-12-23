@@ -23,16 +23,16 @@
 use blitz_dom::{BaseDocument, NodeId, UserAgentStylesheet};
 use style::values::computed::font::SingleFontFamily;
 
-use crate::{merkmalname, stil_mit};
+use crate::{attr_name, style_with};
 
 /// Die Gattung der Vorgabeschrift.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Gattung {
+pub enum GenericFamily {
     /// Wie Thunderbird (`font.default`).
     #[default]
-    Serifenlos,
+    SansSerif,
     /// Wie Firefox und Blitz von sich aus.
-    MitSerifen,
+    Serif,
 }
 
 /// Die Schrift für Mails, die keine nennen — die Wahl aus den Einstellungen,
@@ -40,120 +40,120 @@ pub enum Gattung {
 /// bestimmte Schrift. Ohne Schrift gilt, was das System für die Gattung
 /// meldet (fontconfig).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct Vorgabeschrift {
-    pub gattung: Gattung,
+pub struct DefaultFont {
+    pub generic_family: GenericFamily,
     /// Familienname einer installierten Schrift ([`crate::installierte_schriften`]).
     /// Fehlt sie, gilt die Gattung.
-    pub schrift: Option<String>,
+    pub font: Option<String>,
 }
 
-impl Vorgabeschrift {
+impl DefaultFont {
     /// Die Liste als CSS, etwa `"Inter", sans-serif`.
-    fn liste(&self) -> String {
-        let gattung = match self.gattung {
-            Gattung::Serifenlos => "sans-serif",
-            Gattung::MitSerifen => "serif",
+    fn css_list(&self) -> String {
+        let generic_family = match self.generic_family {
+            GenericFamily::SansSerif => "sans-serif",
+            GenericFamily::Serif => "serif",
         };
-        match self.schrift.as_deref().map(str::trim) {
-            Some(name) if !name.is_empty() => format!("{}, {gattung}", als_zeichenkette(name)),
-            _ => gattung.to_owned(),
+        match self.font.as_deref().map(str::trim) {
+            Some(name) if !name.is_empty() => format!("{}, {generic_family}", css_string(name)),
+            _ => generic_family.to_owned(),
         }
     }
 }
 
 /// Schritt 1: die Vorgabeschrift für Elemente, die keine Schrift erben.
-pub(crate) fn blatt(vorgabe: &Vorgabeschrift) -> UserAgentStylesheet {
-    UserAgentStylesheet::parse(&format!("html {{ font-family: {}; }}", vorgabe.liste()))
+pub(crate) fn sheet(preset: &DefaultFont) -> UserAgentStylesheet {
+    UserAgentStylesheet::parse(&format!("html {{ font-family: {}; }}", preset.css_list()))
 }
 
 /// Schritt 2: Listen ohne Gattung enden auf die Vorgabeschrift. Braucht
 /// die Stile, kein Layout. Gibt zurück, ob sich etwas geändert hat — dann
 /// müssen die Stile neu berechnet werden.
-pub(crate) fn gattung_nachtragen(dokument: &mut BaseDocument, vorgabe: &Vorgabeschrift) -> bool {
-    let vorgabe = vorgabe.liste();
-    let mut stile: Vec<(NodeId, String)> = Vec::new();
-    for (knoten, inhalt) in dokument.tree().iter() {
-        if !inhalt.is_element() {
+pub(crate) fn fill_in_generic_family(document: &mut BaseDocument, preset: &DefaultFont) -> bool {
+    let preset = preset.css_list();
+    let mut node_styles: Vec<(NodeId, String)> = Vec::new();
+    for (node, content) in document.tree().iter() {
+        if !content.is_element() {
             continue;
         }
-        let Some(stil) = inhalt.primary_styles() else {
+        let Some(styles) = content.primary_styles() else {
             continue;
         };
-        let liste = &stil.get_font().font_family.families;
-        if liste
+        let css_list = &styles.get_font().font_family.families;
+        if css_list
             .iter()
-            .any(|familie| matches!(familie, SingleFontFamily::Generic(_)))
+            .any(|family| matches!(family, SingleFontFamily::Generic(_)))
         {
             continue;
         }
-        let namen: Vec<String> = liste
+        let names: Vec<String> = css_list
             .iter()
-            .filter_map(|familie| match familie {
-                SingleFontFamily::FamilyName(name) => Some(als_zeichenkette(name.name.as_ref())),
+            .filter_map(|family| match family {
+                SingleFontFamily::FamilyName(name) => Some(css_string(name.name.as_ref())),
                 SingleFontFamily::Generic(_) => None,
             })
             .collect();
         // `!important`: Sagt ein Blatt der Mail die Schrift mit
         // `!important`, schlägt nur ein ebenso wichtiges Stilattribut es.
         // Die Liste ist dieselbe, nur mit der Vorgabe am Ende.
-        let zusatz = format!("font-family: {}, {vorgabe} !important", namen.join(", "));
-        stile.push((knoten, stil_mit(dokument, knoten, &zusatz)));
+        let extra_style = format!("font-family: {}, {preset} !important", names.join(", "));
+        node_styles.push((node, style_with(document, node, &extra_style)));
     }
-    if stile.is_empty() {
+    if node_styles.is_empty() {
         return false;
     }
-    stile.sort_by_key(|(knoten, _)| *knoten);
-    let mut aenderung = dokument.mutate();
-    for (knoten, stil) in stile {
-        aenderung.set_attribute(knoten, merkmalname("style"), &stil);
+    node_styles.sort_by_key(|(node, _)| *node);
+    let mut mutator = document.mutate();
+    for (node, styles) in node_styles {
+        mutator.set_attribute(node, attr_name("style"), &styles);
     }
     true
 }
 
 /// Ein Schriftname als CSS-Zeichenkette: Gattungsnamen in Anführungszeichen
 /// sind Namen, keine Gattung („sans-serif“ in `Calibri, "sans-serif"`).
-fn als_zeichenkette(name: &str) -> String {
-    let mut aus = String::with_capacity(name.len() + 2);
-    aus.push('"');
-    for zeichen in name.chars() {
-        match zeichen {
+fn css_string(name: &str) -> String {
+    let mut out = String::with_capacity(name.len() + 2);
+    out.push('"');
+    for character in name.chars() {
+        match character {
             '"' | '\\' => {
-                aus.push('\\');
-                aus.push(zeichen);
+                out.push('\\');
+                out.push(character);
             }
             // Zeilenumbrüche und Steuerzeichen als Hex-Escape (CSS Syntax 3).
-            c if c.is_control() => aus.push_str(&format!("\\{:x} ", u32::from(c))),
-            c => aus.push(c),
+            c if c.is_control() => out.push_str(&format!("\\{:x} ", u32::from(c))),
+            c => out.push(c),
         }
     }
-    aus.push('"');
-    aus
+    out.push('"');
+    out
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Gattung, Vorgabeschrift, als_zeichenkette};
+    use super::{DefaultFont, GenericFamily, css_string};
 
     #[test]
-    fn vorgabe_als_liste() {
-        assert_eq!(Vorgabeschrift::default().liste(), "sans-serif");
-        let serif = Vorgabeschrift {
-            gattung: Gattung::MitSerifen,
-            schrift: Some("Noto Serif".to_owned()),
+    fn default_as_list() {
+        assert_eq!(DefaultFont::default().css_list(), "sans-serif");
+        let serif = DefaultFont {
+            generic_family: GenericFamily::Serif,
+            font: Some("Noto Serif".to_owned()),
         };
-        assert_eq!(serif.liste(), r#""Noto Serif", serif"#);
-        let leer = Vorgabeschrift {
-            gattung: Gattung::Serifenlos,
-            schrift: Some(" ".to_owned()),
+        assert_eq!(serif.css_list(), r#""Noto Serif", serif"#);
+        let empty = DefaultFont {
+            generic_family: GenericFamily::SansSerif,
+            font: Some(" ".to_owned()),
         };
-        assert_eq!(leer.liste(), "sans-serif");
+        assert_eq!(empty.css_list(), "sans-serif");
     }
 
     #[test]
-    fn namen_werden_zu_zeichenketten() {
-        assert_eq!(als_zeichenkette("Conti Sans"), r#""Conti Sans""#);
-        assert_eq!(als_zeichenkette("sans-serif"), r#""sans-serif""#);
-        assert_eq!(als_zeichenkette(r#"a"b\c"#), r#""a\"b\\c""#);
-        assert_eq!(als_zeichenkette("a\nb"), r#""a\a b""#);
+    fn names_become_css_strings() {
+        assert_eq!(css_string("Conti Sans"), r#""Conti Sans""#);
+        assert_eq!(css_string("sans-serif"), r#""sans-serif""#);
+        assert_eq!(css_string(r#"a"b\c"#), r#""a\"b\\c""#);
+        assert_eq!(css_string("a\nb"), r#""a\a b""#);
     }
 }
