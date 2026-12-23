@@ -32,9 +32,9 @@ fn mailbox() -> (Arc<Core>, tempfile::TempDir) {
     {
         let store = core.store().expect("store");
         for command in [
-            "INSERT INTO konten (id, beschriftung, adresse, protokoll)
+            "INSERT INTO accounts (id, label, address, protocol)
              VALUES ('k1', 'Ich', 'ich@beispiel.de', 'imap')",
-            "INSERT INTO ordner (id, konto_id, pfad) VALUES ('k1/INBOX', 'k1', 'INBOX')",
+            "INSERT INTO folders (id, account_id, path) VALUES ('k1/INBOX', 'k1', 'INBOX')",
         ] {
             store.connection().execute(command, []).expect(command);
         }

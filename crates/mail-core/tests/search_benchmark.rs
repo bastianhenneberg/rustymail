@@ -229,7 +229,7 @@ fn search_per_keystroke_with_5000_mails() {
                 let _: i64 = store
                     .connection()
                     .query_row(
-                        "SELECT count(*) FROM suche WHERE suche MATCH ?1",
+                        "SELECT count(*) FROM search WHERE search MATCH ?1",
                         [mail_store::expression(input).expect("expression")],
                         |z| z.get(0),
                     )

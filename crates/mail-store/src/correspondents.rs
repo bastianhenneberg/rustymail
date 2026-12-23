@@ -44,19 +44,19 @@ impl Store {
         let sender = self
             .connection()
             .prepare_cached(
-                "SELECT n.von_name, n.von_adresse,
-                        CASE WHEN n.von_name IS NULL AND n.empfaenger IS NULL
-                             THEN substr(k.roh, 1, ?5) END
-                 FROM (SELECT id, max(gesendet_am) AS am FROM nachrichten
-                       WHERE thread_schluessel = ?1 AND +konto_id = ?2
-                         AND (?3 IS NULL OR +ordner_id = ?3)
-                         AND trim(von_adresse) <> ''
-                         AND lower(trim(von_adresse)) <> lower(trim(?4))
-                       GROUP BY lower(trim(von_adresse))
-                       ORDER BY am DESC LIMIT 10) letzte
-                 JOIN nachrichten n ON n.id = letzte.id
-                 LEFT JOIN koerper k ON k.nachricht_id = n.id
-                 ORDER BY letzte.am DESC",
+                "SELECT n.from_name, n.from_address,
+                        CASE WHEN n.from_name IS NULL AND n.recipients IS NULL
+                             THEN substr(k.raw, 1, ?5) END
+                 FROM (SELECT id, max(sent_at) AS newest FROM messages
+                       WHERE thread_key = ?1 AND +account_id = ?2
+                         AND (?3 IS NULL OR +folder_id = ?3)
+                         AND trim(from_address) <> ''
+                         AND lower(trim(from_address)) <> lower(trim(?4))
+                       GROUP BY lower(trim(from_address))
+                       ORDER BY newest DESC LIMIT 10) latest
+                 JOIN messages n ON n.id = latest.id
+                 LEFT JOIN bodies k ON k.local_id = n.id
+                 ORDER BY latest.newest DESC",
             )?
             .query_map(
                 params![
@@ -83,12 +83,12 @@ impl Store {
         let row = self
             .connection()
             .prepare_cached(
-                "SELECT n.empfaenger,
-                        CASE WHEN n.empfaenger IS NULL THEN substr(k.roh, 1, ?3) END
-                 FROM nachrichten n
-                 LEFT JOIN koerper k ON k.nachricht_id = n.id
-                 WHERE n.thread_schluessel = ?1 AND +n.ordner_id = ?2
-                 ORDER BY n.gesendet_am DESC LIMIT 1",
+                "SELECT n.recipients,
+                        CASE WHEN n.recipients IS NULL THEN substr(k.raw, 1, ?3) END
+                 FROM messages n
+                 LEFT JOIN bodies k ON k.local_id = n.id
+                 WHERE n.thread_key = ?1 AND +n.folder_id = ?2
+                 ORDER BY n.sent_at DESC LIMIT 1",
             )?
             .query_row(params![thread_key, folder_id, MAX_HEADER_BYTES], |row| {
                 Ok(RecipientRow {
@@ -106,10 +106,10 @@ impl Store {
         let rows = self
             .connection()
             .prepare(
-                "SELECT n.id, n.von_adresse, substr(k.roh, 1, ?2) FROM nachrichten n
-                 JOIN koerper k ON k.nachricht_id = n.id
-                 WHERE n.empfaenger IS NULL AND k.roh IS NOT NULL
-                 ORDER BY n.gesendet_am DESC LIMIT ?1",
+                "SELECT n.id, n.from_address, substr(k.raw, 1, ?2) FROM messages n
+                 JOIN bodies k ON k.local_id = n.id
+                 WHERE n.recipients IS NULL AND k.raw IS NOT NULL
+                 ORDER BY n.sent_at DESC LIMIT ?1",
             )?
             .query_map(params![count, MAX_HEADER_BYTES], |row| {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?))
@@ -128,8 +128,8 @@ impl Store {
     ) -> Result<()> {
         self.connection()
             .prepare_cached(
-                "UPDATE nachrichten SET empfaenger = ?2, von_name = coalesce(von_name, ?3)
-                 WHERE id = ?1 AND empfaenger IS NULL",
+                "UPDATE messages SET recipients = ?2, from_name = coalesce(from_name, ?3)
+                 WHERE id = ?1 AND recipients IS NULL",
             )?
             .execute(params![local_id, recipients, from_name])?;
         Ok(())

@@ -165,7 +165,7 @@ impl Core {
 /// a thousand people should not slow the list down.
 const MAX_RECIPIENTS: usize = 20;
 
-/// To and Cc for the column `empfaenger` (`schema/011_empfaenger.sql`).
+/// To and Cc for the column `recipients` (`schema/011_empfaenger.sql`).
 pub(crate) fn as_json(to: &[Address], cc: &[Address]) -> String {
     let list = |people: &[Address]| -> Vec<(Option<String>, String)> {
         people

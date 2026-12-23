@@ -29,7 +29,7 @@ use crate::registration::{LOGIN_TIMEOUT, Provider, ProviderProfile};
 /// when sent and no longer when it arrives costs a rejected login.
 const LEAD_TIME: Duration = Duration::from_secs(5 * 60);
 
-/// How the state "Anmeldung nötig" is stored in the column `gesundheit`.
+/// How the state "Anmeldung nötig" is stored in the column `health`.
 pub(crate) const LOGIN_REQUIRED: &str = "anmeldung-noetig";
 
 /// What the person is told about it. The providers' reasons

@@ -24,9 +24,9 @@ impl Store {
         let rows = self
             .connection()
             .prepare_cached(
-                "SELECT id, server_kennung, koerper_geholt FROM nachrichten
-                 WHERE ordner_id = ?1 AND anhang_bekannt = 0
-                 ORDER BY gesendet_am DESC, id
+                "SELECT id, server_id, body_fetched FROM messages
+                 WHERE folder_id = ?1 AND attachment_checked = 0
+                 ORDER BY sent_at DESC, id
                  LIMIT ?2 OFFSET ?3",
             )?
             .query_map(params![folder_id, count, skip], |row| {
@@ -52,8 +52,8 @@ impl Store {
         let tx = self.connection.transaction()?;
         {
             let mut statement = tx.prepare(
-                "UPDATE nachrichten SET hat_anhang = ?3, anhang_bekannt = 1
-                 WHERE ordner_id = ?1 AND server_kennung = ?2 AND anhang_bekannt = 0",
+                "UPDATE messages SET has_attachment = ?3, attachment_checked = 1
+                 WHERE folder_id = ?1 AND server_id = ?2 AND attachment_checked = 0",
             )?;
             for (remote_id, has_attachment) in findings {
                 let matched = statement.execute(params![folder_id, remote_id, has_attachment])?;

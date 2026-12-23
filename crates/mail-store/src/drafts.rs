@@ -123,11 +123,11 @@ pub struct ServerDraft {
     pub has_attachment: bool,
 }
 
-const COLUMNS: &str = "e.id, e.konto_id, e.art, e.bezug_nachricht_id, e.bezug_offen,
-    e.antwort_auf, e.kette_json, e.an, e.kopie, e.blindkopie, e.betreff, e.text,
-    e.stand, e.aenderung, e.hochgeladen, e.zustand, e.geaendert_am,
-    EXISTS (SELECT 1 FROM entwurf_dateien d WHERE d.entwurf_id = e.id AND d.content_id IS NULL),
-    e.versand_message_id, e.versand_am, e.mit_signatur, e.html";
+const COLUMNS: &str = "e.id, e.account_id, e.kind, e.reference_id, e.reference_pending,
+    e.in_reply_to, e.chain_json, e.to_addresses, e.cc_addresses, e.bcc_addresses, e.subject, e.text,
+    e.version, e.revision, e.uploaded_revision, e.state, e.changed_at,
+    EXISTS (SELECT 1 FROM draft_files d WHERE d.draft_id = e.id AND d.content_id IS NULL),
+    e.submission_message_id, e.submitted_at, e.with_signature, e.html";
 
 fn read_draft(row: &rusqlite::Row<'_>) -> rusqlite::Result<DraftRow> {
     Ok(DraftRow {
@@ -165,7 +165,7 @@ impl Store {
         Ok(self
             .connection()
             .query_row(
-                "SELECT signatur FROM konten WHERE id = ?1",
+                "SELECT signature FROM accounts WHERE id = ?1",
                 [account_id],
                 |row| row.get(0),
             )
@@ -177,7 +177,7 @@ impl Store {
     /// alone. `false` if the account does not exist.
     pub fn write_signature(&self, account_id: &str, signature: Option<&str>) -> Result<bool> {
         Ok(self.connection().execute(
-            "UPDATE konten SET signatur = ?2 WHERE id = ?1",
+            "UPDATE accounts SET signature = ?2 WHERE id = ?1",
             params![account_id, signature],
         )? > 0)
     }
@@ -186,7 +186,7 @@ impl Store {
         Ok(self
             .connection()
             .query_row(
-                &format!("SELECT {COLUMNS} FROM entwuerfe e WHERE e.id = ?1"),
+                &format!("SELECT {COLUMNS} FROM drafts e WHERE e.id = ?1"),
                 [id],
                 read_draft,
             )
@@ -196,9 +196,9 @@ impl Store {
     /// All visible drafts of an account, newest first.
     pub fn pending_drafts(&self, account_id: &str) -> Result<Vec<DraftRow>> {
         let mut query = self.connection().prepare(&format!(
-            "SELECT {COLUMNS} FROM entwuerfe e
-             WHERE e.konto_id = ?1 AND e.zustand = 'offen'
-             ORDER BY e.geaendert_am DESC"
+            "SELECT {COLUMNS} FROM drafts e
+             WHERE e.account_id = ?1 AND e.state = 'offen'
+             ORDER BY e.changed_at DESC"
         ))?;
         Ok(query
             .query_map([account_id], read_draft)?
@@ -215,9 +215,9 @@ impl Store {
     ) -> Result<Saved> {
         let Some(old) = self.draft(header.id)? else {
             self.connection().execute(
-                "INSERT INTO entwuerfe
-                    (id, konto_id, art, bezug_nachricht_id, bezug_offen,
-                     an, kopie, blindkopie, betreff, text, stand, geaendert_am, mit_signatur, html)
+                "INSERT INTO drafts
+                    (id, account_id, kind, reference_id, reference_pending,
+                     to_addresses, cc_addresses, bcc_addresses, subject, text, version, changed_at, with_signature, html)
                  VALUES (?1, ?2, ?3, ?4, ?4 IS NOT NULL, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                 params![
                     header.id,
@@ -242,16 +242,16 @@ impl Store {
         }
         if &old.fields == fields {
             self.connection().execute(
-                "UPDATE entwuerfe SET stand = ?2 WHERE id = ?1",
+                "UPDATE drafts SET version = ?2 WHERE id = ?1",
                 params![header.id, version],
             )?;
             return Ok(Saved::Unchanged);
         }
         self.connection().execute(
-            "UPDATE entwuerfe SET
-                an = ?2, kopie = ?3, blindkopie = ?4, betreff = ?5, text = ?6,
-                stand = ?7, geaendert_am = ?8, mit_signatur = ?9, html = ?10,
-                aenderung = aenderung + 1, versuche = 0, zustand = 'offen'
+            "UPDATE drafts SET
+                to_addresses = ?2, cc_addresses = ?3, bcc_addresses = ?4, subject = ?5, text = ?6,
+                version = ?7, changed_at = ?8, with_signature = ?9, html = ?10,
+                revision = revision + 1, attempts = 0, state = 'offen'
              WHERE id = ?1",
             params![
                 header.id,
@@ -281,9 +281,9 @@ impl Store {
     ) -> Result<()> {
         let tx = self.connection.transaction()?;
         let pending = tx.execute(
-            "UPDATE entwuerfe SET antwort_auf = ?2, kette_json = ?3, bezug_offen = 0,
-                    aenderung = aenderung + 1
-             WHERE id = ?1 AND bezug_offen = 1",
+            "UPDATE drafts SET in_reply_to = ?2, chain_json = ?3, reference_pending = 0,
+                    revision = revision + 1
+             WHERE id = ?1 AND reference_pending = 1",
             params![id, in_reply_to, chain_json],
         )?;
         if pending > 0 {
@@ -302,9 +302,9 @@ impl Store {
     ) -> Result<bool> {
         let tx = self.connection.transaction()?;
         let existing = tx.execute(
-            "UPDATE entwuerfe SET aenderung = aenderung + 1, versuche = 0,
-                    zustand = 'offen', geaendert_am = ?2
-             WHERE id = ?1 AND zustand <> 'beendet'",
+            "UPDATE drafts SET revision = revision + 1, attempts = 0,
+                    state = 'offen', changed_at = ?2
+             WHERE id = ?1 AND state <> 'beendet'",
             params![id, now],
         )? > 0;
         if existing {
@@ -317,14 +317,14 @@ impl Store {
     pub fn remove_draft_file(&mut self, id: &str, file_id: &str, now: i64) -> Result<bool> {
         let tx = self.connection.transaction()?;
         let gone = tx.execute(
-            "DELETE FROM entwurf_dateien
-             WHERE id = ?2 AND entwurf_id = ?1 AND content_id IS NULL",
+            "DELETE FROM draft_files
+             WHERE id = ?2 AND draft_id = ?1 AND content_id IS NULL",
             params![id, file_id],
         )? > 0;
         if gone {
             tx.execute(
-                "UPDATE entwuerfe SET aenderung = aenderung + 1, versuche = 0,
-                        zustand = 'offen', geaendert_am = ?2
+                "UPDATE drafts SET revision = revision + 1, attempts = 0,
+                        state = 'offen', changed_at = ?2
                  WHERE id = ?1",
                 params![id, now],
             )?;
@@ -336,9 +336,9 @@ impl Store {
     /// The attachments of a draft, without content.
     pub fn draft_files(&self, id: &str) -> Result<Vec<DraftFile>> {
         let mut query = self.connection().prepare(
-            "SELECT id, dateiname, medientyp, length(inhalt)
-             FROM entwurf_dateien WHERE entwurf_id = ?1 AND content_id IS NULL
-             ORDER BY stelle",
+            "SELECT id, filename, media_type, length(content)
+             FROM draft_files WHERE draft_id = ?1 AND content_id IS NULL
+             ORDER BY position",
         )?;
         Ok(query
             .query_map([id], |row| {
@@ -354,9 +354,9 @@ impl Store {
 
     pub fn draft_file_contents(&self, id: &str) -> Result<Vec<DraftFileContent>> {
         let mut query = self.connection().prepare(
-            "SELECT dateiname, medientyp, inhalt
-             FROM entwurf_dateien WHERE entwurf_id = ?1 AND content_id IS NULL
-             ORDER BY stelle",
+            "SELECT filename, media_type, content
+             FROM draft_files WHERE draft_id = ?1 AND content_id IS NULL
+             ORDER BY position",
         )?;
         Ok(query
             .query_map([id], |row| {
@@ -372,9 +372,9 @@ impl Store {
     /// The images in the text of a draft.
     pub fn draft_images(&self, id: &str) -> Result<Vec<DraftImage>> {
         let mut query = self.connection().prepare(
-            "SELECT content_id, dateiname, medientyp, inhalt
-             FROM entwurf_dateien WHERE entwurf_id = ?1 AND content_id IS NOT NULL
-             ORDER BY stelle",
+            "SELECT content_id, filename, media_type, content
+             FROM draft_files WHERE draft_id = ?1 AND content_id IS NOT NULL
+             ORDER BY position",
         )?;
         Ok(query
             .query_map([id], |row| {
@@ -396,7 +396,7 @@ impl Store {
         let tx = self.connection.transaction()?;
         let existing: bool = tx
             .query_row(
-                "SELECT count(*) FROM entwuerfe WHERE id = ?1 AND zustand <> 'beendet'",
+                "SELECT count(*) FROM drafts WHERE id = ?1 AND state <> 'beendet'",
                 [id],
                 |row| row.get::<_, i64>(0),
             )
@@ -413,15 +413,15 @@ impl Store {
     pub fn finish_draft(&mut self, id: &str, now: i64) -> Result<()> {
         let tx = self.connection.transaction()?;
         tx.execute(
-            "UPDATE entwuerfe SET zustand = 'beendet', geaendert_am = ?2,
-                    an = '', kopie = '', blindkopie = '', betreff = '', text = '',
-                    versand_message_id = NULL, versand_am = NULL
+            "UPDATE drafts SET state = 'beendet', changed_at = ?2,
+                    to_addresses = '', cc_addresses = '', bcc_addresses = '', subject = '', text = '',
+                    submission_message_id = NULL, submitted_at = NULL
              WHERE id = ?1",
             params![id, now],
         )?;
-        tx.execute("DELETE FROM entwurf_dateien WHERE entwurf_id = ?1", [id])?;
+        tx.execute("DELETE FROM draft_files WHERE draft_id = ?1", [id])?;
         tx.execute(
-            "UPDATE entwurf_kopien SET aktuell = 0, versuche = 0 WHERE entwurf_id = ?1",
+            "UPDATE draft_copies SET is_current = 0, attempts = 0 WHERE draft_id = ?1",
             [id],
         )?;
         tx.commit()?;
@@ -434,8 +434,8 @@ impl Store {
     /// pending; that one is resolved first.
     pub fn schedule_draft_submission(&self, id: &str, message_id: &str, at: i64) -> Result<bool> {
         Ok(self.connection().execute(
-            "UPDATE entwuerfe SET versand_message_id = ?2, versand_am = ?3
-             WHERE id = ?1 AND zustand <> 'beendet' AND versand_message_id IS NULL",
+            "UPDATE drafts SET submission_message_id = ?2, submitted_at = ?3
+             WHERE id = ?1 AND state <> 'beendet' AND submission_message_id IS NULL",
             params![id, message_id, at],
         )? > 0)
     }
@@ -444,7 +444,7 @@ impl Store {
     /// The draft is an ordinary one again.
     pub fn forget_draft_submission(&self, id: &str) -> Result<()> {
         self.connection().execute(
-            "UPDATE entwuerfe SET versand_message_id = NULL, versand_am = NULL WHERE id = ?1",
+            "UPDATE drafts SET submission_message_id = NULL, submitted_at = NULL WHERE id = ?1",
             [id],
         )?;
         Ok(())
@@ -454,9 +454,9 @@ impl Store {
     /// (id, attempt).
     pub fn drafts_in_submission(&self, account_id: &str) -> Result<Vec<(String, Submission)>> {
         let mut query = self.connection().prepare(
-            "SELECT id, versand_message_id, versand_am FROM entwuerfe
-             WHERE konto_id = ?1 AND zustand <> 'beendet' AND versand_message_id IS NOT NULL
-             ORDER BY versand_am",
+            "SELECT id, submission_message_id, submitted_at FROM drafts
+             WHERE account_id = ?1 AND state <> 'beendet' AND submission_message_id IS NOT NULL
+             ORDER BY submitted_at",
         )?;
         Ok(query
             .query_map([account_id], |row| {
@@ -474,10 +474,10 @@ impl Store {
     /// Drafts whose latest revision the server does not know.
     pub fn drafts_to_upload(&self, account_id: &str) -> Result<Vec<String>> {
         let mut query = self.connection().prepare(
-            "SELECT id FROM entwuerfe
-             WHERE konto_id = ?1 AND zustand = 'offen' AND aenderung > hochgeladen
-               AND versuche < ?2
-             ORDER BY geaendert_am",
+            "SELECT id FROM drafts
+             WHERE account_id = ?1 AND state = 'offen' AND revision > uploaded_revision
+               AND attempts < ?2
+             ORDER BY changed_at",
         )?;
         Ok(query
             .query_map(params![account_id, MAX_ATTEMPTS], |row| row.get(0))?
@@ -494,11 +494,11 @@ impl Store {
     ) -> Result<i64> {
         let tx = self.connection.transaction()?;
         tx.execute(
-            "UPDATE entwuerfe SET versuche = versuche + 1 WHERE id = ?1",
+            "UPDATE drafts SET attempts = attempts + 1 WHERE id = ?1",
             [draft_id],
         )?;
         tx.execute(
-            "INSERT INTO entwurf_kopien (entwurf_id, ordner_id, eigene_message_id)
+            "INSERT INTO draft_copies (draft_id, folder_id, own_message_id)
              VALUES (?1, ?2, ?3)",
             params![draft_id, folder_id, message_id],
         )?;
@@ -507,7 +507,7 @@ impl Store {
         Ok(copy_id)
     }
 
-    /// The copy lies at the server and carries revision `aenderung`. All
+    /// The copy lies at the server and carries revision `revision`. All
     /// earlier ones are superseded by it. If the draft has been sent or
     /// discarded in the meantime, so is this one.
     pub fn draft_copy_stored(
@@ -519,22 +519,22 @@ impl Store {
     ) -> Result<()> {
         let tx = self.connection.transaction()?;
         let draft: String = tx.query_row(
-            "SELECT entwurf_id FROM entwurf_kopien WHERE id = ?1",
+            "SELECT draft_id FROM draft_copies WHERE id = ?1",
             [copy_id],
             |row| row.get(0),
         )?;
         tx.execute(
-            "UPDATE entwurf_kopien SET aktuell = 0, versuche = 0 WHERE entwurf_id = ?1",
+            "UPDATE draft_copies SET is_current = 0, attempts = 0 WHERE draft_id = ?1",
             [&draft],
         )?;
         tx.execute(
-            "UPDATE entwurf_kopien SET kennung = ?2, uidvalidity = ?3,
-                    aktuell = (SELECT zustand = 'offen' FROM entwuerfe WHERE id = ?4)
+            "UPDATE draft_copies SET remote_id = ?2, uidvalidity = ?3,
+                    is_current = (SELECT state = 'offen' FROM drafts WHERE id = ?4)
              WHERE id = ?1",
             params![copy_id, remote_id, uidvalidity, draft],
         )?;
         tx.execute(
-            "UPDATE entwuerfe SET hochgeladen = max(hochgeladen, ?2), versuche = 0 WHERE id = ?1",
+            "UPDATE drafts SET uploaded_revision = max(uploaded_revision, ?2), attempts = 0 WHERE id = ?1",
             params![draft, revision],
         )?;
         tx.commit()?;
@@ -558,9 +558,9 @@ impl Store {
     ) -> Result<()> {
         let tx = self.connection.transaction()?;
         tx.execute(
-            "INSERT INTO entwuerfe
-                (id, konto_id, art, antwort_auf, kette_json, an, kopie, blindkopie,
-                 betreff, text, aenderung, hochgeladen, geaendert_am, mit_signatur, html)
+            "INSERT INTO drafts
+                (id, account_id, kind, in_reply_to, chain_json, to_addresses, cc_addresses, bcc_addresses,
+                 subject, text, revision, uploaded_revision, changed_at, with_signature, html)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, 1, ?11, ?12, ?13)",
             params![
                 header.id,
@@ -581,9 +581,9 @@ impl Store {
         append_files(&tx, header.id, files)?;
         append_images(&tx, header.id, images)?;
         tx.execute(
-            "INSERT INTO entwurf_kopien
-                (entwurf_id, ordner_id, kennung, uidvalidity, aktuell, gesehen)
-             VALUES (?1, ?2, ?3, (SELECT uidvalidity FROM ordner WHERE id = ?2), 1, 1)",
+            "INSERT INTO draft_copies
+                (draft_id, folder_id, remote_id, uidvalidity, is_current, seen)
+             VALUES (?1, ?2, ?3, (SELECT uidvalidity FROM folders WHERE id = ?2), 1, 1)",
             params![header.id, folder_id, remote_id],
         )?;
         tx.commit()?;
@@ -595,10 +595,10 @@ impl Store {
         Ok(self
             .connection()
             .query_row(
-                "SELECT e.id FROM entwurf_kopien k JOIN entwuerfe e ON e.id = k.entwurf_id
-                 LEFT JOIN nachrichten n ON n.ordner_id = ?1 AND n.server_kennung = ?2
-                 WHERE k.ordner_id = ?1 AND k.aktuell = 1 AND e.zustand = 'offen'
-                   AND (k.kennung = ?2 OR k.eigene_message_id = n.message_id)",
+                "SELECT e.id FROM draft_copies k JOIN drafts e ON e.id = k.draft_id
+                 LEFT JOIN messages n ON n.folder_id = ?1 AND n.server_id = ?2
+                 WHERE k.folder_id = ?1 AND k.is_current = 1 AND e.state = 'offen'
+                   AND (k.remote_id = ?2 OR k.own_message_id = n.message_id)",
                 params![folder_id, remote_id],
                 |row| row.get(0),
             )
@@ -609,24 +609,24 @@ impl Store {
     /// other devices, from other programs.
     pub fn server_drafts(&self, folder_id: &str) -> Result<Vec<ServerDraft>> {
         let mut query = self.connection().prepare(
-            "SELECT n.id, n.betreff, n.gesendet_am, n.hat_anhang
-             FROM nachrichten n
-             WHERE n.ordner_id = ?1
-               AND ',' || n.flaggen || ',' NOT LIKE '%,geloescht,%'
+            "SELECT n.id, n.subject, n.sent_at, n.has_attachment
+             FROM messages n
+             WHERE n.folder_id = ?1
+               AND ',' || n.flags || ',' NOT LIKE '%,geloescht,%'
                AND NOT EXISTS (
-                    SELECT 1 FROM entwurf_kopien k
-                    WHERE k.ordner_id = n.ordner_id
-                      AND (k.eigene_message_id = n.message_id
-                           OR (k.kennung = n.server_kennung
-                               AND k.uidvalidity IS (SELECT o.uidvalidity FROM ordner o
-                                                     WHERE o.id = n.ordner_id))))
-               -- Die Kopie ist beim Server schon gelöscht, ein Abgleich von
-               -- davor hat sie aber noch einmal eingetragen.
+                    SELECT 1 FROM draft_copies k
+                    WHERE k.folder_id = n.folder_id
+                      AND (k.own_message_id = n.message_id
+                           OR (k.remote_id = n.server_id
+                               AND k.uidvalidity IS (SELECT o.uidvalidity FROM folders o
+                                                     WHERE o.id = n.folder_id))))
+               -- The copy is already deleted at the server, but a sync from
+               -- before that entered it once more.
                AND NOT EXISTS (
-                    SELECT 1 FROM entwuerfe e
-                    WHERE e.konto_id = n.konto_id
+                    SELECT 1 FROM drafts e
+                    WHERE e.account_id = n.account_id
                       AND n.message_id LIKE 'entwurf.' || e.id || '.%')
-             ORDER BY n.gesendet_am DESC",
+             ORDER BY n.sent_at DESC",
         )?;
         Ok(query
             .query_map([folder_id], |row| {
@@ -643,9 +643,9 @@ impl Store {
     /// What still has to be deleted at the server.
     pub fn outdated_draft_copies(&self, account_id: &str) -> Result<Vec<DraftCopy>> {
         let mut query = self.connection().prepare(
-            "SELECT k.id, k.ordner_id, k.eigene_message_id, k.kennung, k.uidvalidity
-             FROM entwurf_kopien k JOIN entwuerfe e ON e.id = k.entwurf_id
-             WHERE e.konto_id = ?1 AND k.aktuell = 0 AND k.versuche < ?2
+            "SELECT k.id, k.folder_id, k.own_message_id, k.remote_id, k.uidvalidity
+             FROM draft_copies k JOIN drafts e ON e.id = k.draft_id
+             WHERE e.account_id = ?1 AND k.is_current = 0 AND k.attempts < ?2
              ORDER BY k.id",
         )?;
         Ok(query
@@ -665,23 +665,23 @@ impl Store {
     pub fn draft_copy_gone(&mut self, copy_id: i64) -> Result<()> {
         let tx = self.connection.transaction()?;
         tx.execute(
-            "DELETE FROM nachrichten WHERE id IN (
-                SELECT n.id FROM nachrichten n JOIN entwurf_kopien k ON k.ordner_id = n.ordner_id
+            "DELETE FROM messages WHERE id IN (
+                SELECT n.id FROM messages n JOIN draft_copies k ON k.folder_id = n.folder_id
                 WHERE k.id = ?1
-                  AND (k.eigene_message_id = n.message_id
-                       OR (k.kennung = n.server_kennung
-                           AND k.uidvalidity IS (SELECT o.uidvalidity FROM ordner o
-                                                 WHERE o.id = n.ordner_id))))",
+                  AND (k.own_message_id = n.message_id
+                       OR (k.remote_id = n.server_id
+                           AND k.uidvalidity IS (SELECT o.uidvalidity FROM folders o
+                                                 WHERE o.id = n.folder_id))))",
             [copy_id],
         )?;
-        tx.execute("DELETE FROM entwurf_kopien WHERE id = ?1", [copy_id])?;
+        tx.execute("DELETE FROM draft_copies WHERE id = ?1", [copy_id])?;
         tx.commit()?;
         Ok(())
     }
 
     pub fn draft_copy_failed(&self, copy_id: i64) -> Result<()> {
         self.connection().execute(
-            "UPDATE entwurf_kopien SET versuche = versuche + 1 WHERE id = ?1",
+            "UPDATE draft_copies SET attempts = attempts + 1 WHERE id = ?1",
             [copy_id],
         )?;
         Ok(())
@@ -697,37 +697,37 @@ impl Store {
     pub fn catch_up_drafts(&mut self, folder_id: &str) -> Result<usize> {
         let tx = self.connection.transaction()?;
         tx.execute(
-            "UPDATE entwurf_kopien AS k SET gesehen = 1,
-                    kennung = n.server_kennung,
-                    uidvalidity = (SELECT uidvalidity FROM ordner WHERE id = ?1)
-             FROM nachrichten n
-             WHERE k.ordner_id = ?1 AND n.ordner_id = ?1
-               AND k.eigene_message_id = n.message_id",
+            "UPDATE draft_copies AS k SET seen = 1,
+                    remote_id = n.server_id,
+                    uidvalidity = (SELECT uidvalidity FROM folders WHERE id = ?1)
+             FROM messages n
+             WHERE k.folder_id = ?1 AND n.folder_id = ?1
+               AND k.own_message_id = n.message_id",
             [folder_id],
         )?;
         tx.execute(
-            "CREATE TEMP TABLE IF NOT EXISTS fehlende (kopie INTEGER, entwurf TEXT)",
+            "CREATE TEMP TABLE IF NOT EXISTS missing_copies (copy_id INTEGER, draft_id TEXT)",
             [],
         )?;
-        tx.execute("DELETE FROM fehlende", [])?;
+        tx.execute("DELETE FROM missing_copies", [])?;
         tx.execute(
-            "INSERT INTO fehlende
-             SELECT k.id, k.entwurf_id FROM entwurf_kopien k
-             WHERE k.ordner_id = ?1 AND k.aktuell = 1 AND k.gesehen = 1
+            "INSERT INTO missing_copies
+             SELECT k.id, k.draft_id FROM draft_copies k
+             WHERE k.folder_id = ?1 AND k.is_current = 1 AND k.seen = 1
                AND NOT EXISTS (
-                    SELECT 1 FROM nachrichten n
-                    WHERE n.ordner_id = ?1 AND n.server_kennung = k.kennung
-                      AND k.uidvalidity IS (SELECT uidvalidity FROM ordner WHERE id = ?1))",
+                    SELECT 1 FROM messages n
+                    WHERE n.folder_id = ?1 AND n.server_id = k.remote_id
+                      AND k.uidvalidity IS (SELECT uidvalidity FROM folders WHERE id = ?1))",
             [folder_id],
         )?;
         let vanished = tx.execute(
-            "UPDATE entwuerfe SET zustand = 'verschwunden'
-             WHERE zustand = 'offen' AND aenderung <= hochgeladen
-               AND id IN (SELECT entwurf FROM fehlende)",
+            "UPDATE drafts SET state = 'verschwunden'
+             WHERE state = 'offen' AND revision <= uploaded_revision
+               AND id IN (SELECT draft_id FROM missing_copies)",
             [],
         )?;
         tx.execute(
-            "DELETE FROM entwurf_kopien WHERE id IN (SELECT kopie FROM fehlende)",
+            "DELETE FROM draft_copies WHERE id IN (SELECT copy_id FROM missing_copies)",
             [],
         )?;
         tx.commit()?;
@@ -739,15 +739,15 @@ impl Store {
     /// new attempts.
     pub fn clean_up_drafts(&self, before: i64) -> Result<usize> {
         self.connection()
-            .execute("UPDATE entwuerfe SET versuche = 0 WHERE versuche > 0", [])?;
+            .execute("UPDATE drafts SET attempts = 0 WHERE attempts > 0", [])?;
         self.connection().execute(
-            "UPDATE entwurf_kopien SET versuche = 0 WHERE versuche > 0",
+            "UPDATE draft_copies SET attempts = 0 WHERE attempts > 0",
             [],
         )?;
         Ok(self.connection().execute(
-            "DELETE FROM entwuerfe
-             WHERE zustand <> 'offen' AND geaendert_am < ?1
-               AND NOT EXISTS (SELECT 1 FROM entwurf_kopien k WHERE k.entwurf_id = entwuerfe.id)",
+            "DELETE FROM drafts
+             WHERE state <> 'offen' AND changed_at < ?1
+               AND NOT EXISTS (SELECT 1 FROM draft_copies k WHERE k.draft_id = drafts.id)",
             [before],
         )?)
     }
@@ -757,12 +757,12 @@ impl Store {
     /// are stored anew.
     pub(crate) fn forget_draft_copies(&self, account_id: &str) -> Result<()> {
         self.connection().execute(
-            "DELETE FROM entwurf_kopien
-             WHERE entwurf_id IN (SELECT id FROM entwuerfe WHERE konto_id = ?1)",
+            "DELETE FROM draft_copies
+             WHERE draft_id IN (SELECT id FROM drafts WHERE account_id = ?1)",
             [account_id],
         )?;
         self.connection().execute(
-            "UPDATE entwuerfe SET hochgeladen = 0, versuche = 0 WHERE konto_id = ?1",
+            "UPDATE drafts SET uploaded_revision = 0, attempts = 0 WHERE account_id = ?1",
             [account_id],
         )?;
         Ok(())
@@ -775,9 +775,9 @@ fn append_files(
     files: &[(String, DraftFileContent)],
 ) -> Result<()> {
     let mut statement = tx.prepare(
-        "INSERT INTO entwurf_dateien (id, entwurf_id, stelle, dateiname, medientyp, inhalt)
+        "INSERT INTO draft_files (id, draft_id, position, filename, media_type, content)
          VALUES (?1, ?2,
-                 (SELECT coalesce(max(stelle), 0) + 1 FROM entwurf_dateien WHERE entwurf_id = ?2),
+                 (SELECT coalesce(max(position), 0) + 1 FROM draft_files WHERE draft_id = ?2),
                  ?3, ?4, ?5)",
     )?;
     for (id, file) in files {
@@ -798,13 +798,13 @@ fn append_images(
     images: &[DraftImage],
 ) -> Result<()> {
     let mut statement = tx.prepare(
-        "INSERT INTO entwurf_dateien
-            (id, entwurf_id, stelle, dateiname, medientyp, inhalt, content_id)
+        "INSERT INTO draft_files
+            (id, draft_id, position, filename, media_type, content, content_id)
          SELECT ?1, ?2,
-                (SELECT coalesce(max(stelle), 0) + 1 FROM entwurf_dateien WHERE entwurf_id = ?2),
+                (SELECT coalesce(max(position), 0) + 1 FROM draft_files WHERE draft_id = ?2),
                 ?3, ?4, ?5, ?6
          WHERE NOT EXISTS (
-             SELECT 1 FROM entwurf_dateien WHERE entwurf_id = ?2 AND content_id = ?6)",
+             SELECT 1 FROM draft_files WHERE draft_id = ?2 AND content_id = ?6)",
     )?;
     for image in images {
         statement.execute(params![

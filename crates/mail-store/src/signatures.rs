@@ -1,6 +1,6 @@
 //! The HTML signature of an account and its images (`009_html_signatur.sql`).
 //!
-//! The plain-text signature still lives in `konten.signatur` and is read and
+//! The plain-text signature still lives in `accounts.signature` and is read and
 //! written via `signature` / `write_signature` (drafts.rs). This file holds
 //! which of the two applies, and everything about the HTML version.
 //!
@@ -36,7 +36,7 @@ impl Store {
         Ok(self
             .connection()
             .query_row(
-                "SELECT signatur_art, signatur, signatur_html FROM konten WHERE id = ?1",
+                "SELECT signature_kind, signature, signature_html FROM accounts WHERE id = ?1",
                 [account_id],
                 |row| {
                     Ok(SignatureRow {
@@ -55,7 +55,7 @@ impl Store {
         Ok(self
             .connection()
             .query_row(
-                "SELECT formatiert FROM konten WHERE id = ?1",
+                "SELECT formatted FROM accounts WHERE id = ?1",
                 [account_id],
                 |row| row.get(0),
             )
@@ -65,7 +65,7 @@ impl Store {
     /// `false` if the account does not exist.
     pub fn write_formatted(&self, account_id: &str, formatted: bool) -> Result<bool> {
         Ok(self.connection().execute(
-            "UPDATE konten SET formatiert = ?2 WHERE id = ?1",
+            "UPDATE accounts SET formatted = ?2 WHERE id = ?1",
             params![account_id, formatted],
         )? > 0)
     }
@@ -74,7 +74,7 @@ impl Store {
     /// not exist.
     pub fn write_signature_kind(&self, account_id: &str, kind: &str) -> Result<bool> {
         Ok(self.connection().execute(
-            "UPDATE konten SET signatur_art = ?2 WHERE id = ?1",
+            "UPDATE accounts SET signature_kind = ?2 WHERE id = ?1",
             params![account_id, kind],
         )? > 0)
     }
@@ -90,18 +90,18 @@ impl Store {
     ) -> Result<bool> {
         let tx = self.connection.transaction()?;
         let existing = tx.execute(
-            "UPDATE konten SET signatur_html = ?2, signatur_art = 'html' WHERE id = ?1",
+            "UPDATE accounts SET signature_html = ?2, signature_kind = 'html' WHERE id = ?1",
             params![account_id, html],
         )? > 0;
         if existing {
             tx.execute(
-                "DELETE FROM signatur_bilder WHERE konto_id = ?1",
+                "DELETE FROM signature_images WHERE account_id = ?1",
                 [account_id],
             )?;
             for (position, image) in images.iter().enumerate() {
                 tx.execute(
-                    "INSERT INTO signatur_bilder
-                        (konto_id, content_id, stelle, dateiname, medientyp, inhalt)
+                    "INSERT INTO signature_images
+                        (account_id, content_id, position, filename, media_type, content)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                     params![
                         account_id,
@@ -120,8 +120,8 @@ impl Store {
 
     pub fn signature_images(&self, account_id: &str) -> Result<Vec<SignatureImageRow>> {
         let mut query = self.connection().prepare(
-            "SELECT content_id, dateiname, medientyp, inhalt
-             FROM signatur_bilder WHERE konto_id = ?1 ORDER BY stelle",
+            "SELECT content_id, filename, media_type, content
+             FROM signature_images WHERE account_id = ?1 ORDER BY position",
         )?;
         Ok(query
             .query_map([account_id], |row| {
@@ -215,7 +215,7 @@ mod tests {
         assert!(s.delete_account("k1").expect("delete"));
         let remaining: i64 = s
             .connection()
-            .query_row("SELECT count(*) FROM signatur_bilder", [], |z| z.get(0))
+            .query_row("SELECT count(*) FROM signature_images", [], |z| z.get(0))
             .expect("count");
         assert_eq!(remaining, 0);
     }

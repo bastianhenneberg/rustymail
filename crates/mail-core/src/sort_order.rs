@@ -51,7 +51,7 @@ pub enum SortOrder {
 }
 
 impl SortOrder {
-    /// This is how it is stored in `ordner.sortierung`. Never rename.
+    /// This is how it is stored in `folders.sort_order`. Never rename.
     fn key(self) -> &'static str {
         match self {
             Self::NewestFirst => "neueste",

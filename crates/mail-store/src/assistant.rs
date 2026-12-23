@@ -29,8 +29,8 @@ impl Store {
         Ok(self
             .connection()
             .query_row(
-                "SELECT q.kennung, q.art, q.adresse, q.modell
-                 FROM assistent a JOIN assistent_quellen q ON q.kennung = a.gewaehlt
+                "SELECT q.id, q.kind, q.address, q.model
+                 FROM assistant a JOIN assistant_sources q ON q.id = a.selected
                  WHERE a.id = 1",
                 [],
                 source_row,
@@ -42,7 +42,7 @@ impl Store {
         Ok(self
             .connection()
             .query_row(
-                "SELECT kennung, art, adresse, modell FROM assistent_quellen WHERE kennung = ?1",
+                "SELECT id, kind, address, model FROM assistant_sources WHERE id = ?1",
                 params![id],
                 source_row,
             )
@@ -51,9 +51,9 @@ impl Store {
 
     pub fn save_assistant_source(&self, row: &SourceRow) -> Result<()> {
         self.connection().execute(
-            "INSERT INTO assistent_quellen (kennung, art, adresse, modell) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT (kennung) DO UPDATE SET
-                 art = excluded.art, adresse = excluded.adresse, modell = excluded.modell",
+            "INSERT INTO assistant_sources (id, kind, address, model) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (id) DO UPDATE SET
+                 kind = excluded.kind, address = excluded.address, model = excluded.model",
             params![row.id, row.kind, row.address, row.model],
         )?;
         Ok(())
@@ -62,8 +62,8 @@ impl Store {
     /// Selects a configured source; `None` switches off.
     pub fn select_assistant(&self, id: Option<&str>) -> Result<()> {
         self.connection().execute(
-            "INSERT INTO assistent (id, gewaehlt) VALUES (1, ?1)
-             ON CONFLICT (id) DO UPDATE SET gewaehlt = excluded.gewaehlt",
+            "INSERT INTO assistant (id, selected) VALUES (1, ?1)
+             ON CONFLICT (id) DO UPDATE SET selected = excluded.selected",
             params![id],
         )?;
         Ok(())
@@ -74,7 +74,7 @@ impl Store {
         Ok(self
             .connection()
             .query_row(
-                "SELECT seit FROM assistent_konten WHERE konto_id = ?1",
+                "SELECT since FROM assistant_accounts WHERE account_id = ?1",
                 params![account_id],
                 |row| row.get(0),
             )
@@ -84,8 +84,8 @@ impl Store {
     /// Grants consent. Consenting twice keeps the first timestamp.
     pub fn grant_assistant_consent(&self, account_id: &str, since_ms: i64) -> Result<()> {
         self.connection().execute(
-            "INSERT INTO assistent_konten (konto_id, seit) VALUES (?1, ?2)
-             ON CONFLICT (konto_id) DO NOTHING",
+            "INSERT INTO assistant_accounts (account_id, since) VALUES (?1, ?2)
+             ON CONFLICT (account_id) DO NOTHING",
             params![account_id, since_ms],
         )?;
         Ok(())
@@ -93,7 +93,7 @@ impl Store {
 
     pub fn revoke_assistant_consent(&self, account_id: &str) -> Result<()> {
         self.connection().execute(
-            "DELETE FROM assistent_konten WHERE konto_id = ?1",
+            "DELETE FROM assistant_accounts WHERE account_id = ?1",
             params![account_id],
         )?;
         Ok(())
@@ -102,7 +102,7 @@ impl Store {
     /// Revokes consent for all accounts (the destination of the mails changes).
     pub fn revoke_all_assistant_consents(&self) -> Result<()> {
         self.connection()
-            .execute("DELETE FROM assistent_konten", [])?;
+            .execute("DELETE FROM assistant_accounts", [])?;
         Ok(())
     }
 }
@@ -116,7 +116,7 @@ mod tests {
         store
             .connection()
             .execute(
-                "INSERT INTO konten (id, beschriftung, adresse, protokoll)
+                "INSERT INTO accounts (id, label, address, protocol)
                  VALUES ('k1', 'Ich', 'ich@beispiel.de', 'imap')",
                 [],
             )
@@ -179,7 +179,7 @@ mod tests {
         store.select_assistant(Some("or")).expect("select");
         store
             .connection()
-            .execute("DELETE FROM assistent_quellen WHERE kennung = 'or'", [])
+            .execute("DELETE FROM assistant_sources WHERE id = 'or'", [])
             .expect("gone");
         assert_eq!(store.selected_assistant().expect("read"), None);
     }
@@ -197,11 +197,11 @@ mod tests {
         store.grant_assistant_consent("k1", 3_000).expect("yes");
         store
             .connection()
-            .execute("DELETE FROM konten WHERE id = 'k1'", [])
+            .execute("DELETE FROM accounts WHERE id = 'k1'", [])
             .expect("account gone");
         let leftover: i64 = store
             .connection()
-            .query_row("SELECT count(*) FROM assistent_konten", [], |z| z.get(0))
+            .query_row("SELECT count(*) FROM assistant_accounts", [], |z| z.get(0))
             .expect("count");
         assert_eq!(leftover, 0);
         // No consent for an account that does not exist.

@@ -5,9 +5,10 @@
 //! UI ALWAYS reads from; sync writes into it. A UI that hangs directly on the
 //! network has no state it can show when the network is gone.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 mod accounts;
 mod assistant;
@@ -81,15 +82,129 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("014_nachholen", include_str!("schema/014_nachholen.sql")),
     ("015_anhang", include_str!("schema/015_anhang.sql")),
     ("016_assistent", include_str!("schema/016_assistent.sql")),
+    (ENGLISH_NAMES, include_str!("schema/017_english_names.sql")),
 ];
+
+/// The migration that renames every table, column, index and trigger. Before
+/// it runs on a database that already holds data, the store writes a backup.
+const ENGLISH_NAMES: &str = "017_english_names";
+
+/// The backup before [`ENGLISH_NAMES`], beside the database file.
+pub const BACKUP_SUFFIX: &str = ".vor-017";
+
+/// Set by a later start that found the migration done and the backup there.
+pub const MARKER_SUFFIX: &str = ".vor-017.geprueft";
+
+/// How long the backup stays after a later start has seen the migration done.
+/// Not a count of starts: the store is opened by every command, every test and
+/// maybe several times per process, and after minutes the backup would be gone.
+pub const KEEP_BACKUP: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
     #[error("SQLite: {0}")]
     Sqlite(#[from] rusqlite::Error),
+
+    /// A migration failed and was rolled back: the database is as before.
+    #[error(
+        "Die Datenbank ließ sich nicht auf Fassung {name} bringen und ist unverändert: {source}"
+    )]
+    Migration {
+        name: &'static str,
+        source: rusqlite::Error,
+    },
+
+    /// The backup before a migration could not be written. Nothing migrated.
+    #[error(
+        "Die Sicherung vor Fassung {name} ließ sich nicht schreiben, nichts geändert: {reason}"
+    )]
+    Backup { name: &'static str, reason: String },
 }
 
 pub type Result<T> = std::result::Result<T, StoreError>;
+
+/// Where the list of applied migrations lives: under its old name until 017
+/// has run, then under the new one.
+struct Ledger {
+    table: &'static str,
+    applied_at: &'static str,
+}
+
+impl Ledger {
+    const BEFORE_017: Self = Self {
+        table: "wanderungen",
+        applied_at: "gelaufen_am",
+    };
+    const SINCE_017: Self = Self {
+        table: "migrations",
+        applied_at: "applied_at",
+    };
+
+    fn find(connection: &Connection) -> rusqlite::Result<Option<Self>> {
+        let table: Option<String> = connection
+            .query_row(
+                "SELECT name FROM sqlite_master
+                 WHERE type = 'table' AND name IN ('migrations', 'wanderungen')
+                 ORDER BY name = 'migrations' DESC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(match table.as_deref() {
+            Some("migrations") => Some(Self::SINCE_017),
+            Some(_) => Some(Self::BEFORE_017),
+            None => None,
+        })
+    }
+}
+
+/// `<database><suffix>`, beside the database file.
+pub fn sibling(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// After 017: a later start sets the marker, and once the marker is older
+/// than [`KEEP_BACKUP`] the backup and the marker go. Errors are only logged:
+/// a backup left lying around harms nothing.
+fn tidy_backup(path: &Path, now: SystemTime) {
+    let backup = sibling(path, BACKUP_SUFFIX);
+    let marker = sibling(path, MARKER_SUFFIX);
+    if !backup.exists() {
+        if marker.exists()
+            && let Err(error) = std::fs::remove_file(&marker)
+        {
+            tracing::warn!(%error, "marker without backup not removed");
+        }
+        return;
+    }
+    let marked_at = std::fs::metadata(&marker).and_then(|meta| meta.modified());
+    match marked_at {
+        Err(_) => match std::fs::File::create(&marker) {
+            Ok(_) => tracing::info!(marker = %marker.display(), "migration seen done, backup kept"),
+            Err(error) => tracing::warn!(%error, "marker not written"),
+        },
+        Ok(marked_at) => {
+            // A marker from the future (clock set back) counts as new.
+            let old = now
+                .duration_since(marked_at)
+                .is_ok_and(|age| age >= KEEP_BACKUP);
+            if !old {
+                return;
+            }
+            match std::fs::remove_file(&backup) {
+                Ok(()) => {
+                    tracing::info!(backup = %backup.display(), "backup removed");
+                    if let Err(error) = std::fs::remove_file(&marker) {
+                        tracing::warn!(%error, "marker not removed");
+                    }
+                }
+                Err(error) => tracing::warn!(%error, "backup not removed"),
+            }
+        }
+    }
+}
 
 pub struct Store {
     connection: Connection,
@@ -101,16 +216,20 @@ impl Store {
     /// directory itself.
     pub fn open(path: &Path) -> Result<Self> {
         let connection = Connection::open(path)?;
-        Self::set_up(connection)
+        Self::set_up(connection, Some(path), MIGRATIONS)
     }
 
     /// In memory, for tests.
     pub fn in_memory() -> Result<Self> {
         let connection = Connection::open_in_memory()?;
-        Self::set_up(connection)
+        Self::set_up(connection, None, MIGRATIONS)
     }
 
-    fn set_up(connection: Connection) -> Result<Self> {
+    fn set_up(
+        connection: Connection,
+        path: Option<&Path>,
+        migrations: &[(&'static str, &str)],
+    ) -> Result<Self> {
         // WAL: reading does not block while sync writes. Without it the list
         // freezes as long as entries are written in the background.
         connection.pragma_update(None, "journal_mode", "WAL")?;
@@ -120,21 +239,36 @@ impl Store {
         connection.pragma_update(None, "foreign_keys", true)?;
 
         let mut store = Self { connection };
-        store.migrate()?;
+        let backup_written = store.migrate(path, migrations)?;
+        if let Some(path) = path
+            && !backup_written
+        {
+            tidy_backup(path, SystemTime::now());
+        }
         Ok(store)
     }
 
-    fn migrate(&mut self) -> Result<()> {
-        self.connection.execute_batch(
-            "CREATE TABLE IF NOT EXISTS wanderungen (
-                name        TEXT PRIMARY KEY,
-                gelaufen_am INTEGER NOT NULL
-            ) STRICT;",
+    /// Applies what is missing. Returns whether a backup was written.
+    fn migrate(
+        &mut self,
+        path: Option<&Path>,
+        migrations: &[(&'static str, &str)],
+    ) -> Result<bool> {
+        let ledger = self.ledger()?;
+        let applied_before: i64 = self.connection.query_row(
+            &format!("SELECT count(*) FROM {}", ledger.table),
+            [],
+            |row| row.get(0),
         )?;
+        let mut backup_written = false;
 
-        for (name, sql) in MIGRATIONS {
+        for &(name, sql) in migrations {
+            let ledger = self.ledger()?;
             let already: bool = self.connection.query_row(
-                "SELECT EXISTS (SELECT 1 FROM wanderungen WHERE name = ?1)",
+                &format!(
+                    "SELECT EXISTS (SELECT 1 FROM {} WHERE name = ?1)",
+                    ledger.table
+                ),
                 [name],
                 |row| row.get(0),
             )?;
@@ -142,19 +276,80 @@ impl Store {
                 continue;
             }
 
+            // A database that already holds data gets a copy before its names
+            // change. A new one has nothing to lose.
+            if name == ENGLISH_NAMES
+                && applied_before > 0
+                && let Some(path) = path
+            {
+                self.write_backup(path, name)?;
+                backup_written = true;
+            }
+
             // A migration has run completely or not at all. Without the
             // transaction an error in the middle of the file leaves half a
             // schema behind, and the next start takes it for finished.
+            let failed = |source| StoreError::Migration { name, source };
             let tx = self.connection.transaction()?;
-            tx.execute_batch(sql)?;
+            tx.execute_batch(sql).map_err(failed)?;
+            // 017 renames the ledger itself, so look again.
+            let ledger = Ledger::find(&tx)
+                .map_err(failed)?
+                .unwrap_or(Ledger::BEFORE_017);
             tx.execute(
-                "INSERT INTO wanderungen (name, gelaufen_am) VALUES (?1, unixepoch() * 1000)",
+                &format!(
+                    "INSERT INTO {} (name, {}) VALUES (?1, unixepoch() * 1000)",
+                    ledger.table, ledger.applied_at
+                ),
                 [name],
-            )?;
-            tx.commit()?;
+            )
+            .map_err(failed)?;
+            tx.commit().map_err(failed)?;
             tracing::info!(migration = name, "applied");
         }
 
+        Ok(backup_written)
+    }
+
+    /// The list of applied migrations. Created on a new database.
+    fn ledger(&self) -> Result<Ledger> {
+        if let Some(ledger) = Ledger::find(&self.connection)? {
+            return Ok(ledger);
+        }
+        // A new database starts with the list under its old name, like every
+        // device before 017; 017 renames it. So a new and a migrated device
+        // have the same schema.
+        self.connection.execute_batch(
+            "CREATE TABLE IF NOT EXISTS wanderungen (
+                name        TEXT PRIMARY KEY,
+                gelaufen_am INTEGER NOT NULL
+            ) STRICT;",
+        )?;
+        Ok(Ledger::BEFORE_017)
+    }
+
+    /// Writes `<database>.vor-017` with `VACUUM INTO`: a consistent copy of
+    /// the database including what is still in the WAL, which a file copy of
+    /// an open database would miss.
+    fn write_backup(&self, path: &Path, name: &'static str) -> Result<()> {
+        let failed = |reason: String| StoreError::Backup { name, reason };
+        let backup = sibling(path, BACKUP_SUFFIX);
+        // Left over from an attempt that did not get through 017: that one
+        // never migrated, so the database is still what it was then or newer.
+        for stale in [&backup, &sibling(path, MARKER_SUFFIX)] {
+            match std::fs::remove_file(stale) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(failed(format!("{}: {error}", stale.display()))),
+            }
+        }
+        let target = backup
+            .to_str()
+            .ok_or_else(|| failed(format!("{} ist kein UTF-8", backup.display())))?;
+        self.connection
+            .execute("VACUUM INTO ?1", [target])
+            .map_err(|error| failed(error.to_string()))?;
+        tracing::info!(backup = %backup.display(), "backup written before migration");
         Ok(())
     }
 
@@ -173,7 +368,7 @@ mod tests {
         let tables: i64 = store
             .connection()
             .query_row(
-                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'nachrichten'",
+                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'messages'",
                 [],
                 |z| z.get(0),
             )
@@ -184,7 +379,7 @@ mod tests {
         // breaks.
         let applied: i64 = store
             .connection()
-            .query_row("SELECT count(*) FROM wanderungen", [], |z| z.get(0))
+            .query_row("SELECT count(*) FROM migrations", [], |z| z.get(0))
             .expect("query");
         assert_eq!(applied, MIGRATIONS.len() as i64);
     }
@@ -214,7 +409,7 @@ mod tests {
             )
             .expect("existing data");
 
-        let store = Store::set_up(connection).expect("migrate");
+        let store = Store::set_up(connection, None, MIGRATIONS).expect("migrate");
         assert!(store.remote_content().expect("empty").is_empty());
         store.set_remote_content("b@x.de").expect("set");
         store.set_remote_content("a@x.de").expect("set");
@@ -249,7 +444,7 @@ mod tests {
             )
             .expect("existing data");
 
-        let store = Store::set_up(connection).expect("migrate");
+        let store = Store::set_up(connection, None, MIGRATIONS).expect("migrate");
         assert_eq!(store.sort_order("k1/INBOX").expect("read"), None);
         store
             .save_sort_order("k1/INBOX", "absender")
@@ -292,7 +487,7 @@ mod tests {
             )
             .expect("existing data");
 
-        let mut store = Store::set_up(connection).expect("migrate");
+        let mut store = Store::set_up(connection, None, MIGRATIONS).expect("migrate");
         let pending = |store: &Store, count, offset| -> Vec<String> {
             let pending = store
                 .without_attachment_check("o", count, offset)
@@ -313,12 +508,309 @@ mod tests {
         assert_eq!(shown, [false, true, false]);
     }
 
+    /// A temporary directory of its own per test.
+    fn temp_dir(name: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default();
+        let dir = std::env::temp_dir().join(format!("rm-r5-{name}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("directory");
+        dir
+    }
+
+    /// A device before R5: migrations 001–016 under the old ledger, with mail,
+    /// a search entry, a job in the queue and a chosen assistant. Built with
+    /// the old SQL on purpose.
+    fn device_before_017(path: &Path) {
+        let connection = Connection::open(path).expect("open");
+        connection
+            .pragma_update(None, "journal_mode", "WAL")
+            .expect("wal");
+        // Word for word what the code before R5 wrote, so that the stored
+        // schema is the one of a real device.
+        connection
+            .execute_batch(
+                "CREATE TABLE IF NOT EXISTS wanderungen (
+                name        TEXT PRIMARY KEY,
+                gelaufen_am INTEGER NOT NULL
+            ) STRICT;",
+            )
+            .expect("ledger");
+        let before_017 = MIGRATIONS
+            .iter()
+            .take_while(|(name, _)| *name != ENGLISH_NAMES);
+        for (name, sql) in before_017 {
+            connection.execute_batch(sql).expect(name);
+            connection
+                .execute("INSERT INTO wanderungen VALUES (?1, 7)", [name])
+                .expect(name);
+        }
+        connection
+            .execute_batch(
+                "INSERT INTO konten (id, beschriftung, adresse, protokoll)
+                   VALUES ('k', 'Ich', 'ich@beispiel.de', 'imap');
+                 INSERT INTO ordner (id, konto_id, pfad) VALUES ('k/INBOX', 'k', 'INBOX');
+                 INSERT INTO nachrichten
+                    (id, konto_id, ordner_id, server_kennung, thread_schluessel, betreff, gesendet_am)
+                 VALUES ('k/INBOX/1', 'k', 'k/INBOX', '1', 't1', 'Grüße', 1);
+                 INSERT INTO suchtext (nachricht_id, betreff, von) VALUES ('k/INBOX/1', 'grusse', 'eva');
+                 INSERT INTO ausstehend (konto_id, art, nutzlast_json, angelegt_am)
+                   VALUES ('k', 'Verschieben', '{\"Verschieben\":{}}', 2);
+                 INSERT INTO entwuerfe (id, konto_id, art, geaendert_am) VALUES ('d', 'k', 'neu', 3);
+                 INSERT INTO assistent_quellen (kennung, art) VALUES ('claude_abo', 'claude_abo');
+                 INSERT INTO assistent (id, gewaehlt) VALUES (1, 'claude_abo');",
+            )
+            .expect("existing data");
+    }
+
+    /// Every row of every table (shadow tables and `sqlite_sequence`
+    /// included), each value with its type, blobs as hex.
+    fn rows(connection: &Connection) -> Vec<String> {
+        let tables: Vec<String> = connection
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+            .expect("tables")
+            .query_map([], |row| row.get(0))
+            .expect("tables")
+            .collect::<rusqlite::Result<_>>()
+            .expect("tables");
+        let mut all = Vec::new();
+        for table in tables {
+            let mut query = connection
+                .prepare(&format!("SELECT * FROM \"{table}\""))
+                .expect(&table);
+            let columns = query.column_count();
+            let mut lines: Vec<String> = query
+                .query_map([], |row| {
+                    let values = (0..columns)
+                        .map(|i| match row.get_ref(i).expect("value") {
+                            rusqlite::types::ValueRef::Null => "NULL".to_owned(),
+                            rusqlite::types::ValueRef::Integer(v) => format!("i{v}"),
+                            rusqlite::types::ValueRef::Real(v) => format!("r{v}"),
+                            rusqlite::types::ValueRef::Text(v) => {
+                                format!("t{}", String::from_utf8_lossy(v))
+                            }
+                            rusqlite::types::ValueRef::Blob(v) => format!(
+                                "b{}",
+                                v.iter().map(|b| format!("{b:02x}")).collect::<String>()
+                            ),
+                        })
+                        .collect::<Vec<_>>();
+                    Ok(format!("{table}: {}", values.join(" | ")))
+                })
+                .expect(&table)
+                .collect::<rusqlite::Result<_>>()
+                .expect(&table);
+            lines.sort();
+            all.extend(lines);
+        }
+        all
+    }
+
+    /// The stored schema, line by line.
+    fn schema(connection: &Connection) -> Vec<String> {
+        connection
+            .prepare(
+                "SELECT type || ' ' || name || ' ' || tbl_name || ' ' || coalesce(sql, '')
+                 FROM sqlite_master ORDER BY type, name",
+            )
+            .expect("schema")
+            .query_map([], |row| row.get(0))
+            .expect("schema")
+            .collect::<rusqlite::Result<_>>()
+            .expect("schema")
+    }
+
+    fn rowids(connection: &Connection, table: &str, words: &str) -> Vec<i64> {
+        connection
+            .prepare(&format!(
+                "SELECT rowid FROM {table} WHERE {table} MATCH ?1 ORDER BY rowid"
+            ))
+            .expect("search")
+            .query_map([words], |row| row.get(0))
+            .expect("search")
+            .collect::<rusqlite::Result<_>>()
+            .expect("search")
+    }
+
+    /// A new device and a migrated one end with the same schema, and RENAME
+    /// rewrote the references (it would not with `legacy_alter_table`).
+    #[test]
+    fn a_new_and_a_migrated_device_have_the_same_schema() {
+        let dir = temp_dir("schema");
+        let path = dir.join("postfach.sqlite3");
+        device_before_017(&path);
+        let migrated = Store::open(&path).expect("migrate");
+        let new = Store::in_memory().expect("new");
+
+        let legacy: bool = migrated
+            .connection()
+            .query_row("PRAGMA legacy_alter_table", [], |row| row.get(0))
+            .expect("pragma");
+        assert!(!legacy, "RENAME would leave references to the old names");
+        assert_eq!(schema(migrated.connection()), schema(new.connection()));
+        let ledger: Vec<String> = migrated
+            .connection()
+            .prepare("SELECT name FROM migrations ORDER BY name")
+            .expect("ledger")
+            .query_map([], |row| row.get(0))
+            .expect("ledger")
+            .collect::<rusqlite::Result<_>>()
+            .expect("ledger");
+        let all: Vec<&str> = MIGRATIONS.iter().map(|(name, _)| *name).collect();
+        assert_eq!(ledger, all);
+        let sequence: String = migrated
+            .connection()
+            .query_row("SELECT name FROM sqlite_sequence", [], |row| row.get(0))
+            .expect("sequence");
+        assert_eq!(sequence, "queue");
+        assert_eq!(rowids(migrated.connection(), "search", "gru*"), [1]);
+        let check: String = migrated
+            .connection()
+            .query_row("PRAGMA foreign_key_check", [], |row| row.get(0))
+            .optional()
+            .expect("check")
+            .unwrap_or_else(|| "ok".to_owned());
+        assert_eq!(check, "ok");
+        drop(migrated);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An error in the middle of 017, after the search index is gone and half
+    /// the names are new: everything is as before, and the backup is there.
+    #[test]
+    fn an_error_in_migration_17_leaves_the_old_database() {
+        let dir = temp_dir("abort");
+        let path = dir.join("postfach.sqlite3");
+        device_before_017(&path);
+        let (schema_before, rows_before) = {
+            let connection = Connection::open(&path).expect("open");
+            (schema(&connection), rows(&connection))
+        };
+
+        let real = include_str!("schema/017_english_names.sql");
+        let middle = "ALTER TABLE drafts RENAME COLUMN konto_id TO account_id;";
+        assert_eq!(real.matches(middle).count(), 1);
+        let broken_sql = real.replace(
+            middle,
+            &format!("INSERT INTO gibt_es_nicht VALUES (1);\n{middle}"),
+        );
+        let mut broken: Vec<(&'static str, &str)> = MIGRATIONS.to_vec();
+        broken.last_mut().expect("017").1 = &broken_sql;
+
+        let connection = Connection::open(&path).expect("open");
+        let failure = Store::set_up(connection, Some(&path), &broken)
+            .err()
+            .expect("the broken migration must fail");
+        assert!(
+            matches!(
+                failure,
+                StoreError::Migration {
+                    name: ENGLISH_NAMES,
+                    ..
+                }
+            ),
+            "{failure:?}"
+        );
+        assert!(failure.to_string().contains("unverändert"), "{failure}");
+
+        let connection = Connection::open(&path).expect("open");
+        assert_eq!(schema(&connection), schema_before);
+        assert_eq!(rows(&connection), rows_before);
+        assert_eq!(rowids(&connection, "suche", "gru*"), [1]);
+        let backup = Connection::open(sibling(&path, BACKUP_SUFFIX)).expect("backup");
+        assert_eq!(rows(&backup), rows_before, "the backup holds the old data");
+        drop((connection, backup));
+
+        // The next start with the real migration gets through.
+        let store = Store::open(&path).expect("migrate");
+        assert!(store.account("k").expect("read").is_some());
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Start 1 writes the backup, start 2 sets the marker and changes nothing
+    /// else, the backup goes only once the marker is older than seven days.
+    #[test]
+    fn the_backup_stays_until_the_marker_is_seven_days_old() {
+        let dir = temp_dir("backup");
+        let path = dir.join("postfach.sqlite3");
+        let backup = sibling(&path, BACKUP_SUFFIX);
+        let marker = sibling(&path, MARKER_SUFFIX);
+        device_before_017(&path);
+        let rows_before = rows(&Connection::open(&path).expect("open"));
+
+        drop(Store::open(&path).expect("start 1"));
+        assert!(backup.exists(), "start 1 writes the backup");
+        assert!(!marker.exists(), "start 1 sets no marker");
+        assert_eq!(
+            rows(&Connection::open(&backup).expect("backup")),
+            rows_before
+        );
+        let backup_written = std::fs::metadata(&backup)
+            .and_then(|m| m.modified())
+            .expect("mtime");
+
+        let store = Store::open(&path).expect("start 2");
+        let applied: i64 = store
+            .connection()
+            .query_row("SELECT count(*) FROM migrations", [], |row| row.get(0))
+            .expect("ledger");
+        assert_eq!(applied, MIGRATIONS.len() as i64, "start 2 applies nothing");
+        drop(store);
+        assert!(marker.exists(), "start 2 sets the marker");
+        let written_again = std::fs::metadata(&backup)
+            .and_then(|m| m.modified())
+            .expect("mtime");
+        assert_eq!(
+            written_again, backup_written,
+            "start 2 does not write a backup"
+        );
+
+        // Many starts within the seven days: the backup stays.
+        for _ in 0..3 {
+            drop(Store::open(&path).expect("later start"));
+        }
+        assert!(backup.exists() && marker.exists());
+
+        // Six days: still there.
+        let file = std::fs::File::options()
+            .write(true)
+            .open(&marker)
+            .expect("marker");
+        file.set_modified(SystemTime::now() - Duration::from_secs(6 * 24 * 60 * 60))
+            .expect("mtime");
+        drop(Store::open(&path).expect("after six days"));
+        assert!(backup.exists() && marker.exists());
+
+        // Eight days: gone, both.
+        file.set_modified(SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60))
+            .expect("mtime");
+        drop(file);
+        drop(Store::open(&path).expect("after eight days"));
+        assert!(!backup.exists(), "the backup goes after seven days");
+        assert!(!marker.exists(), "the marker goes with it");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A new device has nothing to lose: no backup, no marker.
+    #[test]
+    fn a_new_device_gets_no_backup() {
+        let dir = temp_dir("new");
+        let path = dir.join("postfach.sqlite3");
+        drop(Store::open(&path).expect("new"));
+        drop(Store::open(&path).expect("again"));
+        assert!(!sibling(&path, BACKUP_SUFFIX).exists());
+        assert!(!sibling(&path, MARKER_SUFFIX).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn foreign_keys_are_enforced() {
         let store = Store::in_memory().expect("database");
         // Without foreign keys switched on this would go through.
         let failure = store.connection().execute(
-            "INSERT INTO ordner (id, konto_id, pfad) VALUES ('o1', 'gibtesnicht', 'INBOX')",
+            "INSERT INTO folders (id, account_id, path) VALUES ('o1', 'gibtesnicht', 'INBOX')",
             [],
         );
         assert!(failure.is_err(), "foreign keys are not enforced");

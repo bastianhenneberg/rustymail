@@ -428,8 +428,8 @@ mod tests {
         let mut command = store
             .connection()
             .prepare(
-                "SELECT server_kennung, gelesen, markiert FROM nachrichten
-                 WHERE ordner_id = ?1 ORDER BY CAST(server_kennung AS INTEGER)",
+                "SELECT server_id, seen, flagged FROM messages
+                 WHERE folder_id = ?1 ORDER BY CAST(server_id AS INTEGER)",
             )
             .expect("query");
         command
@@ -579,7 +579,7 @@ mod tests {
         let flags: String = store
             .connection()
             .query_row(
-                "SELECT flaggen FROM nachrichten WHERE id = 'k1/INBOX/2'",
+                "SELECT flags FROM messages WHERE id = 'k1/INBOX/2'",
                 [],
                 |z| z.get(0),
             )

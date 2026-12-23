@@ -462,7 +462,7 @@ async fn the_page_says_when_the_server_may_hold_older_mail() {
             .expect("store")
             .connection()
             .execute(
-                "UPDATE ordner SET server_anzahl = ?1 WHERE id = ?2",
+                "UPDATE folders SET server_count = ?1 WHERE id = ?2",
                 (at_server, INBOX),
             )
             .expect("count");
