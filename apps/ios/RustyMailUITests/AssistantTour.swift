@@ -54,8 +54,13 @@ final class AssistantTour: XCTestCase {
         app.buttons["zuAssistent"].tap()
         let consent = app.switches.matching(identifier: "einwilligung").firstMatch
         reveal(consent, app)
-        consent.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
-        sleep(1)
+        // Where the element ends and the knob sits differs with the width of the
+        // phone: tap from the right until it is on.
+        for x in [0.95, 0.88, 0.8, 0.5] where consent.value as? String != "1" {
+            consent.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)).tap()
+            sleep(1)
+        }
+        XCTAssertEqual(consent.value as? String, "1", "Die Einwilligung ist nicht an: \(consent.frame)")
         picture("einwilligung", app)
         back(app)
 
