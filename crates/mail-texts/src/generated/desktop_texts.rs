@@ -226,7 +226,7 @@ pub fn asking_ollama_models_in(language: Language) -> &'static str {
     }
 }
 
-/// Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“ oder „Antwort vorschlagen“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“.
+/// Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“, „Antwort vorschlagen“ oder „Ordner vorschlagen“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“.
 pub fn assistant_accounts_hint() -> &'static str {
     assistant_accounts_hint_in(crate::language())
 }
@@ -234,8 +234,8 @@ pub fn assistant_accounts_hint() -> &'static str {
 /// [`assistant_accounts_hint`] in a given language.
 pub fn assistant_accounts_hint_in(language: Language) -> &'static str {
     match language {
-        Language::German => "Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“ oder „Antwort vorschlagen“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“.",
-        Language::English => "Which accounts the assistant may work for. It reads a conversation only when you press “Summarize” or “Suggest reply”, and your own draft text only with “Proofread” and “Rephrase”.",
+        Language::German => "Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“, „Antwort vorschlagen“ oder „Ordner vorschlagen“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“.",
+        Language::English => "Which accounts the assistant may work for. It reads a conversation only when you press “Summarize”, “Suggest reply” or “Suggest folder”, and your own draft text only with “Proofread” and “Rephrase”.",
     }
 }
 
@@ -252,7 +252,7 @@ pub fn assistant_not_enabled_nothing_sent_in(language: Language) -> &'static str
     }
 }
 
-/// Fasst Gespräche zusammen, schlägt Antworten vor, prüft die Rechtschreibung und formuliert um. Alles nur auf Knopfdruck. Gilt für dieses Gerät; welche Konten er lesen darf, steht unten.
+/// Fasst Gespräche zusammen, schlägt Antworten und Ordner vor, prüft die Rechtschreibung und formuliert um. Alles nur auf Knopfdruck. Gilt für dieses Gerät; welche Konten er lesen darf, steht unten.
 pub fn assistant_page_hint() -> &'static str {
     assistant_page_hint_in(crate::language())
 }
@@ -260,8 +260,8 @@ pub fn assistant_page_hint() -> &'static str {
 /// [`assistant_page_hint`] in a given language.
 pub fn assistant_page_hint_in(language: Language) -> &'static str {
     match language {
-        Language::German => "Fasst Gespräche zusammen, schlägt Antworten vor, prüft die Rechtschreibung und formuliert um. Alles nur auf Knopfdruck. Gilt für dieses Gerät; welche Konten er lesen darf, steht unten.",
-        Language::English => "Summarizes conversations, suggests replies, proofreads and rephrases. All only at the press of a button. Applies to this device; which accounts it may read is below.",
+        Language::German => "Fasst Gespräche zusammen, schlägt Antworten und Ordner vor, prüft die Rechtschreibung und formuliert um. Alles nur auf Knopfdruck. Gilt für dieses Gerät; welche Konten er lesen darf, steht unten.",
+        Language::English => "Summarizes conversations, suggests replies and folders, proofreads and rephrases. All only at the press of a button. Applies to this device; which accounts it may read is below.",
     }
 }
 

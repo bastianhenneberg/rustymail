@@ -1414,8 +1414,8 @@ de = "leer: Standardmodell von claude"
 en = "empty: claude's default model"
 
 [assistant_page_hint]
-de = "Fasst Gespräche zusammen, schlägt Antworten vor, prüft die Rechtschreibung und formuliert um. Alles nur auf Knopfdruck. Gilt für dieses Gerät; welche Konten er lesen darf, steht unten."
-en = "Summarizes conversations, suggests replies, proofreads and rephrases. All only at the press of a button. Applies to this device; which accounts it may read is below."
+de = "Fasst Gespräche zusammen, schlägt Antworten und Ordner vor, prüft die Rechtschreibung und formuliert um. Alles nur auf Knopfdruck. Gilt für dieses Gerät; welche Konten er lesen darf, steht unten."
+en = "Summarizes conversations, suggests replies and folders, proofreads and rephrases. All only at the press of a button. Applies to this device; which accounts it may read is below."
 
 [claude_api_key_hint]
 de = "Mit deinem eigenen API-Schlüssel von Anthropic (console.anthropic.com). Er liegt im Schlüsselbund des Systems, nicht in der Datenbank, und wird hier nie wieder angezeigt."
@@ -1494,8 +1494,8 @@ de = "Gespeichert wird, sobald ein Modell gewählt ist. Bis dahin gilt die bishe
 en = "It is saved as soon as a model is chosen. Until then the previous source applies."
 
 [assistant_accounts_hint]
-de = "Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“ oder „Antwort vorschlagen“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“."
-en = "Which accounts the assistant may work for. It reads a conversation only when you press “Summarize” or “Suggest reply”, and your own draft text only with “Proofread” and “Rephrase”."
+de = "Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“, „Antwort vorschlagen“ oder „Ordner vorschlagen“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“."
+en = "Which accounts the assistant may work for. It reads a conversation only when you press “Summarize”, “Suggest reply” or “Suggest folder”, and your own draft text only with “Proofread” and “Rephrase”."
 
 [target_switched_on_at]
 de = "{target} Eingeschaltet am {when}."

@@ -4857,9 +4857,7 @@ impl Mailbox {
                         }
                     })),
             )
-            .children(self.summarize_button(cx))
-            .children(self.suggest_reply_button(cx))
-            .children(self.suggest_folder_button(cx))
+            .children(self.assistant_buttons(cx))
             .child(div().flex_1())
             .child(
                 tool("schliessen", Symbol::X, mail_texts::close())

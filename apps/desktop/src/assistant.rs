@@ -20,6 +20,7 @@
 use std::collections::HashMap;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
@@ -130,6 +131,11 @@ impl Card {
     }
 }
 
+/// From this width of the reading view on, the toolbar has room for the three
+/// buttons with their names, in German, next to "Allen antworten". Below it
+/// they would push each other and "Schließen" out of the window.
+const BUTTONS_FIT: f32 = 800.0;
+
 /// The message a suggested reply answers: the last one that is not from the
 /// account itself. The instructions to the model say the same
 /// (`prompts/reply.txt`); taking the last expanded message instead, as the
@@ -213,6 +219,89 @@ impl Mailbox {
     fn summary_key(&self) -> Option<(String, String)> {
         let (folder, thread) = self.current_thread()?;
         Some((account_of(&folder).to_owned(), thread))
+    }
+
+    /// What the assistant offers in the conversation's bar: three buttons, or
+    /// where they do not fit one menu with the same three.
+    pub(crate) fn assistant_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let widths = self.widths();
+        if self.window_width - widths.sidebar - widths.list < BUTTONS_FIT {
+            return self
+                .assistant_menu(cx)
+                .map(IntoElement::into_any_element)
+                .into_iter()
+                .collect();
+        }
+        [
+            self.summarize_button(cx),
+            self.suggest_reply_button(cx),
+            self.suggest_folder_button(cx),
+        ]
+        .into_iter()
+        .flatten()
+        .map(IntoElement::into_any_element)
+        .collect()
+    }
+
+    fn assistant_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if self.assistant.source == AssistantSource::Off || self.messages.is_empty() {
+            return None;
+        }
+        let key = self.summary_key()?;
+        let running = |display: Option<&Display>| matches!(display, Some(Display::Running { .. }));
+        let summary = running(self.summaries.per.get(&key));
+        let reply = running(self.reply_suggestions.per.get(&key).map(|entry| &entry.0));
+        let folder = running(
+            self.folder_suggestions
+                .per
+                .get(&key)
+                .map(|entry| &entry.display),
+        );
+        let answerable = message_to_answer(&self.messages).is_some();
+        type Action = fn(&mut Mailbox, &mut Window, &mut Context<Mailbox>);
+        let entries: [(&str, Symbol, bool, Action); 3] = [
+            (
+                mail_texts::summarize(),
+                Symbol::Sparkles,
+                summary,
+                Self::summarize,
+            ),
+            (
+                mail_texts::suggest_reply(),
+                Symbol::Reply,
+                reply || !answerable,
+                Self::suggest_reply,
+            ),
+            (
+                mail_texts::suggest_folder(),
+                Symbol::Folder,
+                folder,
+                Self::suggest_folder,
+            ),
+        ];
+        let mailbox = cx.entity().downgrade();
+        Some(
+            Button::new("assistent-menue") // i18n: keep — element id
+                .ghost()
+                .small()
+                .icon(Symbol::Sparkles)
+                .tooltip(mail_texts::assistant())
+                .loading(summary || reply || folder)
+                .dropdown_menu(move |mut menu, _window, _cx| {
+                    for (name, symbol, disabled, action) in entries {
+                        let mailbox = mailbox.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(name)
+                                .icon(symbol)
+                                .disabled(disabled)
+                                .on_click(move |_, window, cx| {
+                                    mailbox.update(cx, |this, cx| action(this, window, cx)).ok();
+                                }),
+                        );
+                    }
+                    menu
+                }),
+        )
     }
 
     /// The button in the conversation's bar. Only when a source is chosen;
@@ -664,7 +753,15 @@ impl Mailbox {
                                 .max_w_full()
                                 .icon(Symbol::Folder)
                                 .tooltip(label.clone())
-                                .child(div().min_w_0().truncate().child(label))
+                                // Its own line height: the button's is the font size, and
+                                // `truncate` would cut off a "g" at the bottom.
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .line_height(relative(1.5))
+                                        .child(label),
+                                )
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.move_to_suggested_folder(window, cx)
                                 })),
