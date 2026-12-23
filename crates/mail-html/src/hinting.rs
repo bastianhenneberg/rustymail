@@ -1,20 +1,20 @@
-//! Glyphen hinten wie Thunderbird mit `hintslight` (#11545).
+//! Hint glyphs like Thunderbird with `hintslight` (#11545).
 //!
-//! Blitz zeichnet über glifo, und glifo hintet mit skrifa im Modus
-//! `Engine::AutoFallback`: Hat eine TrueType-Schrift eigene Instruktionen
-//! (`fpgm`, `prep`, Glyphen-Bytecode), nimmt skrifa diesen Bytecode. FreeType
-//! dagegen nimmt bei `hintslight` — der Vorgabe von fontconfig, auch auf
-//! Omarchy — den Autohinter. Bei Liberation Sans (Ersatz für Arial, Calibri,
-//! Aptos) macht das den sichtbaren Unterschied: In 10 pt ist ein „P“ mit
-//! Bytecode 10 Punkte hoch, mit dem Autohinter 9 wie in Thunderbird. Die
-//! Schrift wirkt in RustyMail sonst höher und fetter, als wäre es eine andere.
+//! Blitz paints via glifo, and glifo hints with skrifa in mode
+//! `Engine::AutoFallback`: if a TrueType font has its own instructions
+//! (`fpgm`, `prep`, glyph bytecode), skrifa uses that bytecode. FreeType,
+//! by contrast, uses the autohinter with `hintslight` — the fontconfig default,
+//! on Omarchy too. With Liberation Sans (substitute for Arial, Calibri,
+//! Aptos) that makes the visible difference: at 10 pt a "P" is 10 pixels tall
+//! with bytecode, 9 with the autohinter, as in Thunderbird. Otherwise the
+//! font looks taller and bolder in RustyMail, as if it were a different one.
 //!
-//! glifo lässt den Modus nicht einstellen. Deshalb bekommt es eine Kopie der
-//! Schrift, in der die Instruktionen als leer ausgewiesen sind; skrifa wählt
-//! dann selbst den Autohinter. Formung und Laufweiten (parley) sehen weiter
-//! die unveränderte Datei — nur das Rastern ändert sich. Schriften, die ohne
-//! ihren Bytecode falsch aussähen (skrifa: `require_interpreter`, bei
-//! FreeType „tricky“), behalten ihn.
+//! glifo does not let us set the mode. So it gets a copy of the
+//! font in which the instructions are declared empty; skrifa then picks
+//! the autohinter itself. Shaping and advances (parley) still see the
+//! unchanged file — only rasterising changes. Fonts that would look wrong
+//! without their bytecode (skrifa: `require_interpreter`, in
+//! FreeType "tricky") keep it.
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -27,9 +27,9 @@ use kurbo::{Affine, Shape, Stroke, Vec2};
 use peniko::{BlendMode, Blob, Color, Fill, FontData, StyleRef};
 use skrifa::MetadataProvider;
 
-/// Die Schriften, wie sie gezeichnet werden — je Datei und Index einmal
-/// angelegt. Dieselbe Kopie behält ihre Kennung, so findet glifo seine
-/// zwischengespeicherten Glyphen wieder.
+/// The fonts as they are painted — created once per file and index.
+/// The same copy keeps its id, so glifo finds its
+/// cached glyphs again.
 static FOR_PAINTING: LazyLock<Mutex<HashMap<(u64, u32), FontData>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -48,11 +48,11 @@ fn for_painting(font: &FontData) -> FontData {
         .clone()
 }
 
-/// Die Schriftdatei mit leeren `fpgm`/`prep` und `maxSizeOfInstructions`
-/// 0 — genau das, woran skrifa (wie FreeType) entscheidet, ob es den
-/// Bytecode nimmt. Die Tabellen bleiben an ihrem Platz und in ihrer
-/// Reihenfolge; nur Längen werden genullt. `None`, wenn es nichts zu tun gibt
-/// oder die Schrift ihren Bytecode braucht.
+/// The font file with empty `fpgm`/`prep` and `maxSizeOfInstructions`
+/// 0 — exactly what skrifa (like FreeType) uses to decide whether it takes
+/// the bytecode. The tables stay in their place and in their
+/// order; only lengths are zeroed. `None` if there is nothing to do
+/// or the font needs its bytecode.
 pub(crate) fn without_bytecode(data: &[u8], index: u32) -> Option<Vec<u8>> {
     let font = skrifa::FontRef::from_index(data, index).ok()?;
     let outlines = font.outline_glyphs();
@@ -76,7 +76,7 @@ pub(crate) fn without_bytecode(data: &[u8], index: u32) -> Option<Vec<u8>> {
         match data.get(record..record + 4)? {
             b"fpgm" | b"prep" => new.get_mut(record + 12..record + 16)?.fill(0),
             b"maxp" => {
-                // maxp 1.0: maxSizeOfInstructions an Stelle 26.
+                // maxp 1.0: maxSizeOfInstructions at offset 26.
                 let pos = u32_at(record + 8)? + 26;
                 if u32_at(record + 12)? >= 28 {
                     new.get_mut(pos..pos + 2)?.fill(0);
@@ -88,8 +88,8 @@ pub(crate) fn without_bytecode(data: &[u8], index: u32) -> Option<Vec<u8>> {
     Some(new)
 }
 
-/// Eine Zeichenfläche, die alles an die eigentliche weitergibt — Glyphen
-/// mit der Schrift aus [`zum_zeichnen`].
+/// A paint surface that passes everything on to the real one — glyphs
+/// with the font from [`for_painting`].
 pub(crate) struct LikeFreetype<'s, S> {
     inner: &'s mut S,
 }
@@ -239,8 +239,8 @@ impl<S: PaintScene> PaintScene for LikeFreetype<'_, S> {
     }
 
     fn append_scene(&mut self, scene: anyrender::Scene, scene_transform: Affine) {
-        // Über die eigene Fläche abspielen, damit auch Glyphen aus
-        // aufgezeichneten Szenen umgestellt werden.
+        // Replay through our own surface, so that glyphs from
+        // recorded scenes are switched over too.
         scene.replay(self, scene_transform);
     }
 }
@@ -250,8 +250,8 @@ mod tests {
     use super::*;
     use skrifa::raw::TableProvider;
 
-    /// Liberation Sans (Ersatz für Arial) hat Bytecode — die Kopie nicht
-    /// mehr, sonst ist alles gleich: skrifa nimmt dann den Autohinter.
+    /// Liberation Sans (substitute for Arial) has bytecode — the copy no
+    /// longer does, otherwise everything is the same: skrifa then picks the autohinter.
     #[test]
     fn copy_without_bytecode_picks_the_autohinter() {
         let Some((data, index)) = crate::line_height::file_for("Arial") else {
@@ -260,9 +260,9 @@ mod tests {
         let original = skrifa::FontRef::from_index(&data, index).unwrap();
         assert!(
             original.outline_glyphs().prefer_interpreter(),
-            "Probe braucht eine Schrift mit Bytecode"
+            "probe needs a font with bytecode"
         );
-        let stripped_data = without_bytecode(&data, index).expect("Kopie");
+        let stripped_data = without_bytecode(&data, index).expect("copy");
         let stripped = skrifa::FontRef::from_index(&stripped_data, index).unwrap();
         assert!(!stripped.outline_glyphs().prefer_interpreter());
         assert_eq!(stripped_data.len(), data.len());

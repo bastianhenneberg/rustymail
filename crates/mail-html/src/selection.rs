@@ -1,41 +1,41 @@
-//! Text markieren in der Originalansicht.
+//! Selecting text in the original view.
 //!
-//! Blitz führt die Auswahl selbst (Anker und Fokus je Textblock) und zeichnet
-//! sie beim Rastern mit. Hier kommt dazu, was Blitz für gewöhnlichen Text
-//! nicht kennt: Doppelklick markiert ein Wort, Dreifachklick einen Absatz.
-//! Ausserdem, welcher senkrechte Bereich sich durch eine Auswahl geändert hat
-//! — nur die Kacheln dort werden neu gerastert.
+//! Blitz keeps the selection itself (anchor and focus per text block) and paints
+//! it while rasterising. Added here is what Blitz does not know for ordinary
+//! text: a double click selects a word, a triple click a paragraph.
+//! Also, which vertical range a selection has changed
+//! — only the tiles there are rasterised again.
 
 use std::ops::Range;
 
 use blitz_dom::{BaseDocument, NodeId};
 
-/// Was an einer Stelle der Darstellung liegt — für den Mauszeiger und die
-/// Anzeige des Linkziels beim Überfahren.
+/// What lies at a point of the rendering — for the mouse pointer and for
+/// showing the link target on hover.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HitTarget {
     pub link: Option<Link>,
-    /// Markierbarer Text.
+    /// Selectable text.
     pub text: bool,
 }
 
-/// Ein Verweis: wohin er führt und was er als Text zeigt. Beides zusammen,
-/// weil genau der Unterschied zwischen beiden eine Phishing-Mail verrät.
+/// A link: where it leads and what it shows as text. Both together,
+/// because exactly the difference between them gives away a phishing mail.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
     pub target: String,
     pub text: String,
 }
 
-/// Ein Schritt des Markierens mit der Maus.
+/// One step of selecting with the mouse.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SelectionStep {
-    /// Maustaste gedrückt. `klicks`: 1 setzt den Anfang, 2 markiert das
-    /// Wort, 3 den Absatz.
+    /// Mouse button pressed. `clicks`: 1 sets the start, 2 selects the
+    /// word, 3 the paragraph.
     Start { x: f32, y: f32, clicks: u8 },
-    /// Maus mit gedrückter Taste bewegt.
+    /// Mouse moved with the button held.
     Extend { x: f32, y: f32 },
-    /// Auswahl aufheben.
+    /// Clear the selection.
     Clear,
 }
 
@@ -71,7 +71,7 @@ pub(crate) fn link_at(document: &BaseDocument, x: f32, y: f32) -> Option<Link> {
     None
 }
 
-/// Führt einen Schritt aus. Gibt zurück, ob sich etwas geändert haben kann.
+/// Performs a step. Returns whether anything may have changed.
 pub(crate) fn step(document: &mut BaseDocument, step: SelectionStep) -> bool {
     match step {
         SelectionStep::Start { x, y, clicks } => {
@@ -99,8 +99,8 @@ pub(crate) fn step(document: &mut BaseDocument, step: SelectionStep) -> bool {
     }
 }
 
-/// Der markierte Text. Absätze stehen auf eigenen Zeilen — Blitz selbst
-/// hängt sie mit Leerzeichen aneinander.
+/// The selected text. Paragraphs are on lines of their own — Blitz itself
+/// joins them with spaces.
 pub(crate) fn text(document: &BaseDocument) -> Option<String> {
     let mut result: Vec<String> = Vec::new();
     for (block, start, end) in document.get_text_selection_ranges() {
@@ -126,8 +126,8 @@ pub(crate) fn text(document: &BaseDocument) -> Option<String> {
     (!result.is_empty()).then(|| result.join("\n"))
 }
 
-/// Der senkrechte Bereich (logische Punkte), über den sich die Auswahl
-/// erstreckt — oder nichts, wenn keine besteht.
+/// The vertical range (logical points) the selection spans
+/// — or nothing if there is none.
 pub(crate) fn extent(document: &BaseDocument) -> Option<(f32, f32)> {
     let mut top = f32::INFINITY;
     let mut bottom = f32::NEG_INFINITY;
@@ -151,16 +151,16 @@ fn block_text(document: &BaseDocument, block: NodeId) -> Option<&str> {
         .map(|layout| layout.text.as_str())
 }
 
-/// Das Wort um eine Stelle (Byte-Versatz). Ein Wort sind Buchstaben, Ziffern
-/// und `_`; steht dort etwas anderes, ist es dieses eine Zeichen.
+/// The word around a position (byte offset). A word is letters, digits
+/// and `_`; if something else is there, it is that one character.
 pub(crate) fn word_around(text: &str, pos: usize) -> Range<usize> {
     let mut pos = pos.min(text.len());
     while !text.is_char_boundary(pos) {
         pos -= 1;
     }
     let is_word_char = |character: char| character.is_alphanumeric() || character == '_';
-    // Am Ende eines Wortes geklickt (hinter dem letzten Buchstaben): das
-    // Wort davor.
+    // Clicked at the end of a word (after the last letter): the
+    // word before it.
     let before = text[..pos].chars().next_back();
     let at = text[pos..].chars().next();
     let in_word = at.is_some_and(is_word_char) || before.is_some_and(is_word_char);
@@ -196,14 +196,14 @@ mod tests {
         let word = |pos| &text[word_around(text, pos)];
         assert_eq!(word(0), "Grüße");
         assert_eq!(word(3), "Grüße");
-        // Hinter dem letzten Buchstaben: noch das Wort.
+        // After the last letter: still the word.
         assert_eq!(word("Grüße".len()), "Grüße");
         assert_eq!(word(text.find("Bär").unwrap() + 2), "Bärbel");
         assert_eq!(word(text.find("bis").unwrap()), "bis_bald");
         assert_eq!(word(text.find(',').unwrap() + 1), " ");
         assert_eq!(word(text.len()), "!");
         assert_eq!(word_around("", 0), 0..0);
-        // Mitten in einem Mehrbyte-Zeichen: nicht abstürzen.
+        // In the middle of a multi-byte character: do not crash.
         assert_eq!(word(3), word(2));
     }
 }

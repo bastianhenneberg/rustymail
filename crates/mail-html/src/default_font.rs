@@ -1,54 +1,54 @@
-//! Die Vorgabeschrift wie in Thunderbird: serifenlos.
+//! The default font as in Thunderbird: sans-serif.
 //!
-//! Nennt eine Mail keine Schrift, oder nur Schriften, die es nicht gibt,
-//! nimmt ein Browser seine Vorgabeschrift. In Firefox ist das `serif`,
-//! Thunderbird stellt sie auf allen Systemen auf `sans-serif`
-//! (`font.default` in `all-thunderbird.js`: „Serif fonts look dated“).
-//! Blitz nimmt in beiden Fällen `serif` — den Anfangswert von `font-family`
-//! und die Gattung, die es jeder Liste ohne Gattung anhängt.
+//! If a mail names no font, or only fonts that do not exist, a browser
+//! uses its default font. In Firefox that is `serif`; Thunderbird sets it
+//! to `sans-serif` on every system
+//! (`font.default` in `all-thunderbird.js`: "Serif fonts look dated").
+//! Blitz uses `serif` in both cases — the initial value of `font-family`
+//! and the generic family it appends to every list without one.
 //!
-//! So stand das Zitat einer Outlook-Antwort in Times da (#11585): Der
-//! zitierte Teil nennt keine Schrift; Thunderbird zeigte ihn serifenlos.
+//! That is how the quote of an Outlook reply ended up in Times (#11585): the
+//! quoted part names no font; Thunderbird showed it sans-serif.
 //!
-//! Umgesetzt ohne Eingriff in Blitz, in zwei Schritten:
-//! 1. Ein UA-Blatt setzt `font-family: sans-serif` auf das Wurzelelement.
-//!    Was die Mail selbst sagt, gilt weiter — auch ein ausdrückliches `serif`.
-//! 2. Nach dem Stil-Lauf bekommt jedes Element, dessen Liste keine Gattung
-//!    nennt, dieselbe Liste mit `sans-serif` dahinter ins Stilattribut.
-//!    Gibt es eine der genannten Schriften, ändert das nichts.
+//! Done without touching Blitz, in two steps:
+//! 1. A UA sheet sets `font-family: sans-serif` on the root element.
+//!    What the mail itself says still applies — including an explicit `serif`.
+//! 2. After the style pass, every element whose list names no generic family
+//!    gets the same list with `sans-serif` appended in its style attribute.
+//!    If one of the named fonts exists, this changes nothing.
 //!
-//! Gattung und Schrift sind wählbar ([`Vorgabeschrift`], #11585): Wer es
-//! wie Firefox will, stellt „Mit Serifen“ ein.
+//! Generic family and font are selectable ([`DefaultFont`], #11585): whoever
+//! wants it like Firefox picks "With serifs".
 
 use blitz_dom::{BaseDocument, NodeId, UserAgentStylesheet};
 use style::values::computed::font::SingleFontFamily;
 
 use crate::{attr_name, style_with};
 
-/// Die Gattung der Vorgabeschrift.
+/// The generic family of the default font.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum GenericFamily {
-    /// Wie Thunderbird (`font.default`).
+    /// Like Thunderbird (`font.default`).
     #[default]
     SansSerif,
-    /// Wie Firefox und Blitz von sich aus.
+    /// Like Firefox and Blitz on their own.
     Serif,
 }
 
-/// Die Schrift für Mails, die keine nennen — die Wahl aus den Einstellungen,
-/// wie in Thunderbird unter „Schriften“: eine Gattung, auf Wunsch eine
-/// bestimmte Schrift. Ohne Schrift gilt, was das System für die Gattung
-/// meldet (fontconfig).
+/// The font for mails that name none — the choice from the settings,
+/// as in Thunderbird under "Fonts": a generic family, optionally a
+/// specific font. Without a font, whatever the system reports for the
+/// generic family applies (fontconfig).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct DefaultFont {
     pub generic_family: GenericFamily,
-    /// Familienname einer installierten Schrift ([`crate::installierte_schriften`]).
-    /// Fehlt sie, gilt die Gattung.
+    /// Family name of an installed font ([`crate::installed_fonts`]).
+    /// If it is missing, the generic family applies.
     pub font: Option<String>,
 }
 
 impl DefaultFont {
-    /// Die Liste als CSS, etwa `"Inter", sans-serif`.
+    /// The list as CSS, e.g. `"Inter", sans-serif`.
     fn css_list(&self) -> String {
         let generic_family = match self.generic_family {
             GenericFamily::SansSerif => "sans-serif",
@@ -61,14 +61,14 @@ impl DefaultFont {
     }
 }
 
-/// Schritt 1: die Vorgabeschrift für Elemente, die keine Schrift erben.
+/// Step 1: the default font for elements that inherit no font.
 pub(crate) fn sheet(preset: &DefaultFont) -> UserAgentStylesheet {
     UserAgentStylesheet::parse(&format!("html {{ font-family: {}; }}", preset.css_list()))
 }
 
-/// Schritt 2: Listen ohne Gattung enden auf die Vorgabeschrift. Braucht
-/// die Stile, kein Layout. Gibt zurück, ob sich etwas geändert hat — dann
-/// müssen die Stile neu berechnet werden.
+/// Step 2: lists without a generic family end with the default font. Needs
+/// the styles, no layout. Returns whether anything changed — then the
+/// styles have to be recomputed.
 pub(crate) fn fill_in_generic_family(document: &mut BaseDocument, preset: &DefaultFont) -> bool {
     let preset = preset.css_list();
     let mut node_styles: Vec<(NodeId, String)> = Vec::new();
@@ -93,9 +93,9 @@ pub(crate) fn fill_in_generic_family(document: &mut BaseDocument, preset: &Defau
                 SingleFontFamily::Generic(_) => None,
             })
             .collect();
-        // `!important`: Sagt ein Blatt der Mail die Schrift mit
-        // `!important`, schlägt nur ein ebenso wichtiges Stilattribut es.
-        // Die Liste ist dieselbe, nur mit der Vorgabe am Ende.
+        // `!important`: if a sheet of the mail sets the font with
+        // `!important`, only an equally important style attribute beats it.
+        // The list is the same, only with the default at the end.
         let extra_style = format!("font-family: {}, {preset} !important", names.join(", "));
         node_styles.push((node, style_with(document, node, &extra_style)));
     }
@@ -110,8 +110,8 @@ pub(crate) fn fill_in_generic_family(document: &mut BaseDocument, preset: &Defau
     true
 }
 
-/// Ein Schriftname als CSS-Zeichenkette: Gattungsnamen in Anführungszeichen
-/// sind Namen, keine Gattung („sans-serif“ in `Calibri, "sans-serif"`).
+/// A font name as a CSS string: generic family names in quotes
+/// are names, not a generic family ("sans-serif" in `Calibri, "sans-serif"`).
 fn css_string(name: &str) -> String {
     let mut out = String::with_capacity(name.len() + 2);
     out.push('"');
@@ -121,7 +121,7 @@ fn css_string(name: &str) -> String {
                 out.push('\\');
                 out.push(character);
             }
-            // Zeilenumbrüche und Steuerzeichen als Hex-Escape (CSS Syntax 3).
+            // Line breaks and control characters as hex escapes (CSS Syntax 3).
             c if c.is_control() => out.push_str(&format!("\\{:x} ", u32::from(c))),
             c => out.push(c),
         }

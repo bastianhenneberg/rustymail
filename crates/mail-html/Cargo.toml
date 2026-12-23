@@ -8,14 +8,14 @@ rust-version = "1.96"
 [dependencies]
 blitz-dom = { version = "=0.3.0-beta.7", default-features = false, features = ["system-fonts", "svg", "woff", "floats"] }
 blitz-html = { version = "=0.3.0-beta.7", default-features = false }
-# Dieselbe Fassung, die blitz-html mitbringt: Wir rufen den HTML-Zerleger
-# selbst auf, weil blitz-html XHTML-Mails sonst als XML zerlegt.
+# The same version blitz-html brings along: we call the HTML parser
+# ourselves, because blitz-html would otherwise parse XHTML mails as XML.
 html5ever.workspace = true
-# Dieselbe Fassung, die Blitz mitbringt; nur für die Schriftsammlung
-# (Ersatz für Arial, Helvetica & Co., siehe `ersatzschriften`).
+# The same version Blitz brings along; only for the font collection
+# (substitutes for Arial, Helvetica & co., see `fallback_fonts`).
 parley = { version = "0.14", default-features = false }
-# Dieselbe Fassung, die Blitz mitbringt; nur zum Lesen der Schrifttabellen
-# `head`, `hhea` und `OS/2` für die Zeilenhöhe wie in Thunderbird.
+# The same version Blitz brings along; only for reading the font tables
+# `head`, `hhea` and `OS/2` for the line height as in Thunderbird.
 skrifa = { version = "0.50", default-features = false, features = ["std"] }
 blitz-paint = { version = "=0.3.0-beta.7", default-features = false, features = ["svg"] }
 blitz-traits = { version = "=0.3.0-beta.7", default-features = false }
@@ -24,11 +24,11 @@ anyrender = "0.16"
 kurbo = "0.13.1"
 peniko = "0.6"
 futures-channel = "0.3"
-# Nur für den Typ `Display` beim Prüfen der Tabellenzellen; dieselbe Fassung,
-# die Blitz mitbringt.
+# Only for the type `Display` when checking table cells; the same version
+# Blitz brings along.
 stylo = "0.25"
-# blitz-dom zieht `image` ohne Formate. Welche es dekodieren kann, legt
-# erst diese Zeile fest — alle in reinem Rust, ohne C-Bibliothek.
+# blitz-dom pulls in `image` without formats. Which ones it can decode is
+# set only by this line — all in pure Rust, without a C library.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 
 [dev-dependencies]

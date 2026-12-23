@@ -1,21 +1,21 @@
-//! `line-height: normal` so, wie Thunderbird (Gecko) es auf Linux rechnet.
+//! `line-height: normal` the way Thunderbird (Gecko) computes it on Linux.
 //!
-//! Blitz gibt `normal` an parley weiter, und parley rundet Aufstieg,
-//! Abstieg und Zeilenlücke der Schrift je für sich — wie Chromium. Gecko
-//! nimmt dagegen die Grössenmetriken von FreeType: Ohne `USE_TYPO_METRICS`
-//! sind Auf- und Abstieg aus `hhea` **aufgerundet**, mit dem Merkmal sind es
-//! die gerundeten Typo-Werte; die Zeilenlücke zählt nur, soweit die
-//! Typo-Zeilenhöhe darüber hinausgeht. Bei Liberation Sans (dem Ersatz für
-//! Arial) sind das in 16 px 19 statt 18 Punkte je Zeile, in 10 px 13 statt
-//! 11 — eine Mail stand in RustyMail sichtbar enger als in Thunderbird.
+//! Blitz passes `normal` on to parley, and parley rounds the font's ascent,
+//! descent and line gap each on its own — like Chromium. Gecko,
+//! by contrast, uses FreeType's size metrics: without `USE_TYPO_METRICS`
+//! ascent and descent come from `hhea` **rounded up**; with the flag they are
+//! the rounded typo values; the line gap only counts as far as the
+//! typo line height goes beyond them. For Liberation Sans (the substitute for
+//! Arial) that is 19 instead of 18 pixels per line at 16 px, 13 instead of
+//! 11 at 10 px — a mail looked visibly tighter in RustyMail than in Thunderbird.
 //!
-//! Nachgemessen an Firefox 162 auf diesem System (#11545): 392 von 392
-//! Zeilenhöhen über acht Schriften und Grössen von 9 bis 30 px stimmen.
+//! Measured against Firefox 162 on this system (#11545): 392 of 392
+//! line heights across eight fonts and sizes from 9 to 30 px match.
 //!
-//! Umgesetzt ohne Eingriff in Blitz: Nach dem Stil-Lauf ist für jedes
-//! Element bekannt, welche Schrift es nennt. Jedes Element mit
-//! `line-height: normal` bekommt die Gecko-Höhe als feste Angabe im
-//! Stilattribut, bevor das Layout läuft.
+//! Done without touching Blitz: after the style pass it is known for every
+//! element which font it names. Every element with
+//! `line-height: normal` gets the Gecko height as a fixed value in its
+//! style attribute before layout runs.
 
 use std::collections::HashMap;
 
@@ -31,15 +31,15 @@ use style::values::computed::font::{
 
 use crate::{attr_name, style_with};
 
-/// Was Gecko aus einer Schriftdatei für die Zeilenhöhe liest.
+/// What Gecko reads from a font file for the line height.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Metrics {
     pub units_per_em: u16,
-    /// `hhea`: Aufstieg, Abstieg (negativ), Zeilenlücke.
+    /// `hhea`: ascent, descent (negative), line gap.
     pub hhea: [i16; 3],
-    /// `OS/2`: Aufstieg, Abstieg (negativ), Zeilenlücke — falls vorhanden.
+    /// `OS/2`: ascent, descent (negative), line gap — if present.
     pub typo: Option<[i16; 3]>,
-    /// `OS/2 fsSelection` Bit 7: Typo-Werte statt `hhea`.
+    /// `OS/2 fsSelection` bit 7: typo values instead of `hhea`.
     pub prefer_typo: bool,
 }
 
@@ -71,18 +71,18 @@ impl Metrics {
     }
 }
 
-/// Zeilenhöhe bei `line-height: normal` in Gerätepunkten, für eine Schrift
-/// in `groesse` Gerätepunkten — wie Gecko (gfxFT2FontBase) sie bildet.
+/// Line height for `line-height: normal` in device pixels, for a font
+/// of `size` device pixels — as Gecko (gfxFT2FontBase) computes it.
 ///
-/// Die Rechnung folgt FreeType in Festkomma: Grösse in 26.6, Skala in 16.16
-/// (`FT_DivFix`), skalierte Werte gerundet (`FT_MulFix`). Erst damit stimmen
-/// auch Grenzfälle wie 13,333 px (10 pt), in denen ein Wert knapp über einer
-/// ganzen Zahl liegt.
+/// The computation follows FreeType in fixed point: size in 26.6, scale in 16.16
+/// (`FT_DivFix`), scaled values rounded (`FT_MulFix`). Only then do
+/// edge cases like 13.333 px (10 pt) match, where a value lies just above
+/// a whole number.
 pub(crate) fn normal_like_gecko(metrics: &Metrics, size: f32) -> f32 {
     let units_per_em = i64::from(metrics.units_per_em.max(1));
     let size_26_6 = (f64::from(size) * 64.0).round() as i64;
     let scale_16_16 = ((size_26_6 << 16) + units_per_em / 2) / units_per_em;
-    // FT_MulFix: Betrag runden, Vorzeichen behalten. Ergebnis in 26.6.
+    // FT_MulFix: round the magnitude, keep the sign. Result in 26.6.
     let fixed_point = |value: i64| value.signum() * ((value.abs() * scale_16_16 + 0x8000) >> 16);
     let points = |value: i64| value as f64 * scale_16_16 as f64 / 65536.0 / 64.0;
     let round_half_up = |value: f64| (value + 0.5).floor();
@@ -97,7 +97,7 @@ pub(crate) fn normal_like_gecko(metrics: &Metrics, size: f32) -> f32 {
             round_half_up(points(t_ascent)),
             round_half_up(points(-t_descent)),
         ),
-        // FreeType: Aufstieg auf-, Abstieg abgerundet (FT_PIX_CEIL/FLOOR).
+        // FreeType: ascent rounded up, descent rounded down (FT_PIX_CEIL/FLOOR).
         _ => (
             (fixed_point(h_ascent) + 63).div_euclid(64) as f64,
             (fixed_point(-h_descent) + 63).div_euclid(64) as f64,
@@ -110,8 +110,8 @@ pub(crate) fn normal_like_gecko(metrics: &Metrics, size: f32) -> f32 {
     (ascent + descent + round_half_up((line_height - ascent - descent).max(0.0))) as f32
 }
 
-/// Setzt jedem Element mit `line-height: normal` die Höhe, die Gecko ihm
-/// gäbe. Braucht nur die Stile, kein Layout.
+/// Gives every element with `line-height: normal` the height Gecko would
+/// give it. Needs only the styles, no layout.
 pub(crate) fn set_like_gecko(document: &mut BaseDocument, scale: f32) {
     let heights = line_heights(document, scale);
     let mut node_styles: Vec<(NodeId, String)> = heights
@@ -130,10 +130,10 @@ pub(crate) fn set_like_gecko(document: &mut BaseDocument, scale: f32) {
     }
 }
 
-/// Je Element mit `line-height: normal`: die Gecko-Höhe in CSS-px.
-/// Massgeblich ist die erste verfügbare Schrift aus `font-family` — wie in
-/// CSS. Auch Elemente ohne eigenen Text zählen: Eine Zeile aus einem
-/// blossen `<br>` ist so hoch, wie die Schrift ihres Elements es sagt.
+/// Per element with `line-height: normal`: the Gecko height in CSS px.
+/// What counts is the first available font from `font-family` — as in
+/// CSS. Elements without text of their own count too: a line made of a
+/// bare `<br>` is as tall as the font of its element says.
 fn line_heights(document: &BaseDocument, scale: f32) -> Vec<(NodeId, f32)> {
     let mut context = crate::font_context();
     let mut seen: HashMap<String, Option<Metrics>> = HashMap::new();
@@ -178,8 +178,8 @@ fn line_heights(document: &BaseDocument, scale: f32) -> Vec<(NodeId, f32)> {
     heights
 }
 
-/// `font-family` als Abfrage, wie Blitz sie an parley gibt: Nennt die Liste
-/// keine Gattung, steht `serif` dahinter (die Vorgabe von Blitz).
+/// `font-family` as a query, the way Blitz gives it to parley: if the list
+/// names no generic family, `serif` is appended (Blitz's default).
 fn query_families(font: &style::properties::style_structs::Font) -> Vec<QueryFamily<'_>> {
     let css_list = &font.font_family.families;
     let mut query_families: Vec<QueryFamily<'_>> = css_list
@@ -224,7 +224,7 @@ fn font_attributes(font: &style::properties::style_structs::Font) -> Attributes 
     )
 }
 
-/// Die Datei der Schrift, die eine Familie bekommt — für Tests.
+/// The file of the font a family gets — for tests.
 #[cfg(test)]
 pub(crate) fn file_for(family: &str) -> Option<(Vec<u8>, u32)> {
     let mut context = crate::font_context();
@@ -238,7 +238,7 @@ pub(crate) fn file_for(family: &str) -> Option<(Vec<u8>, u32)> {
     found
 }
 
-/// Die Metriken der Schrift, die eine Familie bekommt — für Tests.
+/// The metrics of the font a family gets — for tests.
 #[cfg(test)]
 pub(crate) fn metrics_for(family: &str) -> Option<Metrics> {
     let (data, index) = file_for(family)?;
@@ -256,8 +256,8 @@ mod tests {
         prefer_typo: false,
     };
 
-    /// Werte aus Firefox 162 (Gecko) auf Linux, je Grösse in px die Höhe
-    /// einer Zeile — gemessen in #11545.
+    /// Values from Firefox 162 (Gecko) on Linux, per size in px the height
+    /// of one line — measured in #11545.
     #[test]
     fn liberation_sans_like_thunderbird() {
         for (size, gecko) in [
@@ -284,7 +284,7 @@ mod tests {
 
     #[test]
     fn typo_flag_rounds_and_counts_the_gap() {
-        // Victor Mono: USE_TYPO_METRICS, grosse Zeilenlücke.
+        // Victor Mono: USE_TYPO_METRICS, large line gap.
         let victor = Metrics {
             units_per_em: 1100,
             hhea: [1100, -250, 200],
@@ -300,7 +300,7 @@ mod tests {
         ] {
             assert_eq!(normal_like_gecko(&victor, size), gecko, "Victor {size} px");
         }
-        // Noto Sans: USE_TYPO_METRICS, keine Lücke — gerundet, nicht aufgerundet.
+        // Noto Sans: USE_TYPO_METRICS, no gap — rounded, not rounded up.
         let noto = Metrics {
             units_per_em: 1000,
             hhea: [1069, -293, 0],
@@ -314,8 +314,8 @@ mod tests {
 
     #[test]
     fn fixed_point_like_freetype() {
-        // Liberation Mono in 10 pt: Der Abstieg ist 4,0022 px, in 26.6
-        // gerundet genau 4 — FreeType rundet ihn deshalb nicht auf 5.
+        // Liberation Mono at 10 pt: the descent is 4.0022 px, in 26.6
+        // rounded exactly 4 — so FreeType does not round it up to 5.
         let mono = Metrics {
             units_per_em: 2048,
             hhea: [1705, -615, 0],
