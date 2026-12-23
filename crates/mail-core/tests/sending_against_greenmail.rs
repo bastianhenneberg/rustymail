@@ -15,7 +15,7 @@ mod support;
 use std::sync::Arc;
 use std::time::Duration;
 
-use mail_core::draft::SENDING_UNCLEAR;
+use mail_core::draft::sending_unclear;
 use mail_core::{
     ComposeKind, ConnectionSettings, Core, CoreConfig, CoreError, DraftContent, FolderRole,
     MailProtocol, NewAccount, SendStage, TlsMode, schedule_crash,
@@ -210,7 +210,7 @@ async fn clean_up(d: &Pass) {
 async fn crash_before_submission_the_person_decides_and_one_arrives() {
     let d = pass(SendStage::Scheduled).await;
     let (preview, since) = d.after_restart.clone().expect("the draft is still there");
-    assert_eq!(preview, SENDING_UNCLEAR);
+    assert_eq!(preview, sending_unclear());
     assert!(since.is_some());
     assert!(
         matches!(d.second_press, Err(CoreError::SendingUnclear { .. })),
@@ -234,7 +234,7 @@ async fn crash_before_submission_the_person_decides_and_one_arrives() {
 async fn crash_after_submission_never_sends_twice() {
     let d = pass(SendStage::Submitted).await;
     let (preview, since) = d.after_restart.clone().expect("the draft is still there");
-    assert_eq!(preview, SENDING_UNCLEAR);
+    assert_eq!(preview, sending_unclear());
     assert!(since.is_some());
     assert!(
         matches!(d.second_press, Err(CoreError::SendingUnclear { .. })),

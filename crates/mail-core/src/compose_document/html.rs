@@ -312,9 +312,7 @@ pub fn insert_from_html(html: &str) -> Insertion {
         .filter(|source| !source.trim().to_ascii_lowercase().starts_with("cid:"))
         .count();
     if others > 0 {
-        hints.push(format!(
-            "{others} Bild(er) von fremden Servern nicht übernommen — bitte als Datei einfügen."
-        ));
+        hints.push(mail_texts::remote_images_not_taken(others as u64));
     }
     let mut document = from_html(&clean_name);
     // What already was a paragraph without content does not stay as a leftover.

@@ -20,8 +20,10 @@ Persisted names stay byte for byte, otherwise existing devices lose their data:
 - Keyring keys (e.g. `assistent:<id>`), file names in the data directory.
 - serde names of stored or exchanged JSON: keep them with `#[serde(rename = "…")]`.
 - Values stored in columns (e.g. the source kind `claude_abo`).
-- Text the user sees (UI strings, user-facing error messages): stays German until
-  it moves into translations (German default, plus English).
+- Text the user sees (UI strings, user-facing error messages): German is the default
+  language, English the second one. Since I1 (#11774) it comes from `crates/mail-texts`
+  (section "Texts and languages (I1)"); what has not moved yet is still a German literal.
+  A German text in `texts/*.toml` stays byte for byte what the literal was.
 - Prompt texts sent to the model, including the JSON field names the model is told
   to produce.
 
@@ -701,6 +703,30 @@ stored names beside it):
 Where German SQL names stay in code: in `001`–`016`; in `Store::migrate`, which still
 finds the list of migrations under `wanderungen` on a device before 017; and in tests
 that build a device before 017 on purpose.
+
+## Texts and languages (I1)
+
+What a person reads comes from `crates/mail-texts`: one source (`texts/*.toml`, German and
+English side by side), generated into Rust, Android `strings.xml` and the iOS String Catalog.
+
+| German | English | Note |
+|---|---|---|
+| Übersetzung, Texte | texts | the crate is `mail-texts`, not `mail-i18n`: it holds the texts themselves |
+| Texttabelle, Quelle | text source | the `texts/*.toml` files |
+| Eintrag | entry | one key with `de` and `en` |
+| Schlüssel (eines Eintrags) | key | snake_case, unique across all files |
+| Sprache | Language | `Language::German` (default), `Language::English` |
+| Sprache setzen | set_language | once at start, the app passes what its own resources chose |
+| Sprachliste | preferred languages | the system's list; the first `de…`/`en…` wins, otherwise German |
+| Platzhalter | placeholder | `{name}` for text, `{name:n}` for a number |
+| Mehrzahl, Einzahl | plural (`other`), singular (`one`) | the only two forms German and English need |
+| erzeugt | generated | files written by `TEXTS_WRITE=1 cargo test -p mail-texts` |
+| Satz zu einem Fehler | error text | `core_error_text`, `assistant_error_text` |
+| fester Nutzertext | fixed user text | a literal a person reads that is not in the text source |
+| bleibt so (Ausnahme) | `i18n: keep` | line marker with a reason, e.g. a pattern that recognises foreign mail |
+| bleibt so (Block) | `i18n: keep-start` … `i18n: keep-end` | comment lines around a list of such patterns; rustfmt moves end-of-line comments in lists |
+| Antwortkopf | attribution | "Am … schrieb …:" / "On … wrote:", follows the app language |
+| Weiterleitungskopf | forward header | "---------- Weitergeleitete Nachricht ----------", follows the app language; the core recognises both (`is_forward_header`) |
 
 ## Tests
 

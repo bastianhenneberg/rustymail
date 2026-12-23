@@ -87,17 +87,18 @@ pub enum FolderRole {
 /// "[Gmail]/Sent Mail"); the app names them uniformly by their role. Only
 /// own folders keep their label.
 ///
-/// In the core, so that desktop, Android and iOS show the same names.
+/// In the core, so that desktop, Android and iOS show the same names, in the
+/// language set with [`set_language`](crate::set_language).
 #[cfg_attr(feature = "ffi", uniffi::export)]
 pub fn folder_display_name(role: FolderRole, label: String) -> String {
     match role {
-        FolderRole::Inbox => "Posteingang",
-        FolderRole::Drafts => "Entwürfe",
-        FolderRole::Sent => "Gesendet",
-        FolderRole::Archive => "Archiv",
-        FolderRole::Spam => "Spam",
-        FolderRole::Trash => "Papierkorb",
-        FolderRole::Snoozed => "Schlummern",
+        FolderRole::Inbox => mail_texts::folder_inbox(),
+        FolderRole::Drafts => mail_texts::folder_drafts(),
+        FolderRole::Sent => mail_texts::folder_sent(),
+        FolderRole::Archive => mail_texts::folder_archive(),
+        FolderRole::Spam => mail_texts::folder_spam(),
+        FolderRole::Trash => mail_texts::folder_trash(),
+        FolderRole::Snoozed => mail_texts::folder_snoozed(),
         FolderRole::Other => return label,
     }
     .to_owned()

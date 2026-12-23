@@ -143,7 +143,7 @@ impl Slot {
     fn from_cursor(marker: &str) -> Result<Self> {
         let (name, last, thread) =
             serde_json::from_str(marker).map_err(|_| CoreError::NotFound {
-                what: format!("Blättermarke „{marker}“"),
+                what: mail_texts::what_page_marker(marker),
             })?;
         Ok(Self { name, last, thread })
     }
@@ -227,7 +227,7 @@ impl Core {
             participants: correspondents.names,
             thread_id: row.thread_key,
             subject: if row.subject.trim().is_empty() {
-                "(ohne Betreff)".to_owned()
+                mail_texts::no_subject().to_owned()
             } else {
                 row.subject
             },
@@ -336,7 +336,9 @@ fn slot(name: String, row: &ThreadRow) -> Slot {
 /// Not `mail_store::search_form`: that also turns "ae" into "a", so that the
 /// search finds both spellings, and would order "Michael" before "Micha".
 fn sort_form(name: &str) -> String {
-    let name = name.strip_prefix(correspondents::TO).unwrap_or(name);
+    let name = name
+        .strip_prefix(correspondents::to_prefix())
+        .unwrap_or(name);
     let mut form = String::with_capacity(name.len());
     for chars in name
         .trim_start_matches(|z: char| !z.is_alphanumeric())

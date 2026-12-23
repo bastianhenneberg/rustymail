@@ -47,7 +47,7 @@ pub(crate) fn store_error(error: impl std::fmt::Display) -> CoreError {
 
 pub(crate) fn job_text(operation: &mail_sync::PendingOperation) -> Result<String> {
     serde_json::to_string(operation).map_err(|error| CoreError::Store {
-        reason: format!("Auftrag nicht schreibbar: {error}"),
+        reason: mail_texts::reason_job_not_writable(error),
     })
 }
 
@@ -124,12 +124,12 @@ impl Core {
         let (target_account, _) = parse(&to_folder_id)?;
         if account_id != target_account {
             return Err(CoreError::InvalidInput {
-                reason: "Zwischen zwei Konten lässt sich nichts verschieben.".to_owned(),
+                reason: mail_texts::move_between_accounts().to_owned(),
             });
         }
         if folder_id == to_folder_id {
             return Err(CoreError::InvalidInput {
-                reason: "Das liegt schon in diesem Ordner.".to_owned(),
+                reason: mail_texts::move_same_folder().to_owned(),
             });
         }
 
@@ -174,7 +174,7 @@ impl Core {
 
         if receipt.threads == 0 {
             return Err(CoreError::NotFound {
-                what: "Gespräche zum Verschieben".to_owned(),
+                what: mail_texts::what_threads_to_move().to_owned(),
             });
         }
         // Dragged back into the inbox is not new mail.
@@ -209,14 +209,14 @@ impl Core {
             FolderRole::Trash => "trash",
             _ => {
                 return Err(CoreError::InvalidInput {
-                    reason: "Wegräumen geht nur ins Archiv oder in den Papierkorb.".to_owned(),
+                    reason: mail_texts::put_away_archive_or_trash().to_owned(),
                 });
             }
         };
         let (account_id, _) = parse(&folder_id)?;
         let folder = self.backend(&account_id)?.folders().await?;
         let target = folder_with_role(&folder, role).ok_or_else(|| CoreError::NotFound {
-            what: format!("Ordner mit der Rolle „{role}“"),
+            what: mail_texts::what_folder_with_role(role),
         })?;
         self.move_threads(folder_id, thread_ids, format!("{account_id}/{target}"))
             .await

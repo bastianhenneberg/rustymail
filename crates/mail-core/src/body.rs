@@ -70,7 +70,7 @@ pub fn parse(raw_data: &[u8], local_id: &str) -> Option<Parsed> {
         let file_name = part
             .attachment_name()
             .map(str::to_owned)
-            .unwrap_or_else(|| format!("Anhang-{}", position + 1));
+            .unwrap_or_else(|| mail_texts::attachment_numbered(position as u64 + 1));
 
         let media_type = part
             .content_type()

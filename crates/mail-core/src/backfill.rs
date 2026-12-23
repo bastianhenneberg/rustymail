@@ -124,7 +124,7 @@ impl Core {
             }
             if batch.headers.is_empty() && !batch.complete {
                 return Err(CoreError::Unexpected {
-                    reason: format!("{path}: keine Kopfzeilen zu Mails, die der Server nennt"),
+                    reason: mail_texts::reason_backfill_no_headers(path),
                 });
             }
             let (again, new_ones): (Vec<_>, Vec<_>) = batch

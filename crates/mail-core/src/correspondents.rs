@@ -14,7 +14,9 @@ pub(crate) struct Correspondent {
 }
 
 /// Stands before the recipients where oneself is the sender.
-pub(crate) const TO: &str = "An: ";
+pub(crate) fn to_prefix() -> &'static str {
+    mail_texts::to_prefix()
+}
 
 /// Whose folder it is — for the names of many threads at once.
 pub(crate) struct FolderOwner {
@@ -121,8 +123,8 @@ impl Core {
         Ok(Correspondent {
             image: last.as_ref().and_then(SenderAvatar::from),
             names: vec![match &last {
-                Some(person) => format!("{TO}{}", display_name(person)),
-                None => format!("{TO}…"),
+                Some(person) => format!("{}{}", to_prefix(), display_name(person)),
+                None => format!("{}…", to_prefix()),
             }],
         })
     }
@@ -235,9 +237,9 @@ fn to_whom(to: &[Address], cc: &[Address], own_address: &str) -> String {
         .map(others)
         .find(|list| !list.is_empty());
     match recipients {
-        Some(list) => format!("{TO}{}", short_names(&list).join(", ")),
-        None if to.is_empty() && cc.is_empty() => "(ohne Empfänger)".to_owned(),
-        None => "An: mich".to_owned(),
+        Some(list) => format!("{}{}", to_prefix(), short_names(&list).join(", ")),
+        None if to.is_empty() && cc.is_empty() => mail_texts::no_recipient().to_owned(),
+        None => mail_texts::to_me().to_owned(),
     }
 }
 
@@ -286,7 +288,7 @@ fn short_names(people: &[Address]) -> Vec<String> {
 /// The display name, if it is of any use.
 fn name(person: &Address) -> Option<&str> {
     let name = person.name.as_deref()?.trim_matches(|z: char| {
-        z.is_whitespace() || matches!(z, '"' | '\'' | '„' | '“' | '”' | '‚' | '‘' | '’')
+        z.is_whitespace() || matches!(z, '"' | '\'' | '„' | '“' | '”' | '‚' | '‘' | '’') // i18n: keep — quotation marks
     });
     name.contains(char::is_alphanumeric).then_some(name)
 }

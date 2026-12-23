@@ -139,7 +139,7 @@ impl Core {
             // Rough check up front: Base64 images bloat what was pasted, so
             // check precisely only after extracting them.
             return Err(CoreError::InvalidInput {
-                reason: "Das HTML ist zu groß für eine Signatur.".into(),
+                reason: mail_texts::signature_html_too_big().into(),
             });
         }
         let existing = self.read_signature_images(&account_id)?;
@@ -154,11 +154,9 @@ impl Core {
         let (clean_name, _) = remove_unusable_sources(&clean_name, &known, &mut hints);
         if clean_name.len() > HTML_MAX {
             return Err(CoreError::InvalidInput {
-                reason: format!(
-                    "Das HTML ist nach dem Bereinigen {} KB groß. Mehr als {} KB braucht \
-                     keine Signatur.",
-                    clean_name.len() / 1024,
-                    HTML_MAX / 1024
+                reason: mail_texts::signature_too_big_after_cleaning(
+                    (clean_name.len() / 1024) as u64,
+                    (HTML_MAX / 1024) as u64,
                 ),
             });
         }
@@ -205,10 +203,9 @@ impl Core {
         let (clean_name, _) = remove_unusable_sources(&clean_name, &known, &mut hints);
         if clean_name.len() > HTML_MAX {
             return Err(CoreError::InvalidInput {
-                reason: format!(
-                    "Die Signatur ist {} KB groß. Mehr als {} KB braucht keine Signatur.",
-                    clean_name.len() / 1024,
-                    HTML_MAX / 1024
+                reason: mail_texts::signature_too_big(
+                    (clean_name.len() / 1024) as u64,
+                    (HTML_MAX / 1024) as u64,
                 ),
             });
         }
@@ -294,7 +291,7 @@ impl Core {
             let fetched = match mail_proto::image::fetch(&address).await {
                 Ok(fetched) => fetched,
                 Err(error) => {
-                    hints.push(format!("{address}: nicht geladen ({error})"));
+                    hints.push(mail_texts::signature_image_not_loaded(&address, error));
                     continue;
                 }
             };
@@ -323,10 +320,7 @@ impl Core {
             self.write_html_and_images(&account_id, &new, images)?;
             hints.insert(
                 0,
-                match replaced.len() {
-                    1 => "1 Bild eingebettet.".to_owned(),
-                    n => format!("{n} Bilder eingebettet."),
-                },
+                mail_texts::signature_images_embedded(replaced.len() as u64),
             );
         }
         self.read_signature(&account_id, hints)
@@ -464,7 +458,7 @@ fn kind_as_text(kind: SignatureKind) -> &'static str {
 
 fn no_account(account_id: &str) -> CoreError {
     CoreError::NotFound {
-        what: format!("Konto {account_id}"),
+        what: mail_texts::what_account(account_id),
     }
 }
 
@@ -484,29 +478,26 @@ pub(crate) fn sanitize_signature(html: &str, hints: &mut Vec<String>) -> String 
         let before = text.len();
         text = remove_element(&text, element);
         if text.len() != before && element == "style" {
-            removed.push("Stilblöcke (<style>)");
+            removed.push(mail_texts::signature_removed_style());
         }
     }
     let before = text.clone();
     let text = body::sanitize(&text);
     if text != before {
-        removed.push("Skripte, Formulare, Rahmen oder Ereignis-Attribute");
+        removed.push(mail_texts::signature_removed_scripts());
     }
     let (text, foreign_css) = remove_remote_urls(&text);
     if foreign_css {
-        removed.push("Verweise auf fremdes CSS oder Hintergrundbilder");
+        removed.push(mail_texts::signature_removed_remote_css());
     }
     let (text, dangerous) = defuse_dangerous_styles(&text);
     if dangerous {
-        removed.push("CSS-Ausdrücke und festgesetzte Positionen");
+        removed.push(mail_texts::signature_removed_dangerous_css());
     }
     // Frame of a whole document that remained without <body>.
     let text = remove_tags(&text, &["html", "/html", "body", "/body", "!doctype"]);
     if !removed.is_empty() {
-        hints.push(format!(
-            "Beim Bereinigen entfernt: {}. Empfänger blockieren so etwas ohnehin.",
-            removed.join(", ")
-        ));
+        hints.push(mail_texts::signature_cleaned(removed.join(", ")));
     }
     text.trim().to_owned()
 }
@@ -952,17 +943,17 @@ pub(crate) fn extract_data_images_with(
             return None;
         }
         let Some((header, data)) = source[5..].split_once(',') else {
-            hints.push("Ein eingebettetes Bild war unlesbar und wurde entfernt.".into());
+            hints.push(mail_texts::signature_image_unreadable().into());
             return Some(None);
         };
         if !header.to_ascii_lowercase().ends_with(";base64") {
-            hints.push("Ein eingebettetes Bild war unlesbar und wurde entfernt.".into());
+            hints.push(mail_texts::signature_image_unreadable().into());
             return Some(None);
         }
         let data: Vec<u8> = data.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
         let (content, broken) = mail_parser::Encoding::Base64.decode_checked(&data);
         if broken || content.is_empty() {
-            hints.push("Ein eingebettetes Bild war unlesbar und wurde entfernt.".into());
+            hints.push(mail_texts::signature_image_unreadable().into());
             return Some(None);
         }
         let position = images.len() + 1;
@@ -984,7 +975,7 @@ pub(crate) fn extract_data_images_with(
                 Some(Some(format!("cid:{content_id}")))
             }
             Err(error) => {
-                hints.push(format!("Ein eingebettetes Bild wurde entfernt: {error}"));
+                hints.push(mail_texts::signature_image_removed(error));
                 Some(None)
             }
         }
@@ -1015,11 +1006,7 @@ fn remove_unusable_sources(
         }
     });
     if gone > 0 {
-        hints.push(format!(
-            "{gone} Bild(er) mit einer Quelle, die beim Empfänger nicht funktioniert \
-             (Datei auf diesem Rechner, relativer Pfad), entfernt. Bitte über „Bild einfügen“ \
-             neu einfügen."
-        ));
+        hints.push(mail_texts::signature_images_unusable_source(gone as u64));
     }
     (new, gone)
 }
@@ -1124,26 +1111,24 @@ pub(crate) struct Checked {
 pub(crate) fn validate_image(file_name: &str, content: &[u8]) -> Result<Checked> {
     let input = |reason: String| CoreError::InvalidInput { reason };
     if content.len() > SIGNATURE_IMAGE_MAX {
-        return Err(input(format!(
-            "„{file_name}“ ist {} KB groß. Ein Bild in der Signatur darf höchstens {} KB \
-             haben — sie geht mit jeder Mail mit. Bitte verkleinern.",
-            content.len() / 1024,
-            SIGNATURE_IMAGE_MAX / 1024
+        return Err(input(mail_texts::signature_image_too_big(
+            file_name,
+            (content.len() / 1024) as u64,
+            (SIGNATURE_IMAGE_MAX / 1024) as u64,
         )));
     }
     let Some((media_type, width, height)) = image_dimensions(content) else {
-        return Err(input(format!(
-            "„{file_name}“ ist kein PNG-, JPEG- oder GIF-Bild. Andere Formate (SVG, WebP, \
-             HEIC) zeigen viele Mailprogramme nicht an."
-        )));
+        return Err(input(mail_texts::signature_image_wrong_format(file_name)));
     };
     if width == 0 || height == 0 {
-        return Err(input(format!("„{file_name}“ hat keine Bildgröße.")));
+        return Err(input(mail_texts::image_without_size(file_name)));
     }
     if width > SIGNATURE_IMAGE_PIXELS_MAX || height > SIGNATURE_IMAGE_PIXELS_MAX {
-        return Err(input(format!(
-            "„{file_name}“ ist {width} × {height} Pixel groß. Für eine Signatur genügen wenige \
-             hundert; höchstens {SIGNATURE_IMAGE_PIXELS_MAX} Pixel je Seite. Bitte verkleinern."
+        return Err(input(mail_texts::signature_image_too_many_pixels(
+            file_name,
+            u64::from(width),
+            u64::from(height),
+            u64::from(SIGNATURE_IMAGE_PIXELS_MAX),
         )));
     }
     Ok(Checked {
@@ -1222,14 +1207,16 @@ pub(crate) fn image_dimensions(content: &[u8]) -> Option<(&'static str, u32, u32
 /// in ":". Whoever replies between the quotes gets the signature above
 /// the last block — where, in this way of writing, the end is.
 pub(crate) fn quote_start(text: &str) -> usize {
-    const FORWARD: &str = "---------- Weitergeleitete Nachricht ----------";
     let mut starts: Vec<(usize, &str)> = Vec::new();
     let mut position = 0;
     for row in text.split_inclusive('\n') {
         starts.push((position, row.trim_end_matches(['\n', '\r'])));
         position += row.len();
     }
-    if let Some((start, _)) = starts.iter().find(|(_, row)| row.trim() == FORWARD) {
+    if let Some((start, _)) = starts
+        .iter()
+        .find(|(_, row)| crate::compose_document::is_forward_header(row))
+    {
         return *start;
     }
     // From the back: empty lines and indented lines belong to the quote.
@@ -1737,6 +1724,16 @@ mod tests {
         let in_the_middle = "Nur Text\n> 5 Stück\nnoch mehr";
         assert_eq!(quote_start(in_the_middle), in_the_middle.len());
         assert_eq!(quote_start("Kein Zitat"), "Kein Zitat".len());
+    }
+
+    /// An English reply or forward, as the apps write it in English
+    /// (`mail_texts::quote_attribution`, `forward_header`).
+    #[test]
+    fn the_quote_starts_at_the_english_attribution_and_forward_header() {
+        let text = "Thanks!\n\nOn 13.12.2026 10:00, Kunde <k@x> wrote:\n> Hallo\n>\n> Gruss";
+        assert_eq!(&text[..quote_start(text)], "Thanks!\n\n");
+        let next = "FYI\n\n---------- Forwarded message ----------\nFrom: a@x\n\nText";
+        assert_eq!(&next[..quote_start(next)], "FYI\n\n");
     }
 
     #[test]

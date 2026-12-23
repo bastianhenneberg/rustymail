@@ -35,8 +35,9 @@ pub(crate) const LOGIN_REQUIRED: &str = "anmeldung-noetig";
 /// What the person is told about it. The providers' reasons
 /// ("AADSTS70043: The refresh token …") do not help them; they are in the
 /// log.
-pub const LOGIN_REQUIRED_TEXT: &str =
-    "Der Zugriff auf dieses Konto ist abgelaufen oder wurde widerrufen. Bitte neu anmelden.";
+pub fn login_required_text() -> &'static str {
+    mail_texts::login_required()
+}
 
 /// A login that has been started.
 #[derive(Debug, Clone)]
@@ -112,7 +113,7 @@ pub(crate) struct Logins {
 
 fn lock<T>(lock: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
     lock.lock().map_err(|_| CoreError::Store {
-        reason: "Sperre der Anmeldungen vergiftet".into(),
+        reason: mail_texts::reason_lock_poisoned_logins().into(),
     })
 }
 
@@ -135,11 +136,7 @@ impl Core {
         let profile = self.provider_profile(provider)?;
         if profile.oauth.id.is_empty() {
             return Err(CoreError::InvalidInput {
-                reason: format!(
-                    "Die Anmeldung mit {0} ist in dieser Fassung noch nicht eingerichtet: \
-                     RustyMail ist bei {0} noch nicht registriert.",
-                    provider.name()
-                ),
+                reason: mail_texts::login_provider_not_set_up(provider.name()),
             });
         }
         let suggestion = match &account_id {
@@ -173,8 +170,7 @@ impl Core {
     /// the connection.
     pub async fn finish_login(&self, callback: String) -> Result<LoginResult> {
         let unknown = || CoreError::LoginRejected {
-            reason: "Diese Rückkehr gehört zu keiner laufenden Anmeldung. Bitte neu beginnen."
-                .into(),
+            reason: mail_texts::login_return_unknown().into(),
         };
         let callback = oauth::parse_callback(&callback).ok_or_else(unknown)?;
         // Take it out, do not just look: each login is valid once.
@@ -186,7 +182,7 @@ impl Core {
             AuthorizationResponse::Code(code) => code,
             AuthorizationResponse::Cancelled => {
                 return Err(CoreError::InvalidInput {
-                    reason: "Die Anmeldung wurde abgebrochen.".into(),
+                    reason: mail_texts::login_cancelled().into(),
                 });
             }
             AuthorizationResponse::Error(reason) => {
@@ -199,10 +195,7 @@ impl Core {
             oauth::exchange_code(&profile.oauth, &code, &pending.redirect, &pending.pkce).await?;
         let (Some(person), Some(refresh)) = (&response.person, &response.refresh_token) else {
             return Err(CoreError::LoginRejected {
-                reason: format!(
-                    "{} hat keinen dauerhaften Zugriff erteilt. Bitte noch einmal anmelden.",
-                    pending.provider.name()
-                ),
+                reason: mail_texts::login_no_offline_access(pending.provider.name()),
             });
         };
         let connection = profile.connection(pending.provider, person);
@@ -215,11 +208,7 @@ impl Core {
                 // this device would then belong to someone else.
                 if !previous.username.eq_ignore_ascii_case(&connection.username) {
                     return Err(CoreError::InvalidInput {
-                        reason: format!(
-                            "Im Browser wurde {} angemeldet, dieses Konto gehört aber zu {}. \
-                             Bitte mit {1} anmelden — oder für {0} ein neues Konto hinzufügen.",
-                            person.address, row.address
-                        ),
+                        reason: mail_texts::login_other_account(&person.address, &row.address),
                     });
                 }
                 Some(account_id)
@@ -429,7 +418,7 @@ impl Core {
         let provider = connection.provider.ok_or_else(log_in_again)?;
         let slot = self.keyring_slot(account_id)?;
         let Some(refresh) = self.keyring.read(slot.clone())? else {
-            return Err(self.refuse(account_id, &mut state, "kein Token im Tresor"));
+            return Err(self.refuse(account_id, &mut state, mail_texts::reason_no_token()));
         };
         let profile = self.provider_profile(provider)?;
         let response = match oauth::refresh(&profile.oauth, &refresh).await {
@@ -476,7 +465,7 @@ impl Core {
         self.listener.on_event(Event::AccountHealth {
             account_id: account_id.to_owned(),
             health: Health::LoginRequired {
-                reason: LOGIN_REQUIRED_TEXT.to_owned(),
+                reason: login_required_text().to_owned(),
             },
         });
         log_in_again()
@@ -485,7 +474,7 @@ impl Core {
 
 fn log_in_again() -> CoreError {
     CoreError::LoginRejected {
-        reason: LOGIN_REQUIRED_TEXT.into(),
+        reason: login_required_text().into(),
     }
 }
 
@@ -504,10 +493,9 @@ struct AccountTokenSource {
 
 impl AccountTokenSource {
     async fn fetch(&self, rejected: Option<&str>) -> mail_proto::Result<Option<String>> {
-        let core = self
-            .core
-            .upgrade()
-            .ok_or_else(|| ProtocolError::Unreachable("der Kern ist beendet".to_owned()))?;
+        let core = self.core.upgrade().ok_or_else(|| {
+            ProtocolError::Unreachable(mail_texts::reason_core_ended().to_owned())
+        })?;
         core.access_token(&self.account_id, rejected)
             .await
             .map_err(|error| match error {
@@ -524,7 +512,7 @@ impl TokenSource for AccountTokenSource {
     async fn token(&self) -> mail_proto::Result<String> {
         self.fetch(None)
             .await?
-            .ok_or_else(|| ProtocolError::LoginRejected(LOGIN_REQUIRED_TEXT.to_owned()))
+            .ok_or_else(|| ProtocolError::LoginRejected(login_required_text().to_owned()))
     }
 
     async fn after_rejection(&self, rejected: &str) -> mail_proto::Result<Option<String>> {

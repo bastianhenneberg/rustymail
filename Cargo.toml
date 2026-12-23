@@ -19,6 +19,7 @@ mail-store = { path = "crates/mail-store" }
 mail-sync = { path = "crates/mail-sync" }
 mail-crypto = { path = "crates/mail-crypto" }
 mail-ai = { path = "crates/mail-ai" }
+mail-texts = { path = "crates/mail-texts" }
 
 # Grundwerkzeug
 async-trait = "0.1.92"

@@ -238,10 +238,12 @@ impl ParsedMessage {
         let mut previous_was_header = false;
         for row in self.rows.iter().filter(|row| row.start >= start) {
             let lower = row.text.trim_start_matches(['>', ' ']).to_lowercase();
+            // i18n: keep-start — header patterns in foreign mail
             let is_header = lower.starts_with("von:")
                 || lower.starts_with("from:")
                 || is_attribution(&row.text)
                 || is_original_separator(&row.text);
+            // i18n: keep-end
             // "-----Original-----" and the "Von:" below it are one header.
             if is_header && !previous_was_header {
                 headers += 1;
@@ -278,6 +280,7 @@ fn is_attribution(text: &str) -> bool {
         && (lower.contains(" schrieb") || lower.contains(" wrote") || lower.contains(" a écrit"))
 }
 
+// i18n: keep-start — patterns that recognise headers and greetings in foreign mail
 fn is_original_separator(text: &str) -> bool {
     let lower = text.trim().to_lowercase();
     lower.starts_with("-----")
@@ -325,6 +328,7 @@ fn is_outlook_header(rows: &[&str]) -> bool {
     if !(first.starts_with("von:") || first.starts_with("from:")) {
         return false;
     }
+    // i18n: keep-end
     rows.iter().skip(1).take(4).any(|row| {
         let lower = row.trim_start_matches(['>', ' ']).to_lowercase();
         ["gesendet:", "sent:", "datum:", "date:"]
@@ -750,6 +754,7 @@ fn normal(text: &str) -> String {
         .to_lowercase()
 }
 
+// i18n: keep-start — patterns that recognise headers and greetings in foreign mail
 fn is_closing(text: &str) -> bool {
     let lower = normal(text);
     let lower = lower.trim_end_matches([',', '!', '.']);
@@ -787,6 +792,7 @@ fn is_closing(text: &str) -> bool {
         .iter()
         .any(|closing| lower == *closing || lower.starts_with(&format!("{closing} ")))
 }
+// i18n: keep-end
 
 /// The ending shared with earlier messages of the same sender, without the
 /// closing and name above it — those belong to the message.

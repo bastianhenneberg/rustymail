@@ -1,0 +1,2418 @@
+// Generated from crates/mail-texts/texts/*.toml by `TEXTS_WRITE=1 cargo test -p mail-texts`. Do not edit.
+// Source: texts/shared.toml
+
+use crate::Language;
+
+/// Konto
+pub fn account() -> &'static str {
+    account_in(crate::language())
+}
+
+/// [`account`] in a given language.
+pub fn account_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Konto",
+        Language::English => "Account",
+    }
+}
+
+/// Konten
+pub fn accounts() -> &'static str {
+    accounts_in(crate::language())
+}
+
+/// [`accounts`] in a given language.
+pub fn accounts_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Konten",
+        Language::English => "Accounts",
+    }
+}
+
+/// Die Konten sind wieder ausgeschaltet; schalte sie unten neu ein.
+pub fn accounts_switched_off_again() -> &'static str {
+    accounts_switched_off_again_in(crate::language())
+}
+
+/// [`accounts_switched_off_again`] in a given language.
+pub fn accounts_switched_off_again_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Die Konten sind wieder ausgeschaltet; schalte sie unten neu ein.",
+        Language::English => "The accounts are switched off again; switch them on below.",
+    }
+}
+
+/// Konto hinzufügen
+pub fn add_account() -> &'static str {
+    add_account_in(crate::language())
+}
+
+/// [`add_account`] in a given language.
+pub fn add_account_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Konto hinzufügen",
+        Language::English => "Add account",
+    }
+}
+
+/// Adresse
+pub fn address() -> &'static str {
+    address_in(crate::language())
+}
+
+/// [`address`] in a given language.
+pub fn address_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Adresse",
+        Language::English => "Address",
+    }
+}
+
+/// Zentriert
+pub fn align_center() -> &'static str {
+    align_center_in(crate::language())
+}
+
+/// [`align_center`] in a given language.
+pub fn align_center_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Zentriert",
+        Language::English => "Centered",
+    }
+}
+
+/// Immer von {sender} laden
+pub fn always_load_from(sender: impl std::fmt::Display) -> String {
+    always_load_from_in(crate::language(), sender)
+}
+
+/// [`always_load_from`] in a given language.
+pub fn always_load_from_in(language: Language, sender: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("Immer von {sender} laden", sender = sender),
+        Language::English => format!("Always load from {sender}", sender = sender),
+    }
+}
+
+/// … und {count} weitere
+pub fn and_more(count: u64) -> String {
+    and_more_in(crate::language(), count)
+}
+
+/// [`and_more`] in a given language.
+pub fn and_more_in(language: Language, count: u64) -> String {
+    match language {
+        Language::German => format!("… und {count} weitere", count = count),
+        Language::English => format!("… and {count} more", count = count),
+    }
+}
+
+/// API-Schlüssel
+pub fn api_key() -> &'static str {
+    api_key_in(crate::language())
+}
+
+/// [`api_key`] in a given language.
+pub fn api_key_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "API-Schlüssel",
+        Language::English => "API key",
+    }
+}
+
+/// API-Schlüssel entfernt.
+pub fn api_key_removed() -> &'static str {
+    api_key_removed_in(crate::language())
+}
+
+/// [`api_key_removed`] in a given language.
+pub fn api_key_removed_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "API-Schlüssel entfernt.",
+        Language::English => "API key removed.",
+    }
+}
+
+/// API-Schlüssel gespeichert.
+pub fn api_key_saved() -> &'static str {
+    api_key_saved_in(crate::language())
+}
+
+/// [`api_key_saved`] in a given language.
+pub fn api_key_saved_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "API-Schlüssel gespeichert.",
+        Language::English => "API key saved.",
+    }
+}
+
+/// Darstellung
+pub fn appearance() -> &'static str {
+    appearance_in(crate::language())
+}
+
+/// [`appearance`] in a given language.
+pub fn appearance_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Darstellung",
+        Language::English => "Appearance",
+    }
+}
+
+/// Dunkel
+pub fn appearance_dark() -> &'static str {
+    appearance_dark_in(crate::language())
+}
+
+/// [`appearance_dark`] in a given language.
+pub fn appearance_dark_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Dunkel",
+        Language::English => "Dark",
+    }
+}
+
+/// Hell
+pub fn appearance_light() -> &'static str {
+    appearance_light_in(crate::language())
+}
+
+/// [`appearance_light`] in a given language.
+pub fn appearance_light_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Hell",
+        Language::English => "Light",
+    }
+}
+
+/// Wie das System
+pub fn appearance_system() -> &'static str {
+    appearance_system_in(crate::language())
+}
+
+/// [`appearance_system`] in a given language.
+pub fn appearance_system_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Wie das System",
+        Language::English => "Like the system",
+    }
+}
+
+/// Übernehmen
+pub fn apply() -> &'static str {
+    apply_in(crate::language())
+}
+
+/// [`apply`] in a given language.
+pub fn apply_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Übernehmen",
+        Language::English => "Apply",
+    }
+}
+
+/// Diese Absender erfahren, wann du ihre Mails öffnest.
+pub fn approved_senders_learn() -> &'static str {
+    approved_senders_learn_in(crate::language())
+}
+
+/// [`approved_senders_learn`] in a given language.
+pub fn approved_senders_learn_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Diese Absender erfahren, wann du ihre Mails öffnest.",
+        Language::English => "These senders learn when you open their mails.",
+    }
+}
+
+/// Archivieren
+pub fn archive() -> &'static str {
+    archive_in(crate::language())
+}
+
+/// [`archive`] in a given language.
+pub fn archive_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Archivieren",
+        Language::English => "Archive",
+    }
+}
+
+/// Assistent
+pub fn assistant() -> &'static str {
+    assistant_in(crate::language())
+}
+
+/// [`assistant`] in a given language.
+pub fn assistant_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Assistent",
+        Language::English => "Assistant",
+    }
+}
+
+/// Der Assistent ist aus.
+pub fn assistant_is_off() -> &'static str {
+    assistant_is_off_in(crate::language())
+}
+
+/// [`assistant_is_off`] in a given language.
+pub fn assistant_is_off_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Der Assistent ist aus.",
+        Language::English => "The assistant is off.",
+    }
+}
+
+/// Anhängen
+pub fn attach() -> &'static str {
+    attach_in(crate::language())
+}
+
+/// [`attach`] in a given language.
+pub fn attach_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Anhängen",
+        Language::English => "Attach",
+    }
+}
+
+/// Anhang
+pub fn attachment() -> &'static str {
+    attachment_in(crate::language())
+}
+
+/// [`attachment`] in a given language.
+pub fn attachment_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Anhang",
+        Language::English => "Attachment",
+    }
+}
+
+/// Zitat
+pub fn block_quote() -> &'static str {
+    block_quote_in(crate::language())
+}
+
+/// [`block_quote`] in a given language.
+pub fn block_quote_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Zitat",
+        Language::English => "Quote",
+    }
+}
+
+/// Aufzählung
+pub fn bulleted_list() -> &'static str {
+    bulleted_list_in(crate::language())
+}
+
+/// [`bulleted_list`] in a given language.
+pub fn bulleted_list_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Aufzählung",
+        Language::English => "Bulleted list",
+    }
+}
+
+/// Abbrechen
+pub fn cancel() -> &'static str {
+    cancel_in(crate::language())
+}
+
+/// [`cancel`] in a given language.
+pub fn cancel_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Abbrechen",
+        Language::English => "Cancel",
+    }
+}
+
+/// Ändern
+pub fn change() -> &'static str {
+    change_in(crate::language())
+}
+
+/// [`change`] in a given language.
+pub fn change_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Ändern",
+        Language::English => "Change",
+    }
+}
+
+/// Verbindung prüfen
+pub fn check_connection() -> &'static str {
+    check_connection_in(crate::language())
+}
+
+/// [`check_connection`] in a given language.
+pub fn check_connection_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Verbindung prüfen",
+        Language::English => "Check connection",
+    }
+}
+
+/// Claude (API-Schlüssel)
+pub fn claude_api_key() -> &'static str {
+    claude_api_key_in(crate::language())
+}
+
+/// [`claude_api_key`] in a given language.
+pub fn claude_api_key_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Claude (API-Schlüssel)",
+        Language::English => "Claude (API key)",
+    }
+}
+
+/// Für Claude ist noch kein API-Schlüssel hinterlegt.
+pub fn claude_no_api_key() -> &'static str {
+    claude_no_api_key_in(crate::language())
+}
+
+/// [`claude_no_api_key`] in a given language.
+pub fn claude_no_api_key_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Für Claude ist noch kein API-Schlüssel hinterlegt.",
+        Language::English => "No API key is stored for Claude yet.",
+    }
+}
+
+/// Formatierung entfernen
+pub fn clear_formatting() -> &'static str {
+    clear_formatting_in(crate::language())
+}
+
+/// [`clear_formatting`] in a given language.
+pub fn clear_formatting_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Formatierung entfernen",
+        Language::English => "Clear formatting",
+    }
+}
+
+/// Schließen
+pub fn close() -> &'static str {
+    close_in(crate::language())
+}
+
+/// [`close`] in a given language.
+pub fn close_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Schließen",
+        Language::English => "Close",
+    }
+}
+
+/// Zuklappen
+pub fn collapse() -> &'static str {
+    collapse_in(crate::language())
+}
+
+/// [`collapse`] in a given language.
+pub fn collapse_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Zuklappen",
+        Language::English => "Collapse",
+    }
+}
+
+/// Schwarz
+pub fn color_black() -> &'static str {
+    color_black_in(crate::language())
+}
+
+/// [`color_black`] in a given language.
+pub fn color_black_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Schwarz",
+        Language::English => "Black",
+    }
+}
+
+/// Blau
+pub fn color_blue() -> &'static str {
+    color_blue_in(crate::language())
+}
+
+/// [`color_blue`] in a given language.
+pub fn color_blue_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Blau",
+        Language::English => "Blue",
+    }
+}
+
+/// Braun
+pub fn color_brown() -> &'static str {
+    color_brown_in(crate::language())
+}
+
+/// [`color_brown`] in a given language.
+pub fn color_brown_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Braun",
+        Language::English => "Brown",
+    }
+}
+
+/// Grün
+pub fn color_green() -> &'static str {
+    color_green_in(crate::language())
+}
+
+/// [`color_green`] in a given language.
+pub fn color_green_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Grün",
+        Language::English => "Green",
+    }
+}
+
+/// Grau
+pub fn color_grey() -> &'static str {
+    color_grey_in(crate::language())
+}
+
+/// [`color_grey`] in a given language.
+pub fn color_grey_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Grau",
+        Language::English => "Grey",
+    }
+}
+
+/// Orange
+pub fn color_orange() -> &'static str {
+    color_orange_in(crate::language())
+}
+
+/// [`color_orange`] in a given language.
+pub fn color_orange_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Orange",
+        Language::English => "Orange",
+    }
+}
+
+/// Lila
+pub fn color_purple() -> &'static str {
+    color_purple_in(crate::language())
+}
+
+/// [`color_purple`] in a given language.
+pub fn color_purple_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Lila",
+        Language::English => "Purple",
+    }
+}
+
+/// Rot
+pub fn color_red() -> &'static str {
+    color_red_in(crate::language())
+}
+
+/// [`color_red`] in a given language.
+pub fn color_red_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Rot",
+        Language::English => "Red",
+    }
+}
+
+/// Farbschema
+pub fn color_scheme() -> &'static str {
+    color_scheme_in(crate::language())
+}
+
+/// [`color_scheme`] in a given language.
+pub fn color_scheme_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Farbschema",
+        Language::English => "Colour scheme",
+    }
+}
+
+/// Bienenstock
+pub fn color_scheme_beehive() -> &'static str {
+    color_scheme_beehive_in(crate::language())
+}
+
+/// [`color_scheme_beehive`] in a given language.
+pub fn color_scheme_beehive_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Bienenstock",
+        Language::English => "Beehive",
+    }
+}
+
+/// Standard
+pub fn color_scheme_standard() -> &'static str {
+    color_scheme_standard_in(crate::language())
+}
+
+/// [`color_scheme_standard`] in a given language.
+pub fn color_scheme_standard_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Standard",
+        Language::English => "Standard",
+    }
+}
+
+/// Konto anlegen
+pub fn create_account() -> &'static str {
+    create_account_in(crate::language())
+}
+
+/// [`create_account`] in a given language.
+pub fn create_account_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Konto anlegen",
+        Language::English => "Create account",
+    }
+}
+
+/// Löschen
+pub fn delete() -> &'static str {
+    delete_in(crate::language())
+}
+
+/// [`delete`] in a given language.
+pub fn delete_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Löschen",
+        Language::English => "Delete",
+    }
+}
+
+/// Verwerfen
+pub fn discard() -> &'static str {
+    discard_in(crate::language())
+}
+
+/// [`discard`] in a given language.
+pub fn discard_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Verwerfen",
+        Language::English => "Discard",
+    }
+}
+
+/// Aufklappen
+pub fn expand() -> &'static str {
+    expand_in(crate::language())
+}
+
+/// [`expand`] in a given language.
+pub fn expand_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Aufklappen",
+        Language::English => "Expand",
+    }
+}
+
+/// Modelle abrufen
+pub fn fetch_models() -> &'static str {
+    fetch_models_in(crate::language())
+}
+
+/// [`fetch_models`] in a given language.
+pub fn fetch_models_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Modelle abrufen",
+        Language::English => "Fetch models",
+    }
+}
+
+/// Ältere vom Server holen
+pub fn fetch_older() -> &'static str {
+    fetch_older_in(crate::language())
+}
+
+/// [`fetch_older`] in a given language.
+pub fn fetch_older_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Ältere vom Server holen",
+        Language::English => "Fetch older from the server",
+    }
+}
+
+/// Ältere Mails werden geholt …
+pub fn fetching_older() -> &'static str {
+    fetching_older_in(crate::language())
+}
+
+/// [`fetching_older`] in a given language.
+pub fn fetching_older_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Ältere Mails werden geholt …",
+        Language::English => "Fetching older mails …",
+    }
+}
+
+/// Alle
+pub fn filter_all() -> &'static str {
+    filter_all_in(crate::language())
+}
+
+/// [`filter_all`] in a given language.
+pub fn filter_all_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Alle",
+        Language::English => "All",
+    }
+}
+
+/// Markiert
+pub fn filter_flagged() -> &'static str {
+    filter_flagged_in(crate::language())
+}
+
+/// [`filter_flagged`] in a given language.
+pub fn filter_flagged_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Markiert",
+        Language::English => "Flagged",
+    }
+}
+
+/// Ungelesen
+pub fn filter_unread() -> &'static str {
+    filter_unread_in(crate::language())
+}
+
+/// [`filter_unread`] in a given language.
+pub fn filter_unread_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Ungelesen",
+        Language::English => "Unread",
+    }
+}
+
+/// Mit Anhang
+pub fn filter_with_attachment() -> &'static str {
+    filter_with_attachment_in(crate::language())
+}
+
+/// [`filter_with_attachment`] in a given language.
+pub fn filter_with_attachment_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Mit Anhang",
+        Language::English => "With attachment",
+    }
+}
+
+/// Markieren
+pub fn flag() -> &'static str {
+    flag_in(crate::language())
+}
+
+/// [`flag`] in a given language.
+pub fn flag_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Markieren",
+        Language::English => "Flag",
+    }
+}
+
+/// Serifenlos
+pub fn font_sans() -> &'static str {
+    font_sans_in(crate::language())
+}
+
+/// [`font_sans`] in a given language.
+pub fn font_sans_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Serifenlos",
+        Language::English => "Sans-serif",
+    }
+}
+
+/// Mit Serifen
+pub fn font_serif() -> &'static str {
+    font_serif_in(crate::language())
+}
+
+/// [`font_serif`] in a given language.
+pub fn font_serif_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Mit Serifen",
+        Language::English => "Serif",
+    }
+}
+
+/// Schriftgröße
+pub fn font_size() -> &'static str {
+    font_size_in(crate::language())
+}
+
+/// [`font_size`] in a given language.
+pub fn font_size_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Schriftgröße",
+        Language::English => "Font size",
+    }
+}
+
+/// Formatiert
+pub fn formatted() -> &'static str {
+    formatted_in(crate::language())
+}
+
+/// [`formatted`] in a given language.
+pub fn formatted_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Formatiert",
+        Language::English => "Formatted",
+    }
+}
+
+/// Weiterleiten
+pub fn forward() -> &'static str {
+    forward_in(crate::language())
+}
+
+/// [`forward`] in a given language.
+pub fn forward_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Weiterleiten",
+        Language::English => "Forward",
+    }
+}
+
+/// Kopie: {cc}
+pub fn forward_cc(cc: impl std::fmt::Display) -> String {
+    forward_cc_in(crate::language(), cc)
+}
+
+/// [`forward_cc`] in a given language.
+pub fn forward_cc_in(language: Language, cc: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("Kopie: {cc}", cc = cc),
+        Language::English => format!("Cc: {cc}", cc = cc),
+    }
+}
+
+/// Datum: {date}
+pub fn forward_date(date: impl std::fmt::Display) -> String {
+    forward_date_in(crate::language(), date)
+}
+
+/// [`forward_date`] in a given language.
+pub fn forward_date_in(language: Language, date: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("Datum: {date}", date = date),
+        Language::English => format!("Date: {date}", date = date),
+    }
+}
+
+/// Von: {from}
+pub fn forward_from(from: impl std::fmt::Display) -> String {
+    forward_from_in(crate::language(), from)
+}
+
+/// [`forward_from`] in a given language.
+pub fn forward_from_in(language: Language, from: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("Von: {from}", from = from),
+        Language::English => format!("From: {from}", from = from),
+    }
+}
+
+/// ---------- Weitergeleitete Nachricht ----------
+///
+/// The core recognises both languages (signature placement), so the English text must stay as it is once released.
+pub fn forward_header() -> &'static str {
+    forward_header_in(crate::language())
+}
+
+/// [`forward_header`] in a given language.
+pub fn forward_header_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "---------- Weitergeleitete Nachricht ----------",
+        Language::English => "---------- Forwarded message ----------",
+    }
+}
+
+/// Betreff: {subject}
+pub fn forward_subject(subject: impl std::fmt::Display) -> String {
+    forward_subject_in(crate::language(), subject)
+}
+
+/// [`forward_subject`] in a given language.
+pub fn forward_subject_in(language: Language, subject: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("Betreff: {subject}", subject = subject),
+        Language::English => format!("Subject: {subject}", subject = subject),
+    }
+}
+
+/// An: {to}
+pub fn forward_to(to: impl std::fmt::Display) -> String {
+    forward_to_in(crate::language(), to)
+}
+
+/// [`forward_to`] in a given language.
+pub fn forward_to_in(language: Language, to: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("An: {to}", to = to),
+        Language::English => format!("To: {to}", to = to),
+    }
+}
+
+/// Überschrift 1
+pub fn heading_1() -> &'static str {
+    heading_1_in(crate::language())
+}
+
+/// [`heading_1`] in a given language.
+pub fn heading_1_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Überschrift 1",
+        Language::English => "Heading 1",
+    }
+}
+
+/// Überschrift 2
+pub fn heading_2() -> &'static str {
+    heading_2_in(crate::language())
+}
+
+/// [`heading_2`] in a given language.
+pub fn heading_2_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Überschrift 2",
+        Language::English => "Heading 2",
+    }
+}
+
+/// Überschrift 3
+pub fn heading_3() -> &'static str {
+    heading_3_in(crate::language())
+}
+
+/// [`heading_3`] in a given language.
+pub fn heading_3_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Überschrift 3",
+        Language::English => "Heading 3",
+    }
+}
+
+/// Verlauf ausblenden
+pub fn hide_history() -> &'static str {
+    hide_history_in(crate::language())
+}
+
+/// [`hide_history`] in a given language.
+pub fn hide_history_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Verlauf ausblenden",
+        Language::English => "Hide history",
+    }
+}
+
+/// Verlauf eingeblendet
+pub fn history_shown() -> &'static str {
+    history_shown_in(crate::language())
+}
+
+/// [`history_shown`] in a given language.
+pub fn history_shown_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Verlauf eingeblendet",
+        Language::English => "History shown",
+    }
+}
+
+/// Bilder von {sender} laden automatisch.
+pub fn images_load_automatically_from(sender: impl std::fmt::Display) -> String {
+    images_load_automatically_from_in(crate::language(), sender)
+}
+
+/// [`images_load_automatically_from`] in a given language.
+pub fn images_load_automatically_from_in(language: Language, sender: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("Bilder von {sender} laden automatisch.", sender = sender),
+        Language::English => format!("Images from {sender} load automatically.", sender = sender),
+    }
+}
+
+/// auf {name}
+pub fn in_reply_to(name: impl std::fmt::Display) -> String {
+    in_reply_to_in(crate::language(), name)
+}
+
+/// [`in_reply_to`] in a given language.
+pub fn in_reply_to_in(language: Language, name: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("auf {name}", name = name),
+        Language::English => format!("to {name}", name = name),
+    }
+}
+
+/// auf deine Nachricht
+///
+/// Under a message that answers one further up: “in reply to your message”.
+pub fn in_reply_to_you() -> &'static str {
+    in_reply_to_you_in(crate::language())
+}
+
+/// [`in_reply_to_you`] in a given language.
+pub fn in_reply_to_you_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "auf deine Nachricht",
+        Language::English => "to your message",
+    }
+}
+
+/// HTML einfügen …
+pub fn insert_html_ellipsis() -> &'static str {
+    insert_html_ellipsis_in(crate::language())
+}
+
+/// [`insert_html_ellipsis`] in a given language.
+pub fn insert_html_ellipsis_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "HTML einfügen …",
+        Language::English => "Insert HTML …",
+    }
+}
+
+/// https://… oder name@…
+pub fn link_hint() -> &'static str {
+    link_hint_in(crate::language())
+}
+
+/// [`link_hint`] in a given language.
+pub fn link_hint_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "https://… oder name@…",
+        Language::English => "https://… or name@…",
+    }
+}
+
+/// Aus Datei laden …
+pub fn load_from_file() -> &'static str {
+    load_from_file_in(crate::language())
+}
+
+/// [`load_from_file`] in a given language.
+pub fn load_from_file_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Aus Datei laden …",
+        Language::English => "Load from file …",
+    }
+}
+
+/// Bilder laden
+pub fn load_images() -> &'static str {
+    load_images_in(crate::language())
+}
+
+/// [`load_images`] in a given language.
+pub fn load_images_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Bilder laden",
+        Language::English => "Load images",
+    }
+}
+
+/// Bilder automatisch laden
+pub fn load_images_automatically() -> &'static str {
+    load_images_automatically_in(crate::language())
+}
+
+/// [`load_images_automatically`] in a given language.
+pub fn load_images_automatically_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Bilder automatisch laden",
+        Language::English => "Load images automatically",
+    }
+}
+
+/// Anmeldung
+pub fn login() -> &'static str {
+    login_in(crate::language())
+}
+
+/// [`login`] in a given language.
+pub fn login_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Anmeldung",
+        Language::English => "Login",
+    }
+}
+
+/// Schrift in Mails
+pub fn mail_font() -> &'static str {
+    mail_font_in(crate::language())
+}
+
+/// [`mail_font`] in a given language.
+pub fn mail_font_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Schrift in Mails",
+        Language::English => "Font in mails",
+    }
+}
+
+/// Für Mails, die keine Schrift nennen. Thunderbird zeigt sie serifenlos.
+pub fn mail_font_hint() -> &'static str {
+    mail_font_hint_in(crate::language())
+}
+
+/// [`mail_font_hint`] in a given language.
+pub fn mail_font_hint_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Für Mails, die keine Schrift nennen. Thunderbird zeigt sie serifenlos.",
+        Language::English => "For mails that name no font. Thunderbird shows them sans-serif.",
+    }
+}
+
+/// Als gelesen markieren
+pub fn mark_read() -> &'static str {
+    mark_read_in(crate::language())
+}
+
+/// [`mark_read`] in a given language.
+pub fn mark_read_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Als gelesen markieren",
+        Language::English => "Mark as read",
+    }
+}
+
+/// Als ungelesen markieren
+pub fn mark_unread() -> &'static str {
+    mark_unread_in(crate::language())
+}
+
+/// [`mark_unread`] in a given language.
+pub fn mark_unread_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Als ungelesen markieren",
+        Language::English => "Mark as unread",
+    }
+}
+
+/// Nachricht
+pub fn message() -> &'static str {
+    message_in(crate::language())
+}
+
+/// [`message`] in a given language.
+pub fn message_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Nachricht",
+        Language::English => "Message",
+    }
+}
+
+/// Die Nachricht ist leer.
+pub fn message_empty() -> &'static str {
+    message_empty_in(crate::language())
+}
+
+/// [`message_empty`] in a given language.
+pub fn message_empty_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Die Nachricht ist leer.",
+        Language::English => "The message is empty.",
+    }
+}
+
+/// Modell
+pub fn model() -> &'static str {
+    model_in(crate::language())
+}
+
+/// [`model`] in a given language.
+pub fn model_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Modell",
+        Language::English => "Model",
+    }
+}
+
+/// Verschieben nach
+pub fn move_to() -> &'static str {
+    move_to_in(crate::language())
+}
+
+/// [`move_to`] in a given language.
+pub fn move_to_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Verschieben nach",
+        Language::English => "Move to",
+    }
+}
+
+/// Ohne Passwort geht es nicht.
+pub fn needs_password() -> &'static str {
+    needs_password_in(crate::language())
+}
+
+/// [`needs_password`] in a given language.
+pub fn needs_password_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Ohne Passwort geht es nicht.",
+        Language::English => "A password is required.",
+    }
+}
+
+/// Ohne Server geht es nicht.
+pub fn needs_server() -> &'static str {
+    needs_server_in(crate::language())
+}
+
+/// [`needs_server`] in a given language.
+pub fn needs_server_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Ohne Server geht es nicht.",
+        Language::English => "A server is required.",
+    }
+}
+
+/// Neuer API-Schlüssel
+pub fn new_api_key() -> &'static str {
+    new_api_key_in(crate::language())
+}
+
+/// [`new_api_key`] in a given language.
+pub fn new_api_key_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Neuer API-Schlüssel",
+        Language::English => "New API key",
+    }
+}
+
+/// Neue Post
+pub fn new_mail() -> &'static str {
+    new_mail_in(crate::language())
+}
+
+/// [`new_mail`] in a given language.
+pub fn new_mail_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Neue Post",
+        Language::English => "New mail",
+    }
+}
+
+/// Nächste Woche
+pub fn next_week() -> &'static str {
+    next_week_in(crate::language())
+}
+
+/// [`next_week`] in a given language.
+pub fn next_week_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Nächste Woche",
+        Language::English => "Next week",
+    }
+}
+
+/// Noch kein Konto eingerichtet.
+pub fn no_account_yet() -> &'static str {
+    no_account_yet_in(crate::language())
+}
+
+/// [`no_account_yet`] in a given language.
+pub fn no_account_yet_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Noch kein Konto eingerichtet.",
+        Language::English => "No account set up yet.",
+    }
+}
+
+/// Ohne Farbe
+pub fn no_color() -> &'static str {
+    no_color_in(crate::language())
+}
+
+/// [`no_color`] in a given language.
+pub fn no_color_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Ohne Farbe",
+        Language::English => "No colour",
+    }
+}
+
+/// Keine Nachrichten in diesem Ordner.
+pub fn no_messages_in_folder() -> &'static str {
+    no_messages_in_folder_in(crate::language())
+}
+
+/// [`no_messages_in_folder`] in a given language.
+pub fn no_messages_in_folder_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Keine Nachrichten in diesem Ordner.",
+        Language::English => "No messages in this folder.",
+    }
+}
+
+/// Keine älteren Mails in diesem Ordner.
+pub fn no_older_mails() -> &'static str {
+    no_older_mails_in(crate::language())
+}
+
+/// [`no_older_mails`] in a given language.
+pub fn no_older_mails_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Keine älteren Mails in diesem Ordner.",
+        Language::English => "No older mails in this folder.",
+    }
+}
+
+/// (kein Betreff)
+pub fn no_subject_notification() -> &'static str {
+    no_subject_notification_in(crate::language())
+}
+
+/// [`no_subject_notification`] in a given language.
+pub fn no_subject_notification_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "(kein Betreff)",
+        Language::English => "(no subject)",
+    }
+}
+
+/// Nicht geholt: {reason}
+pub fn not_fetched(reason: impl std::fmt::Display) -> String {
+    not_fetched_in(crate::language(), reason)
+}
+
+/// [`not_fetched`] in a given language.
+pub fn not_fetched_in(language: Language, reason: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("Nicht geholt: {reason}", reason = reason),
+        Language::English => format!("Not fetched: {reason}", reason = reason),
+    }
+}
+
+/// Benachrichtigungen
+pub fn notifications() -> &'static str {
+    notifications_in(crate::language())
+}
+
+/// [`notifications`] in a given language.
+pub fn notifications_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Benachrichtigungen",
+        Language::English => "Notifications",
+    }
+}
+
+/// Nummerierte Liste
+pub fn numbered_list() -> &'static str {
+    numbered_list_in(crate::language())
+}
+
+/// [`numbered_list`] in a given language.
+pub fn numbered_list_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Nummerierte Liste",
+        Language::English => "Numbered list",
+    }
+}
+
+/// Aus
+pub fn off() -> &'static str {
+    off_in(crate::language())
+}
+
+/// [`off`] in a given language.
+pub fn off_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Aus",
+        Language::English => "Off",
+    }
+}
+
+/// {count} ältere Nachricht / {count} ältere Nachrichten
+///
+/// The apps showed only the plural form; the singular is new.
+pub fn older_messages(count: u64) -> String {
+    older_messages_in(crate::language(), count)
+}
+
+/// [`older_messages`] in a given language.
+pub fn older_messages_in(language: Language, count: u64) -> String {
+    match (language, count == 1) {
+        (Language::German, true) => format!("{count} ältere Nachricht", count = count),
+        (Language::German, false) => format!("{count} ältere Nachrichten", count = count),
+        (Language::English, true) => format!("{count} older message", count = count),
+        (Language::English, false) => format!("{count} older messages", count = count),
+    }
+}
+
+/// Nur Mails auf diesem Gerät.
+pub fn only_mails_on_device() -> &'static str {
+    only_mails_on_device_in(crate::language())
+}
+
+/// [`only_mails_on_device`] in a given language.
+pub fn only_mails_on_device_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Nur Mails auf diesem Gerät.",
+        Language::English => "Only mails on this device.",
+    }
+}
+
+/// Öffnen
+pub fn open() -> &'static str {
+    open_in(crate::language())
+}
+
+/// [`open`] in a given language.
+pub fn open_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Öffnen",
+        Language::English => "Open",
+    }
+}
+
+/// Im Browser öffnen
+pub fn open_in_browser() -> &'static str {
+    open_in_browser_in(crate::language())
+}
+
+/// [`open_in_browser`] in a given language.
+pub fn open_in_browser_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Im Browser öffnen",
+        Language::English => "Open in browser",
+    }
+}
+
+/// Verweis öffnen?
+pub fn open_link_question() -> &'static str {
+    open_link_question_in(crate::language())
+}
+
+/// [`open_link_question`] in a given language.
+pub fn open_link_question_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Verweis öffnen?",
+        Language::English => "Open link?",
+    }
+}
+
+/// von Claude
+pub fn origin_claude() -> &'static str {
+    origin_claude_in(crate::language())
+}
+
+/// [`origin_claude`] in a given language.
+pub fn origin_claude_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "von Claude",
+        Language::English => "by Claude",
+    }
+}
+
+/// von Claude (Abo)
+pub fn origin_claude_subscription() -> &'static str {
+    origin_claude_subscription_in(crate::language())
+}
+
+/// [`origin_claude_subscription`] in a given language.
+pub fn origin_claude_subscription_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "von Claude (Abo)",
+        Language::English => "by Claude (subscription)",
+    }
+}
+
+/// von Ollama {model}
+pub fn origin_ollama(model: impl std::fmt::Display) -> String {
+    origin_ollama_in(crate::language(), model)
+}
+
+/// [`origin_ollama`] in a given language.
+pub fn origin_ollama_in(language: Language, model: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("von Ollama {model}", model = model),
+        Language::English => format!("by Ollama {model}", model = model),
+    }
+}
+
+/// Originalansicht
+pub fn original_view() -> &'static str {
+    original_view_in(crate::language())
+}
+
+/// [`original_view`] in a given language.
+pub fn original_view_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Originalansicht",
+        Language::English => "Original view",
+    }
+}
+
+/// Postausgang (SMTP)
+pub fn outgoing_smtp() -> &'static str {
+    outgoing_smtp_in(crate::language())
+}
+
+/// [`outgoing_smtp`] in a given language.
+pub fn outgoing_smtp_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Postausgang (SMTP)",
+        Language::English => "Outgoing (SMTP)",
+    }
+}
+
+/// Passwort
+pub fn password() -> &'static str {
+    password_in(crate::language())
+}
+
+/// [`password`] in a given language.
+pub fn password_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Passwort",
+        Language::English => "Password",
+    }
+}
+
+/// Datum wählen…
+pub fn pick_date() -> &'static str {
+    pick_date_in(crate::language())
+}
+
+/// [`pick_date`] in a given language.
+pub fn pick_date_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Datum wählen…",
+        Language::English => "Pick a date…",
+    }
+}
+
+/// Erst eine Quelle wählen.
+pub fn pick_source_first() -> &'static str {
+    pick_source_first_in(crate::language())
+}
+
+/// [`pick_source_first`] in a given language.
+pub fn pick_source_first_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Erst eine Quelle wählen.",
+        Language::English => "Pick a source first.",
+    }
+}
+
+/// Nur Text
+pub fn plain_text() -> &'static str {
+    plain_text_in(crate::language())
+}
+
+/// [`plain_text`] in a given language.
+pub fn plain_text_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Nur Text",
+        Language::English => "Plain text",
+    }
+}
+
+/// Schlichte Ansicht
+pub fn plain_view() -> &'static str {
+    plain_view_in(crate::language())
+}
+
+/// [`plain_view`] in a given language.
+pub fn plain_view_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Schlichte Ansicht",
+        Language::English => "Plain view",
+    }
+}
+
+/// Protokoll
+pub fn protocol() -> &'static str {
+    protocol_in(crate::language())
+}
+
+/// [`protocol`] in a given language.
+pub fn protocol_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Protokoll",
+        Language::English => "Protocol",
+    }
+}
+
+/// Am {date} schrieb {sender}:
+///
+/// Above the quote of a reply; goes into the mail, in the app's language. The core recognises the line by its trailing colon.
+pub fn quote_attribution(date: impl std::fmt::Display, sender: impl std::fmt::Display) -> String {
+    quote_attribution_in(crate::language(), date, sender)
+}
+
+/// [`quote_attribution`] in a given language.
+pub fn quote_attribution_in(language: Language, date: impl std::fmt::Display, sender: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("Am {date} schrieb {sender}:", date = date, sender = sender),
+        Language::English => format!("On {date}, {sender} wrote:", date = date, sender = sender),
+    }
+}
+
+/// Lesen
+pub fn reading() -> &'static str {
+    reading_in(crate::language())
+}
+
+/// [`reading`] in a given language.
+pub fn reading_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Lesen",
+        Language::English => "Reading",
+    }
+}
+
+/// Entfernen
+pub fn remove() -> &'static str {
+    remove_in(crate::language())
+}
+
+/// [`remove`] in a given language.
+pub fn remove_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Entfernen",
+        Language::English => "Remove",
+    }
+}
+
+/// Konto entfernen
+pub fn remove_account() -> &'static str {
+    remove_account_in(crate::language())
+}
+
+/// [`remove_account`] in a given language.
+pub fn remove_account_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Konto entfernen",
+        Language::English => "Remove account",
+    }
+}
+
+/// Antworten
+pub fn reply() -> &'static str {
+    reply_in(crate::language())
+}
+
+/// [`reply`] in a given language.
+pub fn reply_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Antworten",
+        Language::English => "Reply",
+    }
+}
+
+/// Allen antworten
+pub fn reply_all() -> &'static str {
+    reply_all_in(crate::language())
+}
+
+/// [`reply_all`] in a given language.
+pub fn reply_all_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Allen antworten",
+        Language::English => "Reply all",
+    }
+}
+
+/// Erneut versuchen
+pub fn retry() -> &'static str {
+    retry_in(crate::language())
+}
+
+/// [`retry`] in a given language.
+pub fn retry_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Erneut versuchen",
+        Language::English => "Try again",
+    }
+}
+
+/// Speichern
+pub fn save() -> &'static str {
+    save_in(crate::language())
+}
+
+/// [`save`] in a given language.
+pub fn save_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Speichern",
+        Language::English => "Save",
+    }
+}
+
+/// Gespeichert
+pub fn saved() -> &'static str {
+    saved_in(crate::language())
+}
+
+/// [`saved`] in a given language.
+pub fn saved_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Gespeichert",
+        Language::English => "Saved",
+    }
+}
+
+/// Gespeichert. {sentence}
+pub fn saved_sentence(sentence: impl std::fmt::Display) -> String {
+    saved_sentence_in(crate::language(), sentence)
+}
+
+/// [`saved_sentence`] in a given language.
+pub fn saved_sentence_in(language: Language, sentence: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("Gespeichert. {sentence}", sentence = sentence),
+        Language::English => format!("Saved. {sentence}", sentence = sentence),
+    }
+}
+
+/// Suche
+pub fn search() -> &'static str {
+    search_in(crate::language())
+}
+
+/// [`search`] in a given language.
+pub fn search_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Suche",
+        Language::English => "Search",
+    }
+}
+
+/// Auch auf dem Server suchen
+pub fn search_on_server() -> &'static str {
+    search_on_server_in(crate::language())
+}
+
+/// [`search_on_server`] in a given language.
+pub fn search_on_server_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Auch auf dem Server suchen",
+        Language::English => "Also search on the server",
+    }
+}
+
+/// Auch auf dem Server gesucht.
+pub fn searched_on_server() -> &'static str {
+    searched_on_server_in(crate::language())
+}
+
+/// [`searched_on_server`] in a given language.
+pub fn searched_on_server_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Auch auf dem Server gesucht.",
+        Language::English => "Also searched on the server.",
+    }
+}
+
+/// Suche auf dem Server …
+pub fn searching_on_server() -> &'static str {
+    searching_on_server_in(crate::language())
+}
+
+/// [`searching_on_server`] in a given language.
+pub fn searching_on_server_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Suche auf dem Server …",
+        Language::English => "Searching on the server …",
+    }
+}
+
+/// {count} ausgewählt / {count} ausgewählt
+pub fn selected_count(count: u64) -> String {
+    selected_count_in(crate::language(), count)
+}
+
+/// [`selected_count`] in a given language.
+pub fn selected_count_in(language: Language, count: u64) -> String {
+    match (language, count == 1) {
+        (Language::German, true) => format!("{count} ausgewählt", count = count),
+        (Language::German, false) => format!("{count} ausgewählt", count = count),
+        (Language::English, true) => format!("{count} selected", count = count),
+        (Language::English, false) => format!("{count} selected", count = count),
+    }
+}
+
+/// Senden
+pub fn send() -> &'static str {
+    send_in(crate::language())
+}
+
+/// [`send`] in a given language.
+pub fn send_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Senden",
+        Language::English => "Send",
+    }
+}
+
+/// Trotzdem senden
+pub fn send_anyway() -> &'static str {
+    send_anyway_in(crate::language())
+}
+
+/// [`send_anyway`] in a given language.
+pub fn send_anyway_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Trotzdem senden",
+        Language::English => "Send anyway",
+    }
+}
+
+/// Gesendet.
+pub fn sent_done() -> &'static str {
+    sent_done_in(crate::language())
+}
+
+/// [`sent_done`] in a given language.
+pub fn sent_done_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Gesendet.",
+        Language::English => "Sent.",
+    }
+}
+
+/// Einstellungen
+pub fn settings() -> &'static str {
+    settings_in(crate::language())
+}
+
+/// [`settings`] in a given language.
+pub fn settings_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Einstellungen",
+        Language::English => "Settings",
+    }
+}
+
+/// Einstellungen → Assistent
+pub fn settings_assistant() -> &'static str {
+    settings_assistant_in(crate::language())
+}
+
+/// [`settings_assistant`] in a given language.
+pub fn settings_assistant_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Einstellungen → Assistent",
+        Language::English => "Settings → Assistant",
+    }
+}
+
+/// Signatur kürzen
+pub fn shorten_signature() -> &'static str {
+    shorten_signature_in(crate::language())
+}
+
+/// [`shorten_signature`] in a given language.
+pub fn shorten_signature_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Signatur kürzen",
+        Language::English => "Shorten signature",
+    }
+}
+
+/// Anzeigen
+pub fn show() -> &'static str {
+    show_in(crate::language())
+}
+
+/// [`show`] in a given language.
+pub fn show_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Anzeigen",
+        Language::English => "Show",
+    }
+}
+
+/// Verlauf zeigen
+pub fn show_history() -> &'static str {
+    show_history_in(crate::language())
+}
+
+/// [`show_history`] in a given language.
+pub fn show_history_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Verlauf zeigen",
+        Language::English => "Show history",
+    }
+}
+
+/// Signatur
+pub fn signature() -> &'static str {
+    signature_in(crate::language())
+}
+
+/// [`signature`] in a given language.
+pub fn signature_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Signatur",
+        Language::English => "Signature",
+    }
+}
+
+/// Signatur wie zuvor: {row}
+pub fn signature_as_before(row: impl std::fmt::Display) -> String {
+    signature_as_before_in(crate::language(), row)
+}
+
+/// [`signature_as_before`] in a given language.
+pub fn signature_as_before_in(language: Language, row: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("Signatur wie zuvor: {row}", row = row),
+        Language::English => format!("Signature as before: {row}", row = row),
+    }
+}
+
+/// Groß
+pub fn size_large() -> &'static str {
+    size_large_in(crate::language())
+}
+
+/// [`size_large`] in a given language.
+pub fn size_large_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Groß",
+        Language::English => "Large",
+    }
+}
+
+/// Normal
+pub fn size_normal() -> &'static str {
+    size_normal_in(crate::language())
+}
+
+/// [`size_normal`] in a given language.
+pub fn size_normal_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Normal",
+        Language::English => "Normal",
+    }
+}
+
+/// Klein
+pub fn size_small() -> &'static str {
+    size_small_in(crate::language())
+}
+
+/// [`size_small`] in a given language.
+pub fn size_small_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Klein",
+        Language::English => "Small",
+    }
+}
+
+/// Schlummern
+///
+/// The action. The folder's displayed name is folder_snoozed (core).
+pub fn snooze() -> &'static str {
+    snooze_in(crate::language())
+}
+
+/// [`snooze`] in a given language.
+pub fn snooze_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Schlummern",
+        Language::English => "Snooze",
+    }
+}
+
+/// Schlummern bis
+pub fn snooze_until() -> &'static str {
+    snooze_until_in(crate::language())
+}
+
+/// [`snooze_until`] in a given language.
+pub fn snooze_until_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Schlummern bis",
+        Language::English => "Snooze until",
+    }
+}
+
+/// Neueste zuerst
+pub fn sort_newest_first() -> &'static str {
+    sort_newest_first_in(crate::language())
+}
+
+/// [`sort_newest_first`] in a given language.
+pub fn sort_newest_first_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Neueste zuerst",
+        Language::English => "Newest first",
+    }
+}
+
+/// Älteste zuerst
+pub fn sort_oldest_first() -> &'static str {
+    sort_oldest_first_in(crate::language())
+}
+
+/// [`sort_oldest_first`] in a given language.
+pub fn sort_oldest_first_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Älteste zuerst",
+        Language::English => "Oldest first",
+    }
+}
+
+/// Absender A–Z
+pub fn sort_sender() -> &'static str {
+    sort_sender_in(crate::language())
+}
+
+/// [`sort_sender`] in a given language.
+pub fn sort_sender_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Absender A–Z",
+        Language::English => "Sender A–Z",
+    }
+}
+
+/// Sortieren (dieser Ordner)
+pub fn sort_this_folder() -> &'static str {
+    sort_this_folder_in(crate::language())
+}
+
+/// [`sort_this_folder`] in a given language.
+pub fn sort_this_folder_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Sortieren (dieser Ordner)",
+        Language::English => "Sort (this folder)",
+    }
+}
+
+/// Quelle
+pub fn source() -> &'static str {
+    source_in(crate::language())
+}
+
+/// [`source`] in a given language.
+pub fn source_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Quelle",
+        Language::English => "Source",
+    }
+}
+
+/// Welches Modell die Mails liest. Ohne Quelle ist RustyMail ein Mail-Client ohne Assistent.
+pub fn source_explained() -> &'static str {
+    source_explained_in(crate::language())
+}
+
+/// [`source_explained`] in a given language.
+pub fn source_explained_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Welches Modell die Mails liest. Ohne Quelle ist RustyMail ein Mail-Client ohne Assistent.",
+        Language::English => "Which model reads the mails. Without a source RustyMail is a mail client without an assistant.",
+    }
+}
+
+/// Nicht mehr automatisch laden
+pub fn stop_loading_automatically() -> &'static str {
+    stop_loading_automatically_in(crate::language())
+}
+
+/// [`stop_loading_automatically`] in a given language.
+pub fn stop_loading_automatically_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Nicht mehr automatisch laden",
+        Language::English => "Stop loading automatically",
+    }
+}
+
+/// Durchgestrichen
+pub fn strikethrough() -> &'static str {
+    strikethrough_in(crate::language())
+}
+
+/// [`strikethrough`] in a given language.
+pub fn strikethrough_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Durchgestrichen",
+        Language::English => "Strikethrough",
+    }
+}
+
+/// Betreff
+pub fn subject() -> &'static str {
+    subject_in(crate::language())
+}
+
+/// [`subject`] in a given language.
+pub fn subject_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Betreff",
+        Language::English => "Subject",
+    }
+}
+
+/// Vorschlag {origin} · bitte prüfen
+pub fn suggestion_check(origin: impl std::fmt::Display) -> String {
+    suggestion_check_in(crate::language(), origin)
+}
+
+/// [`suggestion_check`] in a given language.
+pub fn suggestion_check_in(language: Language, origin: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("Vorschlag {origin} · bitte prüfen", origin = origin),
+        Language::English => format!("Suggestion {origin} · please check", origin = origin),
+    }
+}
+
+/// Zusammenfassen
+pub fn summarize() -> &'static str {
+    summarize_in(crate::language())
+}
+
+/// [`summarize`] in a given language.
+pub fn summarize_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Zusammenfassen",
+        Language::English => "Summarize",
+    }
+}
+
+/// {who} fasst zusammen …
+///
+/// {who} is Claude, Claude (Abo) or Ollama <model> — the apps stripped “von ” from the origin; pass the name instead.
+pub fn summarizing(who: impl std::fmt::Display) -> String {
+    summarizing_in(crate::language(), who)
+}
+
+/// [`summarizing`] in a given language.
+pub fn summarizing_in(language: Language, who: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("{who} fasst zusammen …", who = who),
+        Language::English => format!("{who} is summarizing …", who = who),
+    }
+}
+
+/// {who} fasst zusammen … Ist das Modell noch nicht geladen, lädt Ollama es zuerst; das kann eine Weile dauern.
+pub fn summarizing_ollama(who: impl std::fmt::Display) -> String {
+    summarizing_ollama_in(crate::language(), who)
+}
+
+/// [`summarizing_ollama`] in a given language.
+pub fn summarizing_ollama_in(language: Language, who: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("{who} fasst zusammen … Ist das Modell noch nicht geladen, lädt Ollama es zuerst; das kann eine Weile dauern.", who = who),
+        Language::English => format!("{who} is summarizing … If the model is not loaded yet, Ollama loads it first; that can take a while.", who = who),
+    }
+}
+
+/// Zusammenfassung
+pub fn summary() -> &'static str {
+    summary_in(crate::language())
+}
+
+/// [`summary`] in a given language.
+pub fn summary_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Zusammenfassung",
+        Language::English => "Summary",
+    }
+}
+
+/// Wechselst du zu einem anderen Ziel, musst du den Assistenten für jedes Konto neu einschalten.
+pub fn switch_target_warning() -> &'static str {
+    switch_target_warning_in(crate::language())
+}
+
+/// [`switch_target_warning`] in a given language.
+pub fn switch_target_warning_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Wechselst du zu einem anderen Ziel, musst du den Assistenten für jedes Konto neu einschalten.",
+        Language::English => "If you switch to another target, you have to switch the assistant on again for each account.",
+    }
+}
+
+/// Bilder übernehmen ({count})
+pub fn take_over_images(count: u64) -> String {
+    take_over_images_in(crate::language(), count)
+}
+
+/// [`take_over_images`] in a given language.
+pub fn take_over_images_in(language: Language, count: u64) -> String {
+    match language {
+        Language::German => format!("Bilder übernehmen ({count})", count = count),
+        Language::English => format!("Take over images ({count})", count = count),
+    }
+}
+
+/// Der Text der Mails, die du zusammenfassen lässt, geht an Anthropic (USA).
+///
+/// The apps glued this from a START constant; it is one sentence now.
+pub fn target_anthropic() -> &'static str {
+    target_anthropic_in(crate::language())
+}
+
+/// [`target_anthropic`] in a given language.
+pub fn target_anthropic_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Der Text der Mails, die du zusammenfassen lässt, geht an Anthropic (USA).",
+        Language::English => "The text of the mails you have summarized goes to Anthropic (USA).",
+    }
+}
+
+/// Der Text der Mails, die du zusammenfassen lässt, geht an das Ollama unter {address}.
+pub fn target_ollama_remote(address: impl std::fmt::Display) -> String {
+    target_ollama_remote_in(crate::language(), address)
+}
+
+/// [`target_ollama_remote`] in a given language.
+pub fn target_ollama_remote_in(language: Language, address: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("Der Text der Mails, die du zusammenfassen lässt, geht an das Ollama unter {address}.", address = address),
+        Language::English => format!("The text of the mails you have summarized goes to the Ollama at {address}.", address = address),
+    }
+}
+
+/// Der Text der Mails, die du zusammenfassen lässt, bleibt auf diesem Rechner (Ollama unter {address}).
+pub fn target_ollama_this_computer(address: impl std::fmt::Display) -> String {
+    target_ollama_this_computer_in(crate::language(), address)
+}
+
+/// [`target_ollama_this_computer`] in a given language.
+pub fn target_ollama_this_computer_in(language: Language, address: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("Der Text der Mails, die du zusammenfassen lässt, bleibt auf diesem Rechner (Ollama unter {address}).", address = address),
+        Language::English => format!("The text of the mails you have summarized stays on this computer (Ollama at {address}).", address = address),
+    }
+}
+
+/// Der Text der Mails, die du zusammenfassen lässt, geht über dein installiertes claude an Anthropic (USA), abgerechnet über dein Abo.
+pub fn target_subscription() -> &'static str {
+    target_subscription_in(crate::language())
+}
+
+/// [`target_subscription`] in a given language.
+pub fn target_subscription_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Der Text der Mails, die du zusammenfassen lässt, geht über dein installiertes claude an Anthropic (USA), abgerechnet über dein Abo.",
+        Language::English => "The text of the mails you have summarized goes through your installed claude to Anthropic (USA), billed through your subscription.",
+    }
+}
+
+/// Text
+pub fn text() -> &'static str {
+    text_in(crate::language())
+}
+
+/// [`text`] in a given language.
+pub fn text_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Text",
+        Language::English => "Text",
+    }
+}
+
+/// Textfarbe
+pub fn text_color() -> &'static str {
+    text_color_in(crate::language())
+}
+
+/// [`text_color`] in a given language.
+pub fn text_color_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Textfarbe",
+        Language::English => "Text colour",
+    }
+}
+
+/// Heute Abend
+pub fn this_evening() -> &'static str {
+    this_evening_in(crate::language())
+}
+
+/// [`this_evening`] in a given language.
+pub fn this_evening_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Heute Abend",
+        Language::English => "This evening",
+    }
+}
+
+/// {count} Gespräch / {count} Gespräche
+///
+/// The apps showed only the plural form; the singular is new.
+pub fn thread_count(count: u64) -> String {
+    thread_count_in(crate::language(), count)
+}
+
+/// [`thread_count`] in a given language.
+pub fn thread_count_in(language: Language, count: u64) -> String {
+    match (language, count == 1) {
+        (Language::German, true) => format!("{count} Gespräch", count = count),
+        (Language::German, false) => format!("{count} Gespräche", count = count),
+        (Language::English, true) => format!("{count} conversation", count = count),
+        (Language::English, false) => format!("{count} conversations", count = count),
+    }
+}
+
+/// an {recipients}
+pub fn to_recipients(recipients: impl std::fmt::Display) -> String {
+    to_recipients_in(crate::language(), recipients)
+}
+
+/// [`to_recipients`] in a given language.
+pub fn to_recipients_in(language: Language, recipients: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("an {recipients}", recipients = recipients),
+        Language::English => format!("to {recipients}", recipients = recipients),
+    }
+}
+
+/// Heute
+pub fn today() -> &'static str {
+    today_in(crate::language())
+}
+
+/// [`today`] in a given language.
+pub fn today_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Heute",
+        Language::English => "Today",
+    }
+}
+
+/// morgen {time}
+pub fn tomorrow_at(time: impl std::fmt::Display) -> String {
+    tomorrow_at_in(crate::language(), time)
+}
+
+/// [`tomorrow_at`] in a given language.
+pub fn tomorrow_at_in(language: Language, time: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("morgen {time}", time = time),
+        Language::English => format!("tomorrow {time}", time = time),
+    }
+}
+
+/// Morgen früh
+pub fn tomorrow_morning() -> &'static str {
+    tomorrow_morning_in(crate::language())
+}
+
+/// [`tomorrow_morning`] in a given language.
+pub fn tomorrow_morning_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Morgen früh",
+        Language::English => "Tomorrow morning",
+    }
+}
+
+/// Zu viele Anfragen an das Modell. Bitte in etwa {seconds} Sekunden noch einmal.
+pub fn too_many_requests_retry_in(seconds: u64) -> String {
+    too_many_requests_retry_in_in(crate::language(), seconds)
+}
+
+/// [`too_many_requests_retry_in`] in a given language.
+pub fn too_many_requests_retry_in_in(language: Language, seconds: u64) -> String {
+    match language {
+        Language::German => format!("Zu viele Anfragen an das Modell. Bitte in etwa {seconds} Sekunden noch einmal.", seconds = seconds),
+        Language::English => format!("Too many requests to the model. Please try again in about {seconds} seconds.", seconds = seconds),
+    }
+}
+
+/// Als gesendet behandeln
+pub fn treat_as_sent() -> &'static str {
+    treat_as_sent_in(crate::language())
+}
+
+/// [`treat_as_sent`] in a given language.
+pub fn treat_as_sent_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Als gesendet behandeln",
+        Language::English => "Treat as sent",
+    }
+}
+
+/// Rückgängig
+pub fn undo() -> &'static str {
+    undo_in(crate::language())
+}
+
+/// [`undo`] in a given language.
+pub fn undo_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Rückgängig",
+        Language::English => "Undo",
+    }
+}
+
+/// Markierung entfernen
+pub fn unflag() -> &'static str {
+    unflag_in(crate::language())
+}
+
+/// [`unflag`] in a given language.
+pub fn unflag_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Markierung entfernen",
+        Language::English => "Remove flag",
+    }
+}
+
+/// bis {when}
+pub fn until(when: impl std::fmt::Display) -> String {
+    until_in(crate::language(), when)
+}
+
+/// [`until`] in a given language.
+pub fn until_in(language: Language, when: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("bis {when}", when = when),
+        Language::English => format!("until {when}", when = when),
+    }
+}
+
+/// Ganze Signatur
+pub fn whole_signature() -> &'static str {
+    whole_signature_in(crate::language())
+}
+
+/// [`whole_signature`] in a given language.
+pub fn whole_signature_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Ganze Signatur",
+        Language::English => "Whole signature",
+    }
+}
+
+/// Formatiert schreiben
+pub fn write_formatted() -> &'static str {
+    write_formatted_in(crate::language())
+}
+
+/// [`write_formatted`] in a given language.
+pub fn write_formatted_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Formatiert schreiben",
+        Language::English => "Write formatted",
+    }
+}
+
+/// Gestern
+pub fn yesterday() -> &'static str {
+    yesterday_in(crate::language())
+}
+
+/// [`yesterday`] in a given language.
+pub fn yesterday_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Gestern",
+        Language::English => "Yesterday",
+    }
+}
