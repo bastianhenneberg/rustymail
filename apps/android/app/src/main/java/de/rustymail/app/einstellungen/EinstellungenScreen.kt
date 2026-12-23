@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import de.rustymail.app.kern.Farbschema
+import de.rustymail.app.kern.MailFont
 import de.rustymail.app.kern.Modus
 import de.rustymail.app.kern.ReadingOrder
 
@@ -118,6 +119,18 @@ private fun Aussehenwahl(
         ),
         aussehen.readingOrder,
         aktionen::readingOrder,
+    )
+    Ueberschrift("Schrift in Mails")
+    Text(
+        "Für Mails, die keine Schrift nennen. Thunderbird zeigt sie serifenlos.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp),
+    )
+    Auswahl(
+        listOf(MailFont.SANS_SERIF to "Serifenlos", MailFont.SERIF to "Mit Serifen"),
+        aussehen.mailFont,
+        aktionen::mailFont,
     )
 }
 

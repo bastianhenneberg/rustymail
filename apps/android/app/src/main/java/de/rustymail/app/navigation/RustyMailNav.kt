@@ -9,6 +9,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +41,7 @@ import de.rustymail.app.einstellungen.KontoScreen
 import de.rustymail.app.einstellungen.KontoViewModel
 import de.rustymail.app.einstellungen.Meldestand
 import de.rustymail.app.kern.Farbschema
+import de.rustymail.app.kern.MailFont
 import de.rustymail.app.kern.Modus
 import de.rustymail.app.kern.Quittung
 import de.rustymail.app.kern.ReadingOrder
@@ -62,6 +64,7 @@ import de.rustymail.app.suche.SucheAktionen
 import de.rustymail.app.suche.SucheScreen
 import de.rustymail.app.suche.SucheViewModel
 import de.rustymail.app.ui.Hauptknopf
+import de.rustymail.app.ui.LocalMailFont
 import de.rustymail.kern.Anbieter
 import de.rustymail.kern.AnhangAnsicht
 import de.rustymail.kern.Datei
@@ -78,6 +81,15 @@ import de.rustymail.kern.senderAvatar
 /** Die Bildschirme der App, nach [AppViewModel.stapel]. */
 @Composable
 fun RustyMailNav(
+    graph: AppGraph,
+    navigation: AppViewModel,
+) {
+    val mailFont by graph.mailFont.font.collectAsStateWithLifecycle()
+    CompositionLocalProvider(LocalMailFont provides mailFont) { Seiten(graph, navigation) }
+}
+
+@Composable
+private fun Seiten(
     graph: AppGraph,
     navigation: AppViewModel,
 ) {
@@ -446,6 +458,7 @@ private fun Einstellungen(
     val modus by graph.darstellung.modus.collectAsStateWithLifecycle()
     val farbschema by graph.farbwahl.schema.collectAsStateWithLifecycle()
     val readingOrder by graph.readingOrder.order.collectAsStateWithLifecycle()
+    val mailFont by graph.mailFont.font.collectAsStateWithLifecycle()
     val benachrichtigungen by graph.benachrichtigungen.an.collectAsStateWithLifecycle()
     val erlaubnis = rememberErlaubnis(graph)
     val oben = navigation.stapel.lastOrNull() == Route.Einstellungen
@@ -465,6 +478,8 @@ private fun Einstellungen(
 
                 override fun readingOrder(order: ReadingOrder) = graph.readingOrder.set(order)
 
+                override fun mailFont(font: MailFont) = graph.mailFont.set(font)
+
                 override fun benachrichtigungen(an: Boolean) {
                     graph.benachrichtigungen.setzen(an)
                     if (an) erlaubnis.fragen()
@@ -479,7 +494,7 @@ private fun Einstellungen(
         }
     EinstellungenScreen(
         stand,
-        Aussehen(modus, farbschema, readingOrder),
+        Aussehen(modus, farbschema, readingOrder, mailFont),
         Meldestand(benachrichtigungen, erlaubnis.erteilt),
         graph.version,
         aktionen,

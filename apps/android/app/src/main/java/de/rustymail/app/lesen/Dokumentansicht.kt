@@ -29,6 +29,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import de.rustymail.app.ui.LocalMailFont
+import de.rustymail.app.ui.forMail
 import de.rustymail.app.ui.zusatzfarben
 import de.rustymail.kern.Abschnitt
 import de.rustymail.kern.Block
@@ -44,6 +46,15 @@ import de.rustymail.kern.Koerper
  */
 @Composable
 fun Koerperansicht(
+    koerper: Koerper,
+    verweis: (String) -> Unit,
+) {
+    // The plain view names no font: the family chosen for such mails.
+    MaterialTheme(typography = MaterialTheme.typography.forMail(LocalMailFont.current)) { Koerper(koerper, verweis) }
+}
+
+@Composable
+private fun Koerper(
     koerper: Koerper,
     verweis: (String) -> Unit,
 ) {

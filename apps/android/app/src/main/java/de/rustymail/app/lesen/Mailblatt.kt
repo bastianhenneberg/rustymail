@@ -19,6 +19,8 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.viewinterop.AndroidView
+import de.rustymail.app.ui.LocalMailFont
+import de.rustymail.app.ui.web
 import java.io.ByteArrayInputStream
 
 /**
@@ -53,6 +55,7 @@ internal fun Blatt(
     modifier: Modifier,
     wand: () -> Wand,
 ) {
+    val font = LocalMailFont.current.web
     AndroidView(
         factory = { kontext ->
             // Die WebView liest hell/dunkel aus dem Thema ihres Kontexts, nicht aus Compose.
@@ -80,6 +83,8 @@ internal fun Blatt(
                     loadWithOverviewMode = true
                     builtInZoomControls = true
                     displayZoomControls = false
+                    // For mails that name no font, as chosen in the settings.
+                    standardFontFamily = font
                 }
                 if (!rollt) {
                     setOnScrollChangeListener { blatt, quer, hoch, _, _ -> if (hoch != 0) blatt.scrollTo(quer, 0) }
