@@ -67,11 +67,8 @@ pub enum AssistantError {
 impl From<ShapeError> for AssistantError {
     fn from(error: ShapeError) -> Self {
         match error {
-            ShapeError::TooLong {
-                char_count: char_count,
-                limit: limit,
-            } => Self::TooLong { char_count, limit },
-            ShapeError::Unusable { reason: reason } => Self::Unusable { reason },
+            ShapeError::TooLong { char_count, limit } => Self::TooLong { char_count, limit },
+            ShapeError::Unusable { reason } => Self::Unusable { reason },
             ShapeError::Empty | ShapeError::InvalidId => Self::Unusable {
                 reason: error.to_string(),
             },
