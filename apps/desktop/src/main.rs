@@ -1,37 +1,37 @@
-//! Die Desktop-Oberfläche: Linux, macOS und Windows aus einem Binary.
+//! The desktop UI: Linux, macOS and Windows from one binary.
 //!
-//! Gezeichnet mit GPUI und den Komponenten aus gpui-kit, ohne WebView. Das
-//! betrifft auch den Mailtext: Was an HTML in einer Nachricht steckt, hat der
-//! Kern zu einem flachen Dokumentmodell zerlegt, und diese App zeichnet es
-//! mit eigenen Mitteln. Ein Browser im Fenster kommt hier nicht hinein, und
-//! zwar nicht nur aus Geschmack: Er brächte eine Skript-Laufzeit und einen
-//! eigenen Netzzugang in die Anzeige fremder Post.
+//! Drawn with GPUI and the components from gpui-kit, without a WebView. That
+//! includes the mail text: whatever HTML a message carries, the core has
+//! broken it down into a flat document model, and this app draws it with
+//! its own means. A browser in the window does not go in here, and not just
+//! as a matter of taste: it would bring a script runtime and its own network
+//! access into the display of foreign mail.
 //!
-//! Die Oberfläche hält keinen Zustand, den der Kern nicht kennt. Sie fragt,
-//! stellt dar, und schickt Befehle — nichts, was sie hier entscheidet, darf
-//! auf iOS oder Android anders entschieden werden.
+//! The UI holds no state the core does not know. It asks, displays, and
+//! sends commands — nothing it decides here may be decided differently on
+//! iOS or Android.
 
-/// Das Kürzel zum Binden: `ctrl-…` unter Linux und Windows, `cmd-…` auf dem
-/// Mac. Nicht `secondary-…`: Das löst `KeyBinding::new` in gpui 0.3 nicht
-/// auf, sondern bricht beim Start ab (gemessen am 18.12.2026 auf macOS).
+/// The shortcut for binding: `ctrl-…` on Linux and Windows, `cmd-…` on the
+/// Mac. Not `secondary-…`: `KeyBinding::new` in gpui 0.3 does not resolve
+/// it, it aborts at startup instead (measured on 18.12.2026 on macOS).
 #[cfg(not(target_os = "macos"))]
-macro_rules! strg {
+macro_rules! ctrl {
     ($t:literal) => {
         concat!("ctrl-", $t)
     };
 }
 #[cfg(target_os = "macos")]
-macro_rules! strg {
+macro_rules! ctrl {
     ($t:literal) => {
         concat!("cmd-", $t)
     };
 }
 
-/// Dasselbe Kürzel, wie es im Hinweis steht: „Strg+B“ unter Linux und
-/// Windows, „⌘B“ auf dem Mac.
+/// The same shortcut as it appears in the hint: "Strg+B" on Linux and
+/// Windows, "⌘B" on the Mac.
 #[cfg(not(target_os = "macos"))]
-macro_rules! taste {
-    (umschalt $t:literal) => {
+macro_rules! shortcut {
+    (shift $t:literal) => {
         concat!("Strg+Umschalt+", $t)
     };
     ($t:literal) => {
@@ -39,8 +39,8 @@ macro_rules! taste {
     };
 }
 #[cfg(target_os = "macos")]
-macro_rules! taste {
-    (umschalt $t:literal) => {
+macro_rules! shortcut {
+    (shift $t:literal) => {
         concat!("⇧⌘", $t)
     };
     ($t:literal) => {
@@ -48,34 +48,34 @@ macro_rules! taste {
     };
 }
 
-mod absenderbild;
-mod altlast;
-mod assistent;
-mod assistent_seite;
-mod benachrichtigung;
-mod bereiche;
-mod bilderfreigabe;
-mod blaettern;
-mod browseranmeldung;
+mod account_password;
+mod account_setup;
+mod assistant;
+mod assistant_settings;
+mod browser_login;
+mod color_scheme;
+mod context_menu;
+mod drafts;
+mod drag;
 mod editor;
-mod einstellungen;
-mod entwuerfe;
-mod farbschema;
 mod folder_tree;
-mod klappen;
-mod konto_einrichten;
-mod konto_passwort;
-mod lesetext;
-mod listenwahl;
-mod mailschrift;
-mod markieren;
+mod keyring_store;
+mod legacy_cleanup;
+mod link;
+mod list_options;
+mod mail_font;
 mod multi_select;
-mod rechtsklick;
-mod signatur;
-mod tresor;
-mod verlauf;
-mod verweis;
-mod ziehen;
+mod notification;
+mod paging;
+mod pane_widths;
+mod remote_content;
+mod selectable_text;
+mod sender_avatar;
+mod settings;
+mod sidebar_collapse;
+mod signature;
+mod text_selection;
+mod timeline;
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -95,7 +95,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use farbschema::Farbschema;
+use color_scheme::ColorScheme;
 use mail_core::document::{Block, MailDocument, TextSection};
 use mail_core::{
     AccountChange, AccountInfo, AccountSettings, Address, AttachmentInfo, AuthMethod, ComposeKind,
@@ -104,45 +104,45 @@ use mail_core::{
     Provider, SearchHit, SearchResult, TextPiece, ThreadSummary, TlsMode,
 };
 
-const DIENST: &str = "rustymail";
+const SERVICE: &str = "rustymail";
 
-/// Höhe der Kopfleisten über Liste und Lesebereich. Gleich hoch, damit
-/// ihre Unterkanten eine Linie bilden.
-const KOPFHOEHE: f32 = 52.0;
+/// Height of the header bars above the list and the reading pane. The same
+/// height, so that their bottom edges form one line.
+const HEADER_HEIGHT: f32 = 52.0;
 
-/// Höhe einer Zeile der Gesprächsliste; alle sind gleich hoch.
-const ZEILENHOEHE: f32 = 60.0;
-/// Platz unter einer waagerecht rollenden Mail für ihre Rollleiste, damit
-/// die Leiste nicht über der letzten Zeile liegt.
-const ROLLLEISTE: f32 = 12.0;
+/// Height of a row in the conversation list; all rows are the same height.
+const LINE_HEIGHT: f32 = 60.0;
+/// Space below a horizontally scrolling mail for its scrollbar, so that the
+/// bar does not lie over the last line.
+const SCROLLBAR: f32 = 12.0;
 
-/// Wie viele der neuesten Mails eines Ordners nach dem Abgleich schon ihren
-/// Text bekommen. Genug für das, was man nach dem Öffnen eines Ordners
-/// anklickt; nicht so viel, dass ein grosser Ordner minutenlang lädt.
-const VORLADEN: u32 = 25;
+/// How many of a folder's newest mails already get their text after the
+/// sync. Enough for what one clicks after opening a folder; not so many that
+/// a large folder loads for minutes.
+const PRELOAD: u32 = 25;
 
-/// So viele Treffer zeigt die Suche. Wer mehr braucht, tippt ein Wort mehr.
-const SUCHTREFFER: u32 = 100;
+/// This many hits are shown by the search. Whoever needs more types one more word.
+const SEARCH_HITS: u32 = 100;
 
-/// So viele Nachrichten trägt ein Durchgang des Suchindex-Nachbaus ein.
-/// Klein genug, dass die Datenbank zwischendurch frei ist; jeder Durchgang
-/// ist für sich festgeschrieben.
-const NACHBAU_STAPEL: u32 = 200;
+/// This many messages are added by one pass of the search index rebuild.
+/// Small enough that the database is free in between; each pass is committed
+/// on its own.
+const REBUILD_STACK: u32 = 200;
 
-actions!(rustymail, [SucheOeffnen, Rueckgaengig]);
+actions!(rustymail, [OpenSearch, Undo]);
 
-/// Größe des Absenderbilds im Lesebereich.
+/// Size of the sender avatar in the reading pane.
 const AVATAR: f32 = 36.0;
-/// Mitte des Kreises einer zugeklappten Nachricht (Abstand oben + halber
-/// Kreis): Dort trifft die Linie des Verlaufs auf den Kreis.
-const KARTE_ZU_MITTE: f32 = 12.0 + AVATAR / 2.0;
-/// Dasselbe für eine offene Nachricht.
-const KARTE_OFFEN_MITTE: f32 = 16.0 + AVATAR / 2.0;
+/// Middle of the circle of a collapsed message (top spacing + half the
+/// circle): this is where the timeline's line meets the circle.
+const CARD_CLOSED_MIDDLE: f32 = 12.0 + AVATAR / 2.0;
+/// The same for an open message.
+const CARD_OPEN_MIDDLE: f32 = 16.0 + AVATAR / 2.0;
 
-// Symbole, die gpui-kit nicht von sich aus mitbringt. Ausgewählt, nicht
-// der ganze Katalog: Jedes Symbol landet im Binary.
+// Icons that gpui-kit does not bring on its own. Selected, not the whole
+// catalogue: every icon ends up in the binary.
 gpui_kit::assets::icon_assets!(
-    MailSymbole,
+    MailIcons,
     [
         Archive,
         File,
@@ -178,103 +178,101 @@ gpui_kit::assets::icon_assets!(
     ]
 );
 
-/// Erst die eigenen Symbole, dann alles, was gpui-kit selbst braucht.
-struct Bestand;
+/// First the app's own icons, then everything gpui-kit needs itself.
+struct Assets;
 
-impl AssetSource for Bestand {
-    fn load(&self, pfad: &str) -> Result<Option<std::borrow::Cow<'static, [u8]>>> {
-        if let Some(inhalt) = MailSymbole.load(pfad)? {
-            return Ok(Some(inhalt));
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        if let Some(content) = MailIcons.load(path)? {
+            return Ok(Some(content));
         }
-        match editor::Symbole.load(pfad)? {
-            Some(inhalt) => Ok(Some(inhalt)),
-            None => gpui_kit::assets::Assets.load(pfad),
+        match editor::Icons.load(path)? {
+            Some(content) => Ok(Some(content)),
+            None => gpui_kit::assets::Assets.load(path),
         }
     }
 
-    fn list(&self, pfad: &str) -> Result<Vec<SharedString>> {
-        let mut alle = MailSymbole.list(pfad)?;
-        alle.extend(editor::Symbole.list(pfad)?);
-        alle.extend(gpui_kit::assets::Assets.list(pfad)?);
-        Ok(alle)
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        let mut all = MailIcons.list(path)?;
+        all.extend(editor::Icons.list(path)?);
+        all.extend(gpui_kit::assets::Assets.list(path)?);
+        Ok(all)
     }
 }
 
-/// Ein Symbol aus dem Lucide-Satz.
+/// An icon from the Lucide set.
 type Symbol = gpui_kit::assets::IconName;
 
 fn main() -> std::process::ExitCode {
-    // Wie `fmt::init()`, aber mit dem festen Filter des Kerns: Die Kisten,
-    // die mit dem Server sprechen, melden höchstens `debug`, auch bei
-    // RUST_LOG=trace. Auf `trace` stünde dort die Anmeldung mit Passwort.
+    // Like `fmt::init()`, but with the core's fixed filter: the crates that
+    // talk to the server log at most `debug`, even with RUST_LOG=trace. On
+    // `trace` they would show the login with the password.
     {
         use tracing_subscriber::prelude::*;
         tracing_subscriber::registry()
             .with(tracing_subscriber::EnvFilter::from_default_env())
-            .with(tracing_subscriber::filter::filter_fn(|meldung| {
-                mail_core::log_allowed(meldung.target(), *meldung.level())
+            .with(tracing_subscriber::filter::filter_fn(|notice| {
+                mail_core::log_allowed(notice.target(), *notice.level())
             }))
             .with(tracing_subscriber::fmt::layer())
             .init();
     }
 
-    // Der Kern ist tokio-Code: async-imap, reqwest und die Zeitgeber
-    // erwarten eine tokio-Laufzeit. GPUI hat einen eigenen Ausführer und
-    // kennt tokio nicht. Also läuft der Kern auf einer eigenen Laufzeit im
-    // Hintergrund, und die Oberfläche wartet nur auf das Ergebnis — ein
-    // `JoinHandle` lässt sich in jedem Ausführer abwarten.
-    let laufzeit = match tokio::runtime::Builder::new_multi_thread()
+    // The core is tokio code: async-imap, reqwest and the timers expect a
+    // tokio runtime. GPUI has its own executor and does not know tokio. So
+    // the core runs on its own runtime in the background, and the UI only
+    // waits for the result — a `JoinHandle` can be awaited in any executor.
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("rustymail-kern")
         .build()
     {
-        Ok(laufzeit) => laufzeit,
-        Err(fehler) => {
-            eprintln!("Keine tokio-Laufzeit: {fehler}");
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("Keine tokio-Laufzeit: {error}");
             std::process::exit(1);
         }
     };
-    // Die Unterbefehle: brauchen kein Fenster, also entscheiden sie sich vor
-    // GPUI.
-    let mut argumente = std::env::args_os().skip(1);
-    let befehl = argumente.next();
-    if befehl.as_deref() == Some(konto_einrichten::BEFEHL.as_ref()) {
-        return konto_einrichten::ausfuehren(argumente, &laufzeit);
+    // The subcommands need no window, so they are decided before GPUI.
+    let mut args = std::env::args_os().skip(1);
+    let command = args.next();
+    if command.as_deref() == Some(account_setup::COMMAND.as_ref()) {
+        return account_setup::run(args, &runtime);
     }
-    if befehl.as_deref() == Some(konto_passwort::BEFEHL.as_ref()) {
-        return konto_passwort::ausfuehren(argumente, &laufzeit);
+    if command.as_deref() == Some(account_password::COMMAND.as_ref()) {
+        return account_password::run(args, &runtime);
     }
-    altlast::aufraeumen(&Schluesselbund, Path::new(&datenverzeichnis()));
+    legacy_cleanup::clean_up(&SystemKeyring, Path::new(&data_dir()));
 
-    let griff = laufzeit.handle().clone();
-    // `Kern::neu` läuft im Hauptfaden; was es an tokio-Teilen anlegt, soll
-    // die Laufzeit oben finden.
-    let _drin = laufzeit.enter();
+    let handle = runtime.handle().clone();
+    // `Core::new` runs on the main thread; whatever tokio parts it creates
+    // should find the runtime above.
+    let _entered = runtime.enter();
 
-    gpui_kit::application().with_assets(Bestand).run(move |cx| {
+    gpui_kit::application().with_assets(Assets).run(move |cx| {
         gpui_kit::init(cx);
-        // Wie die App sich in Systembenachrichtigungen nennt. Vor dem
-        // ersten Fenster und der ersten Meldung (siehe GPUI).
+        // What the app calls itself in system notifications. Before the
+        // first window and the first notification (see GPUI).
         cx.set_app_identity("rustymail", "RustyMail");
-        // „/“ nur, wo nicht getippt wird — sonst stünde in keiner Mail mehr
-        // ein Schrägstrich. Esc ausserhalb eines Feldes schliesst die Suche
-        // ebenso wie im Suchfeld (dort reicht das Feld es nach oben durch).
-        cx.bind_keys(postfach_tasten());
-        cx.bind_keys(entwuerfe::compose_keys());
-        editor::tasten_binden(cx);
+        // "/" only where nobody is typing — otherwise no mail could contain
+        // a slash any more. Esc outside a field closes the search just as in
+        // the search field (there the field passes it up).
+        cx.bind_keys(mailbox_keys());
+        cx.bind_keys(drafts::compose_keys());
+        editor::bind_keys(cx);
         #[cfg(target_os = "macos")]
-        mac_menue(cx);
-        // Vor dem ersten Fenster: Die Wahl gilt ab dem ersten Bild, nicht
-        // erst nach einem Aufblitzen in der falschen Farbe. „Wie das
-        // System“ fragt hier die Plattform; sobald das Fenster steht,
-        // übernimmt dessen eigenes Erscheinungsbild (`Postfach::neu`).
-        let modus = Farbmodus::gespeichert();
-        let schema = Farbschema::lesen_aus(&Farbschema::datei(&datenverzeichnis()));
-        schema.anwenden(modus.aufgeloest(cx.window_appearance()), cx);
+        mac_menu(cx);
+        // Before the first window: the choice applies from the first frame,
+        // not only after a flash in the wrong color. "Wie das System" asks
+        // the platform here; once the window stands, its own appearance
+        // takes over (`Mailbox::new`).
+        let mode = ColorMode::stored();
+        let schema = ColorScheme::read_from(&ColorScheme::file(&data_dir()));
+        schema.apply(mode.resolved(cx.window_appearance()), cx);
         #[cfg(target_os = "linux")]
-        schrift_mit_fettschnitt_waehlen(cx);
+        choose_font_with_bold_face(cx);
 
-        let optionen = WindowOptions {
+        let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(
                 None,
                 size(px(1280.0), px(800.0)),
@@ -284,262 +282,251 @@ fn main() -> std::process::ExitCode {
                 title: Some("RustyMail".into()),
                 ..Default::default()
             }),
-            // Die Fensterkennung muss zum Starter-Eintrag passen
-            // (`StartupWMClass=rustymail`). Ohne sie ordnet der
-            // Compositor das Fenster keinem Programm zu: kein Symbol in
-            // der Leiste, und ein zweiter Start öffnet scheinbar etwas
-            // Fremdes.
+            // The window id must match the launcher entry
+            // (`StartupWMClass=rustymail`). Without it the compositor
+            // assigns the window to no program: no icon in the bar, and a
+            // second launch seems to open something foreign.
             app_id: Some("rustymail".to_owned()),
             ..Default::default()
         };
 
-        gpui_kit::open_window(optionen, cx, move |window, cx| {
-            cx.new(|cx| Postfach::neu(griff, window, cx))
+        gpui_kit::open_window(options, cx, move |window, cx| {
+            cx.new(|cx| Mailbox::new(handle, window, cx))
         })
         .detach_and_log_err(cx);
     });
     std::process::ExitCode::SUCCESS
 }
 
-/// Hell, Dunkel oder wie das System — die Wahl in den Einstellungen.
+/// Light, dark or like the system — the choice in the settings.
 ///
-/// Sie ist Sache des Geräts, nicht des Kontos, und Sache der Oberfläche,
-/// nicht des Kerns: iOS und Android haben dafür ihre eigenen Wege. Deshalb
-/// steht sie nicht in der Datenbank, sondern als ein Wort in einer Datei
-/// neben ihr ([`Farbmodus::datei`]).
+/// It is a matter of the device, not the account, and of the UI, not the
+/// core: iOS and Android have their own ways for it. That is why it is not
+/// in the database but stored as one word in a file next to it
+/// ([`ColorMode::file`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-enum Farbmodus {
-    Hell,
-    Dunkel,
-    /// Folgt dem Erscheinungsbild des Systems, auch wenn es sich ändert.
-    /// Vorgabe: Wer nichts gewählt hat, bekommt, was sein System zeigt.
+enum ColorMode {
+    Light,
+    Dark,
+    /// Follows the system's appearance, even when it changes. Default:
+    /// whoever has chosen nothing gets what their system shows.
     #[default]
     System,
 }
 
-impl Farbmodus {
-    const ALLE: [(Farbmodus, &'static str); 3] = [
-        (Farbmodus::Hell, "Hell"),
-        (Farbmodus::Dunkel, "Dunkel"),
-        (Farbmodus::System, "Wie das System"),
+impl ColorMode {
+    const ALL: [(ColorMode, &'static str); 3] = [
+        (ColorMode::Light, "Hell"),
+        (ColorMode::Dark, "Dunkel"),
+        (ColorMode::System, "Wie das System"),
     ];
 
-    fn wort(self) -> &'static str {
+    fn word(self) -> &'static str {
         match self {
-            Farbmodus::Hell => "hell",
-            Farbmodus::Dunkel => "dunkel",
-            Farbmodus::System => "system",
+            ColorMode::Light => "hell",
+            ColorMode::Dark => "dunkel",
+            ColorMode::System => "system",
         }
     }
 
-    /// Unbekanntes oder Kaputtes ist „Wie das System“ — eine Datei, die
-    /// jemand von Hand bearbeitet hat, soll die App nicht aufhalten.
-    fn aus_wort(wort: &str) -> Self {
-        match wort.trim() {
-            "hell" => Farbmodus::Hell,
-            "dunkel" => Farbmodus::Dunkel,
-            _ => Farbmodus::System,
+    /// Anything unknown or broken is "Wie das System" — a file someone has
+    /// edited by hand should not stop the app.
+    fn from_word(word: &str) -> Self {
+        match word.trim() {
+            "hell" => ColorMode::Light,
+            "dunkel" => ColorMode::Dark,
+            _ => ColorMode::System,
         }
     }
 
-    fn datei() -> PathBuf {
-        Path::new(&datenverzeichnis()).join("darstellung")
+    fn file() -> PathBuf {
+        Path::new(&data_dir()).join("darstellung")
     }
 
-    fn gespeichert() -> Self {
-        Self::lesen_aus(&Self::datei())
+    fn stored() -> Self {
+        Self::read_from(&Self::file())
     }
 
-    fn speichern(self) -> std::io::Result<()> {
-        self.speichern_in(&Self::datei())
+    fn save(self) -> std::io::Result<()> {
+        self.save_to(&Self::file())
     }
 
-    /// Keine Datei (erster Start) heisst: „Wie das System“.
-    fn lesen_aus(ziel: &Path) -> Self {
-        std::fs::read_to_string(ziel)
-            .map(|inhalt| Self::aus_wort(&inhalt))
+    /// No file (first start) means "Wie das System".
+    fn read_from(target: &Path) -> Self {
+        std::fs::read_to_string(target)
+            .map(|content| Self::from_word(&content))
             .unwrap_or_default()
     }
 
-    /// Schreibt über eine Zwischendatei: Bricht das Schreiben ab, bleibt
-    /// die alte Wahl stehen statt einer halben.
-    fn speichern_in(self, ziel: &Path) -> std::io::Result<()> {
-        if let Some(ordner) = ziel.parent() {
-            std::fs::create_dir_all(ordner)?;
+    /// Writes via a temporary file: if writing breaks off, the old choice
+    /// stays instead of half a new one.
+    fn save_to(self, target: &Path) -> std::io::Result<()> {
+        if let Some(folder) = target.parent() {
+            std::fs::create_dir_all(folder)?;
         }
-        let zwischen = ziel.with_extension("neu");
-        std::fs::write(&zwischen, format!("{}\n", self.wort()))?;
-        std::fs::rename(zwischen, ziel)
+        let temporary = target.with_extension("neu");
+        std::fs::write(&temporary, format!("{}\n", self.word()))?;
+        std::fs::rename(temporary, target)
     }
 
-    /// Hell oder dunkel, für dieses Erscheinungsbild des Systems.
-    fn aufgeloest(self, system: WindowAppearance) -> ThemeMode {
+    /// Light or dark, for this system appearance.
+    fn resolved(self, system: WindowAppearance) -> ThemeMode {
         match self {
-            Farbmodus::Hell => ThemeMode::Light,
-            Farbmodus::Dunkel => ThemeMode::Dark,
-            Farbmodus::System => system.into(),
+            ColorMode::Light => ThemeMode::Light,
+            ColorMode::Dark => ThemeMode::Dark,
+            ColorMode::System => system.into(),
         }
     }
 }
 
-/// Das Farbschema „Standard“: die Farben eines Mail-Programms statt der
-/// Vorgabe von gpui-kit. Angewandt von [`Farbschema::anwenden`].
+/// The color scheme "Standard": the colors of a mail program instead of
+/// gpui-kit's default. Applied by [`ColorScheme::apply`].
 ///
-/// Die Vorgabe ist fast schwarz mit weißen Hauptknöpfen — gebaut für
-/// Werkzeuge, nicht für ein Fenster, in dem man stundenlang liest. Hier:
-/// drei Grautöne, die die Spalten voneinander abheben, und EIN Blau für
-/// alles, was handelt oder gewählt ist. Nichts sonst ist farbig.
+/// The default is almost black with white primary buttons — built for
+/// tools, not for a window one reads in for hours. Here: three shades of
+/// gray that set the columns apart, and ONE blue for everything that acts
+/// or is selected. Nothing else is colored.
 ///
-/// Dunkel: Seitenleiste am dunkelsten, Lesebereich am hellsten. Hell
-/// spiegelt das: Seitenleiste am deutlichsten getönt, Lesebereich weiss —
-/// dort, wo gelesen wird, steht der grösste Abstand zur Schrift. Das Blau
-/// ist im Hellen eine Stufe tiefer (#2563eb statt #3b82f6): Weiss auf dem
-/// helleren Blau erreicht nur 3,7:1, auf dem tieferen 5,2:1.
-fn farben_setzen(modus: ThemeMode, cx: &mut App) {
-    let farbe = |rgb: u32| -> Hsla { gpui_kit::rgb(rgb).into() };
-    // Über `update`, nicht `global_mut`: Nur so zieht gpui-kit die
-    // Farbmarken nach, aus denen die Knöpfe gezeichnet werden.
-    match modus {
+/// Dark: sidebar darkest, reading pane lightest. Light mirrors that: sidebar
+/// most clearly tinted, reading pane white — where reading happens, the
+/// contrast to the text is greatest. In light mode the blue is one step
+/// deeper (#2563eb instead of #3b82f6): white on the lighter blue only
+/// reaches 3.7:1, on the deeper one 5.2:1.
+fn set_colors(mode: ThemeMode, cx: &mut App) {
+    let color = |rgb: u32| -> Hsla { gpui_kit::rgb(rgb).into() };
+    // Through `update`, not `global_mut`: only then does gpui-kit catch up
+    // the color tokens the buttons are drawn from.
+    match mode {
         ThemeMode::Dark => Theme::update(cx, |theme| {
-            let blau = farbe(0x3b82f6);
-            theme.background = farbe(0x1b1c1f);
-            theme.foreground = farbe(0xe6e7ea);
-            theme.sidebar = farbe(0x141517);
-            theme.sidebar_foreground = farbe(0xd4d6db);
-            theme.sidebar_border = farbe(0x26282c);
-            theme.border = farbe(0x2a2c31);
-            theme.muted = farbe(0x24262a);
-            theme.muted_foreground = farbe(0x959aa4);
-            theme.list_hover = farbe(0x222429);
-            theme.list_active = farbe(0x1f3354);
-            theme.list_active_border = blau;
-            theme.secondary = farbe(0x25272c);
-            theme.secondary_hover = farbe(0x2d3035);
-            theme.secondary_active = farbe(0x33363c);
-            theme.primary = blau;
-            theme.primary_hover = farbe(0x4f8ff7);
-            theme.primary_active = farbe(0x2f6fdc);
-            theme.primary_foreground = farbe(0xffffff);
-            theme.button_primary = blau;
-            theme.button_primary_hover = farbe(0x4f8ff7);
-            theme.button_primary_active = farbe(0x2f6fdc);
-            theme.button_primary_foreground = farbe(0xffffff);
-            theme.link = farbe(0x6ea4ff);
-            theme.link_hover = farbe(0x8cb8ff);
-            theme.ring = blau;
+            let blue = color(0x3b82f6);
+            theme.background = color(0x1b1c1f);
+            theme.foreground = color(0xe6e7ea);
+            theme.sidebar = color(0x141517);
+            theme.sidebar_foreground = color(0xd4d6db);
+            theme.sidebar_border = color(0x26282c);
+            theme.border = color(0x2a2c31);
+            theme.muted = color(0x24262a);
+            theme.muted_foreground = color(0x959aa4);
+            theme.list_hover = color(0x222429);
+            theme.list_active = color(0x1f3354);
+            theme.list_active_border = blue;
+            theme.secondary = color(0x25272c);
+            theme.secondary_hover = color(0x2d3035);
+            theme.secondary_active = color(0x33363c);
+            theme.primary = blue;
+            theme.primary_hover = color(0x4f8ff7);
+            theme.primary_active = color(0x2f6fdc);
+            theme.primary_foreground = color(0xffffff);
+            theme.button_primary = blue;
+            theme.button_primary_hover = color(0x4f8ff7);
+            theme.button_primary_active = color(0x2f6fdc);
+            theme.button_primary_foreground = color(0xffffff);
+            theme.link = color(0x6ea4ff);
+            theme.link_hover = color(0x8cb8ff);
+            theme.ring = blue;
         }),
         ThemeMode::Light => Theme::update(cx, |theme| {
-            let blau = farbe(0x2563eb);
-            theme.background = farbe(0xffffff);
-            theme.foreground = farbe(0x1d1f23);
-            theme.sidebar = farbe(0xeef0f3);
-            theme.sidebar_foreground = farbe(0x2b2e34);
-            theme.sidebar_border = farbe(0xdcdfe4);
-            theme.border = farbe(0xe2e4e8);
-            theme.muted = farbe(0xf1f2f4);
-            theme.muted_foreground = farbe(0x5c626c);
-            theme.list_hover = farbe(0xe9ebef);
-            theme.list_active = farbe(0xdde8fc);
-            theme.list_active_border = blau;
-            theme.secondary = farbe(0xf1f2f4);
-            theme.secondary_hover = farbe(0xe7e9ec);
-            theme.secondary_active = farbe(0xdee1e5);
-            theme.primary = blau;
-            theme.primary_hover = farbe(0x1d4ed8);
-            theme.primary_active = farbe(0x1e40af);
-            theme.primary_foreground = farbe(0xffffff);
-            theme.button_primary = blau;
-            theme.button_primary_hover = farbe(0x1d4ed8);
-            theme.button_primary_active = farbe(0x1e40af);
-            theme.button_primary_foreground = farbe(0xffffff);
-            theme.link = farbe(0x1d5fd6);
-            theme.link_hover = farbe(0x1e40af);
-            theme.ring = blau;
-            // „Konto entfernen“: Die Vorgabe (Rot-600 auf Rosa) liegt unter
-            // 4,5:1. Eine Stufe tiefer liest es sich, ohne lauter zu werden.
-            theme.button_danger_foreground = farbe(0xb91c1c);
+            let blue = color(0x2563eb);
+            theme.background = color(0xffffff);
+            theme.foreground = color(0x1d1f23);
+            theme.sidebar = color(0xeef0f3);
+            theme.sidebar_foreground = color(0x2b2e34);
+            theme.sidebar_border = color(0xdcdfe4);
+            theme.border = color(0xe2e4e8);
+            theme.muted = color(0xf1f2f4);
+            theme.muted_foreground = color(0x5c626c);
+            theme.list_hover = color(0xe9ebef);
+            theme.list_active = color(0xdde8fc);
+            theme.list_active_border = blue;
+            theme.secondary = color(0xf1f2f4);
+            theme.secondary_hover = color(0xe7e9ec);
+            theme.secondary_active = color(0xdee1e5);
+            theme.primary = blue;
+            theme.primary_hover = color(0x1d4ed8);
+            theme.primary_active = color(0x1e40af);
+            theme.primary_foreground = color(0xffffff);
+            theme.button_primary = blue;
+            theme.button_primary_hover = color(0x1d4ed8);
+            theme.button_primary_active = color(0x1e40af);
+            theme.button_primary_foreground = color(0xffffff);
+            theme.link = color(0x1d5fd6);
+            theme.link_hover = color(0x1e40af);
+            theme.ring = blue;
+            // "Konto entfernen": the default (red-600 on pink) is below
+            // 4.5:1. One step deeper it reads well without getting louder.
+            theme.button_danger_foreground = color(0xb91c1c);
         }),
     }
 }
 
-/// Unter Linux eine Schrift wählen, die echte Fett-Schnitte mitbringt.
+/// On Linux, choose a font that comes with real bold faces.
 ///
-/// GPUI wertet unter Linux die Stärke-Achse variabler Schriften nicht aus
-/// (gpui 0.3, gemessen am 13.12.2026). Adwaita Sans, die Vorgabe unter GNOME
-/// und Omarchy, ist eine solche Schrift: Alle Stärken stecken in einer
-/// Datei, und GPUI zeichnet daraus nur die normale. Fett im Mailtext und
-/// ungelesene Zeilen sähen dann aus wie alles andere — und „ungelesen" ist
-/// eine Information, keine Verzierung.
+/// On Linux GPUI does not evaluate the weight axis of variable fonts
+/// (gpui 0.3, measured on 13.12.2026). Adwaita Sans, the default on GNOME
+/// and Omarchy, is such a font: all weights are in one file, and GPUI draws
+/// only the regular one from it. Bold in the mail text and unread rows would
+/// then look like everything else — and "unread" is information, not
+/// decoration.
 ///
-/// Auf macOS und Windows zeichnet das System die Schrift selbst; dort
-/// besteht das Problem nicht, und die Systemschrift bleibt.
+/// On macOS and Windows the system draws the font itself; the problem does
+/// not exist there, and the system font stays.
 #[cfg(target_os = "linux")]
-fn schrift_mit_fettschnitt_waehlen(cx: &mut App) {
-    const MIT_FETTSCHNITT: [&str; 3] = ["Noto Sans", "Liberation Sans", "DejaVu Sans"];
+fn choose_font_with_bold_face(cx: &mut App) {
+    const WITH_BOLD_FACE: [&str; 3] = ["Noto Sans", "Liberation Sans", "DejaVu Sans"];
 
-    let vorhanden = cx.text_system().all_font_names();
-    match MIT_FETTSCHNITT
+    let present = cx.text_system().all_font_names();
+    match WITH_BOLD_FACE
         .iter()
-        .find(|familie| vorhanden.iter().any(|name| name == *familie))
+        .find(|family| present.iter().any(|name| name == *family))
     {
-        Some(familie) => {
-            tracing::info!(%familie, "Oberflächenschrift mit Fett-Schnitt");
-            Theme::global_mut(cx).font_family = (*familie).into();
+        Some(family) => {
+            tracing::info!(%family, "UI font with bold face");
+            Theme::global_mut(cx).font_family = (*family).into();
         }
-        None => tracing::warn!(
-            "keine Schrift mit eigenem Fett-Schnitt gefunden — Fettdruck kann fehlen"
-        ),
+        None => tracing::warn!("no font with its own bold face found — bold text may be missing"),
     }
 }
 
-/// Die Tasten des Postfachs. Als Liste ohne `App`, damit ein Test jede
-/// Bindung einmal erzeugt (siehe `editor::tasten`).
-fn postfach_tasten() -> Vec<KeyBinding> {
+/// The keys of the mailbox. As a list without `App`, so that a test creates
+/// every binding once (see `editor::keys`).
+fn mailbox_keys() -> Vec<KeyBinding> {
     vec![
-        KeyBinding::new(strg!("f"), SucheOeffnen, Some("Postfach")),
-        KeyBinding::new(
-            "/",
-            SucheOeffnen,
-            Some("Postfach && !Input && !Schreibfeld"),
-        ),
-        KeyBinding::new("escape", Escape, Some("Postfach && !Input && !Schreibfeld")),
-        // In einem Eingabefeld nimmt Strg+Z den Text zurück, sonst den
-        // letzten Umzug.
-        KeyBinding::new(
-            strg!("z"),
-            Rueckgaengig,
-            Some("Postfach && !Input && !Schreibfeld"),
-        ),
+        KeyBinding::new(ctrl!("f"), OpenSearch, Some("Mailbox")),
+        KeyBinding::new("/", OpenSearch, Some("Mailbox && !Input && !ComposeField")),
+        KeyBinding::new("escape", Escape, Some("Mailbox && !Input && !ComposeField")),
+        // In an input field Ctrl+Z undoes the text, otherwise the latest
+        // move.
+        KeyBinding::new(ctrl!("z"), Undo, Some("Mailbox && !Input && !ComposeField")),
         // Multi-select (#11780): Delete for the selection or the open one,
         // Ctrl+A for the whole list.
         KeyBinding::new(
             "delete",
             multi_select::DeleteThreads,
-            Some("Postfach && !Input && !Schreibfeld"),
+            Some("Mailbox && !Input && !ComposeField"),
         ),
         KeyBinding::new(
-            strg!("a"),
+            ctrl!("a"),
             multi_select::SelectAllThreads,
-            Some("Postfach && !Input && !Schreibfeld"),
+            Some("Mailbox && !Input && !ComposeField"),
         ),
     ]
 }
 
 #[cfg(target_os = "macos")]
-actions!(rustymail, [Beenden]);
+actions!(rustymail, [Quit]);
 
-/// Auf dem Mac gehört zu jeder App ein Menü in der Leiste oben und ⌘Q zum
-/// Beenden. Schliesst man dort das letzte Fenster, läuft eine App sonst
-/// weiter, ohne dass etwas von ihr zu sehen ist — hier gibt es nur das eine
-/// Fenster, also endet sie mit ihm. Unter Linux und Windows endet GPUI von
-/// selbst mit dem letzten Fenster.
+/// On the Mac every app has a menu in the bar at the top and ⌘Q to quit.
+/// When the last window is closed there, an app otherwise keeps running
+/// without anything of it being visible — here there is only the one
+/// window, so the app ends with it. On Linux and Windows GPUI ends by itself
+/// with the last window.
 #[cfg(target_os = "macos")]
-fn mac_menue(cx: &mut App) {
-    cx.on_action(|_: &Beenden, cx| cx.quit());
-    cx.bind_keys([KeyBinding::new("cmd-q", Beenden, None)]);
+fn mac_menu(cx: &mut App) {
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
     cx.set_menus([Menu {
         name: "RustyMail".into(),
-        items: vec![MenuItem::action("RustyMail beenden", Beenden)],
+        items: vec![MenuItem::action("RustyMail beenden", Quit)],
         disabled: false,
     }]);
     cx.on_window_closed(|cx, _| {
@@ -550,237 +537,232 @@ fn mac_menue(cx: &mut App) {
     .detach();
 }
 
-/// Zugangsdaten auf dem Desktop: Apple Keychain, Windows Credential Manager,
-/// oder der Secret Service über D-Bus. Welcher es ist, entscheidet `keyring`
-/// anhand des Betriebssystems. Auf Windows gilt die Umsetzung in `tresor.rs`:
-/// Dort passt ein langes Token nicht in einen Eintrag (Bug #1841).
-struct Schluesselbund;
+/// Credentials on the desktop: Apple Keychain, Windows Credential Manager,
+/// or the Secret Service over D-Bus. Which one is decided by `keyring`
+/// based on the operating system. On Windows the implementation in
+/// `keyring_store.rs` applies: there a long token does not fit into one
+/// entry (Bug #1841).
+struct SystemKeyring;
 
 #[cfg(not(windows))]
-impl Keyring for Schluesselbund {
-    fn read(&self, kennung: String) -> mail_core::Result<Option<String>> {
-        match eintrag(&kennung)?.get_password() {
-            Ok(geheimnis) => Ok(Some(geheimnis)),
-            // „Nicht da" ist kein Fehler: Beim ersten Start ist nichts da.
+impl Keyring for SystemKeyring {
+    fn read(&self, id: String) -> mail_core::Result<Option<String>> {
+        match entry(&id)?.get_password() {
+            Ok(secret) => Ok(Some(secret)),
+            // "Not there" is not an error: at the first start nothing is there.
             Err(keyring::Error::NoEntry) => Ok(None),
-            Err(fehler) => Err(mail_core::CoreError::Store {
-                reason: format!("Tresor nicht lesbar: {fehler}"),
+            Err(error) => Err(mail_core::CoreError::Store {
+                reason: format!("Tresor nicht lesbar: {error}"),
             }),
         }
     }
 
-    fn write(&self, kennung: String, geheimnis: String) -> mail_core::Result<()> {
-        eintrag(&kennung)?
-            .set_password(&geheimnis)
-            .map_err(|fehler| mail_core::CoreError::Store {
-                reason: format!("Tresor nicht beschreibbar: {fehler}"),
+    fn write(&self, id: String, secret: String) -> mail_core::Result<()> {
+        entry(&id)?
+            .set_password(&secret)
+            .map_err(|error| mail_core::CoreError::Store {
+                reason: format!("Tresor nicht beschreibbar: {error}"),
             })
     }
 
-    fn delete(&self, kennung: String) -> mail_core::Result<()> {
-        match eintrag(&kennung)?.delete_credential() {
+    fn delete(&self, id: String) -> mail_core::Result<()> {
+        match entry(&id)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(fehler) => Err(mail_core::CoreError::Store {
-                reason: format!("Tresoreintrag nicht löschbar: {fehler}"),
+            Err(error) => Err(mail_core::CoreError::Store {
+                reason: format!("Tresoreintrag nicht löschbar: {error}"),
             }),
         }
     }
 }
 
 #[cfg(not(windows))]
-fn eintrag(kennung: &str) -> mail_core::Result<keyring::Entry> {
-    keyring::Entry::new(DIENST, kennung).map_err(|fehler| mail_core::CoreError::Store {
-        reason: format!("kein Tresor erreichbar: {fehler}"),
+fn entry(id: &str) -> mail_core::Result<keyring::Entry> {
+    keyring::Entry::new(SERVICE, id).map_err(|error| mail_core::CoreError::Store {
+        reason: format!("kein Tresor erreichbar: {error}"),
     })
 }
 
-/// Ereignisse aus dem Kern. Der Rückruf kommt aus einem fremden Thread, und
-/// GPUI will Änderungen am Zustand im eigenen Faden — also ein Kanal, den
-/// eine Aufgabe der Oberfläche ausliest (`Postfach::kern_meldet`), statt
-/// eines Zugriffs auf den Zustand von aussen.
-struct Kanalhoerer(tokio::sync::mpsc::UnboundedSender<Event>);
+/// Events from the core. The callback comes from a foreign thread, and GPUI
+/// wants changes to the state on its own thread — so a channel that a task
+/// of the UI reads (`Mailbox::core_reports`), instead of access to the state
+/// from outside.
+struct ChannelListener(tokio::sync::mpsc::UnboundedSender<Event>);
 
-impl EventListener for Kanalhoerer {
-    fn on_event(&self, ereignis: Event) {
-        tracing::debug!(?ereignis, "Kern meldet");
-        // Ist das Fenster zu, hört niemand mehr zu — kein Fehler.
-        let _ = self.0.send(ereignis);
+impl EventListener for ChannelListener {
+    fn on_event(&self, event: Event) {
+        tracing::debug!(?event, "core reports");
+        // If the window is closed, nobody is listening any more — not an error.
+        let _ = self.0.send(event);
     }
 }
 
-/// Die Eingabefelder eines Kontos — zum Anlegen wie zum Bearbeiten. Jedes
-/// ist ein eigener Zustand in GPUI (Schreibmarke, Auswahl, Rückgängig);
-/// gelesen wird erst beim Speichern.
-struct Felder {
-    beschriftung: Entity<InputState>,
-    absendername: Entity<InputState>,
-    adresse: Entity<InputState>,
+/// The input fields of an account — for creating as for editing. Each is
+/// its own state in GPUI (cursor, selection, undo); they are only read when
+/// saving.
+struct Fields {
+    label: Entity<InputState>,
+    sender_name: Entity<InputState>,
+    address: Entity<InputState>,
     host: Entity<InputState>,
     port: Entity<InputState>,
-    benutzer: Entity<InputState>,
-    passwort: Entity<InputState>,
+    username: Entity<InputState>,
+    password: Entity<InputState>,
     smtp_host: Entity<InputState>,
     smtp_port: Entity<InputState>,
-    jmap_sitzung: Entity<InputState>,
-    /// Mehrzeilig, deshalb ein anderer Feldtyp als die übrigen.
-    signatur: Entity<TextareaState>,
+    jmap_session: Entity<InputState>,
+    /// Multi-line, hence a different field type than the others.
+    signature: Entity<TextareaState>,
 }
 
-impl Felder {
-    fn neu(window: &mut Window, cx: &mut Context<Postfach>) -> Self {
-        let mut feld = |vorgabe: &str, verdeckt: bool| {
-            let vorgabe = vorgabe.to_owned();
+impl Fields {
+    fn new(window: &mut Window, cx: &mut Context<Mailbox>) -> Self {
+        let mut field = |default: &str, hidden: bool| {
+            let default = default.to_owned();
             cx.new(|cx| {
                 InputState::new(window, cx)
-                    .default_value(vorgabe)
-                    .masked(verdeckt)
+                    .default_value(default)
+                    .masked(hidden)
             })
         };
         Self {
-            beschriftung: feld("", false),
-            absendername: feld("", false),
-            adresse: feld("", false),
-            host: feld("", false),
-            port: feld("993", false),
-            benutzer: feld("", false),
-            // Nicht nur Kosmetik: ein Passwort, das im Klartext im Fenster
-            // steht, landet in jedem Screenshot und auf jedem Bildschirm,
-            // über den jemand hinwegsieht.
-            passwort: feld("", true),
-            smtp_host: feld("", false),
-            smtp_port: feld("", false),
-            jmap_sitzung: feld("", false),
-            signatur: cx.new(|cx| {
+            label: field("", false),
+            sender_name: field("", false),
+            address: field("", false),
+            host: field("", false),
+            port: field("993", false),
+            username: field("", false),
+            // Not just cosmetics: a password shown in plain text in the
+            // window ends up in every screenshot and on every screen someone
+            // glances over.
+            password: field("", true),
+            smtp_host: field("", false),
+            smtp_port: field("", false),
+            jmap_session: field("", false),
+            signature: cx.new(|cx| {
                 TextareaState::new(window, cx).placeholder("Viele Grüße\nVorname Nachname")
             }),
         }
     }
 
-    fn lesen(&self, protokoll: MailProtocol, verschluesselung: TlsMode, cx: &App) -> Formular {
-        let wert = |feld: &Entity<InputState>| feld.read(cx).value().to_string();
-        Formular {
-            protokoll,
-            verschluesselung,
-            beschriftung: wert(&self.beschriftung),
-            absendername: wert(&self.absendername),
-            adresse: wert(&self.adresse),
-            host: wert(&self.host),
-            port: wert(&self.port),
-            benutzer: wert(&self.benutzer),
-            passwort: wert(&self.passwort),
-            smtp_host: wert(&self.smtp_host),
-            smtp_port: wert(&self.smtp_port),
-            jmap_sitzung: wert(&self.jmap_sitzung),
+    fn read(&self, protocol: MailProtocol, tls_mode: TlsMode, cx: &App) -> Form {
+        let value = |field: &Entity<InputState>| field.read(cx).value().to_string();
+        Form {
+            protocol,
+            tls_mode,
+            label: value(&self.label),
+            sender_name: value(&self.sender_name),
+            address: value(&self.address),
+            host: value(&self.host),
+            port: value(&self.port),
+            username: value(&self.username),
+            password: value(&self.password),
+            smtp_host: value(&self.smtp_host),
+            smtp_port: value(&self.smtp_port),
+            jmap_session: value(&self.jmap_session),
         }
     }
 
-    fn setzen(
-        &self,
-        werte: [(&Entity<InputState>, String); 10],
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        for (feld, wert) in werte {
-            feld.update(cx, |feld, cx| feld.set_value(wert, window, cx));
+    fn set(&self, values: [(&Entity<InputState>, String); 10], window: &mut Window, cx: &mut App) {
+        for (field, value) in values {
+            field.update(cx, |field, cx| field.set_value(value, window, cx));
         }
     }
 
-    /// Leer für ein neues Konto. Auch das Passwort: Es aus der Oberfläche zu
-    /// nehmen, sobald es im Tresor liegt, heisst, es nicht ohne Grund für die
-    /// Laufzeit des Fensters im Speicher zu halten.
-    fn leeren(&self, window: &mut Window, cx: &mut App) {
-        self.setzen(
+    /// Empty for a new account. The password too: taking it out of the UI as
+    /// soon as it is in the keyring means not keeping it in memory for the
+    /// lifetime of the window without reason.
+    fn clear(&self, window: &mut Window, cx: &mut App) {
+        self.set(
             [
-                (&self.beschriftung, String::new()),
-                (&self.absendername, String::new()),
-                (&self.adresse, String::new()),
+                (&self.label, String::new()),
+                (&self.sender_name, String::new()),
+                (&self.address, String::new()),
                 (&self.host, String::new()),
                 (&self.port, "993".to_owned()),
-                (&self.benutzer, String::new()),
-                (&self.passwort, String::new()),
+                (&self.username, String::new()),
+                (&self.password, String::new()),
                 (&self.smtp_host, String::new()),
                 (&self.smtp_port, String::new()),
-                (&self.jmap_sitzung, String::new()),
+                (&self.jmap_session, String::new()),
             ],
             window,
             cx,
         );
-        self.signatur
-            .update(cx, |feld, cx| feld.set_value("", window, cx));
+        self.signature
+            .update(cx, |field, cx| field.set_value("", window, cx));
     }
 
-    /// Mit dem gespeicherten Stand eines Kontos füllen. Das Passwort bleibt
-    /// leer — der Kern gibt es nicht heraus, und leer heisst beim Speichern:
-    /// unverändert.
-    fn fuellen(&self, konto: &AccountSettings, window: &mut Window, cx: &mut App) {
-        let verbindung = &konto.connection;
-        self.setzen(
+    /// Fill with the saved state of an account. The password stays empty —
+    /// the core does not hand it out, and empty means unchanged when saving.
+    fn fill(&self, account: &AccountSettings, window: &mut Window, cx: &mut App) {
+        let connection = &account.connection;
+        self.set(
             [
-                (&self.beschriftung, konto.label.clone()),
+                (&self.label, account.label.clone()),
                 (
-                    &self.absendername,
-                    konto.sender_name.clone().unwrap_or_default(),
+                    &self.sender_name,
+                    account.sender_name.clone().unwrap_or_default(),
                 ),
-                (&self.adresse, konto.address.clone()),
-                (&self.host, verbindung.host.clone()),
-                (&self.port, verbindung.port.to_string()),
-                (&self.benutzer, verbindung.username.clone()),
-                (&self.passwort, String::new()),
+                (&self.address, account.address.clone()),
+                (&self.host, connection.host.clone()),
+                (&self.port, connection.port.to_string()),
+                (&self.username, connection.username.clone()),
+                (&self.password, String::new()),
                 (
                     &self.smtp_host,
-                    verbindung.smtp_host.clone().unwrap_or_default(),
+                    connection.smtp_host.clone().unwrap_or_default(),
                 ),
                 (
                     &self.smtp_port,
-                    verbindung
+                    connection
                         .smtp_port
                         .map(|port| port.to_string())
                         .unwrap_or_default(),
                 ),
                 (
-                    &self.jmap_sitzung,
-                    verbindung.jmap_session.clone().unwrap_or_default(),
+                    &self.jmap_session,
+                    connection.jmap_session.clone().unwrap_or_default(),
                 ),
             ],
             window,
             cx,
         );
-        let signatur = konto.signature.clone().unwrap_or_default();
-        self.signatur
-            .update(cx, |feld, cx| feld.set_value(signatur, window, cx));
+        let signature = account.signature.clone().unwrap_or_default();
+        self.signature
+            .update(cx, |field, cx| field.set_value(signature, window, cx));
     }
 }
 
-/// Was im Formular steht, als Text. Getrennt von den Feldern, damit die
-/// Prüfung ohne Fenster auskommt.
-struct Formular {
-    protokoll: MailProtocol,
-    /// Beim Lesen über IMAP; JMAP ist immer HTTPS.
-    verschluesselung: TlsMode,
-    beschriftung: String,
-    absendername: String,
-    adresse: String,
+/// What the form contains, as text. Separate from the fields, so that the
+/// validation works without a window.
+struct Form {
+    protocol: MailProtocol,
+    /// When reading over IMAP; JMAP is always HTTPS.
+    tls_mode: TlsMode,
+    label: String,
+    sender_name: String,
+    address: String,
     host: String,
     port: String,
-    benutzer: String,
-    passwort: String,
+    username: String,
+    password: String,
     smtp_host: String,
     smtp_port: String,
-    jmap_sitzung: String,
+    jmap_session: String,
 }
 
-impl Formular {
-    /// Der Port, wenn das Feld leer ist: 993 für IMAP, 443 für JMAP.
-    fn vorgabeport(protokoll: MailProtocol) -> u16 {
-        match protokoll {
+impl Form {
+    /// The port if the field is empty: 993 for IMAP, 443 for JMAP.
+    fn default_port(protocol: MailProtocol) -> u16 {
+        match protocol {
             MailProtocol::Imap => 993,
             MailProtocol::Jmap => 443,
         }
     }
 
-    fn zu_entwurf(&self, anmeldeart: AuthMethod) -> Result<NewAccount, String> {
+    fn to_draft(&self, auth_method: AuthMethod) -> Result<NewAccount, String> {
         let port: u16 = if self.port.trim().is_empty() {
-            Self::vorgabeport(self.protokoll)
+            Self::default_port(self.protocol)
         } else {
             self.port
                 .trim()
@@ -795,863 +777,857 @@ impl Formular {
             ),
         };
 
-        if self.adresse.trim().is_empty() {
+        if self.address.trim().is_empty() {
             return Err("Ohne Adresse geht es nicht.".to_owned());
         }
         if self.host.trim().is_empty() {
             return Err("Ohne Server geht es nicht.".to_owned());
         }
-        let ohne_leere = |text: &str| (!text.trim().is_empty()).then(|| text.trim().to_owned());
-        let jmap = self.protokoll == MailProtocol::Jmap;
+        let without_empty = |text: &str| (!text.trim().is_empty()).then(|| text.trim().to_owned());
+        let jmap = self.protocol == MailProtocol::Jmap;
 
         Ok(NewAccount {
-            label: self.beschriftung.trim().to_owned(),
-            sender_name: ohne_leere(&self.absendername),
-            address: self.adresse.trim().to_owned(),
-            protocol: self.protokoll,
+            label: self.label.trim().to_owned(),
+            sender_name: without_empty(&self.sender_name),
+            address: self.address.trim().to_owned(),
+            protocol: self.protocol,
             connection: ConnectionSettings {
-                // Im Formular Passwort, ausser das Konto hatte schon XOAUTH2:
-                // Ein Bearbeiten soll die Anmeldung nicht still umstellen.
-                auth_method: anmeldeart,
-                // Setzt `einstellungen_entwurf`, wenn das Konto einen hat.
+                // In the form a password, unless the account already had
+                // XOAUTH2: an edit should not silently switch the login.
+                auth_method,
+                // Set by `settings_draft` if the account has one.
                 provider: None,
                 host: self.host.trim().to_owned(),
-                // Der Benutzername ist meistens die Adresse — aber nicht
-                // immer, deshalb ein eigenes Feld mit Vorbelegung.
-                username: ohne_leere(&self.benutzer)
-                    .unwrap_or_else(|| self.adresse.trim().to_owned()),
+                // The username is usually the address — but not always,
+                // hence a field of its own with a prefill.
+                username: without_empty(&self.username)
+                    .unwrap_or_else(|| self.address.trim().to_owned()),
                 port,
-                tls_mode: if jmap {
-                    TlsMode::Tls
-                } else {
-                    self.verschluesselung
-                },
-                // JMAP sendet über HTTP, IMAP-Konten über SMTP — das jeweils
-                // andere Feld wird nicht mitgespeichert.
+                tls_mode: if jmap { TlsMode::Tls } else { self.tls_mode },
+                // JMAP sends over HTTP, IMAP accounts over SMTP — the other
+                // field is not saved along.
                 jmap_session: if jmap {
-                    ohne_leere(&self.jmap_sitzung)
+                    without_empty(&self.jmap_session)
                 } else {
                     None
                 },
                 smtp_host: if jmap {
                     None
                 } else {
-                    ohne_leere(&self.smtp_host)
+                    without_empty(&self.smtp_host)
                 },
                 smtp_port: if jmap { None } else { smtp_port },
             },
-            secret: self.passwort.clone(),
+            secret: self.password.clone(),
         })
     }
 }
 
-/// Die Einstellungsansicht. `konto_id: None` heisst: neues Konto.
-struct Einstellungen {
-    konto_id: Option<String>,
-    protokoll: MailProtocol,
-    /// TLS oder STARTTLS beim Lesen (IMAP).
-    verschluesselung: TlsMode,
-    anmeldeart: AuthMethod,
-    /// Gesetzt bei einem Konto, das sich im Browser anmeldet. Server und
-    /// Passwort zeigt das Formular dann nicht.
-    anbieter: Option<Provider>,
-    browser: Option<browseranmeldung::Browserlauf>,
-    browser_hinweis: Option<String>,
-    /// Lädt gerade die gespeicherten Werte — dann ist das Formular noch
-    /// nicht das des Kontos und darf nicht gespeichert werden.
-    laedt: bool,
-    laeuft: bool,
-    pruefung_laeuft: bool,
-    pruefung: Option<Health>,
-    /// Der erste Klick auf „Entfernen" fragt nur nach.
-    entfernen_frage: bool,
-    hinweis: Option<String>,
-    /// Welche Seite der Einstellungen offen ist (#11742).
-    bereich: einstellungen::Bereich,
+/// The settings view. `account_id: None` means: new account.
+struct Settings {
+    account_id: Option<String>,
+    protocol: MailProtocol,
+    /// TLS or STARTTLS when reading (IMAP).
+    tls_mode: TlsMode,
+    auth_method: AuthMethod,
+    /// Set for an account that logs in in the browser. The form then does
+    /// not show server and password.
+    provider: Option<Provider>,
+    browser: Option<browser_login::BrowserRun>,
+    browser_hint: Option<String>,
+    /// Currently loading the saved values — then the form is not yet the
+    /// account's and must not be saved.
+    loading: bool,
+    running: bool,
+    check_running: bool,
+    check: Option<Health>,
+    /// The first click on "Entfernen" only asks.
+    remove_question: bool,
+    hint: Option<String>,
+    /// Which page of the settings is open (#11742).
+    section: settings::Section,
 }
 
-impl Einstellungen {
-    fn neu(konto_id: Option<String>) -> Self {
+impl Settings {
+    fn new(account_id: Option<String>) -> Self {
         Self {
-            laedt: konto_id.is_some(),
-            konto_id,
-            protokoll: MailProtocol::Imap,
-            verschluesselung: TlsMode::Tls,
-            anmeldeart: AuthMethod::Password,
-            anbieter: None,
+            loading: account_id.is_some(),
+            account_id,
+            protocol: MailProtocol::Imap,
+            tls_mode: TlsMode::Tls,
+            auth_method: AuthMethod::Password,
+            provider: None,
             browser: None,
-            browser_hinweis: None,
-            laeuft: false,
-            pruefung_laeuft: false,
-            pruefung: None,
-            entfernen_frage: false,
-            hinweis: None,
-            bereich: einstellungen::Bereich::Konto,
+            browser_hint: None,
+            running: false,
+            check_running: false,
+            check: None,
+            remove_question: false,
+            hint: None,
+            section: settings::Section::Account,
         }
     }
 }
 
-/// Was nach dem Senden neu gelesen wird: Liste und offenes Gespräch.
-type Nachgeladen = Result<(Option<listenwahl::Liste>, Option<Vec<MessageInfo>>), String>;
+/// What is read again after sending: the list and the open conversation.
+type Reloaded = Result<(Option<list_options::List>, Option<Vec<MessageInfo>>), String>;
 
-/// Die offene Schreibmaske: Antwort, Weiterleitung oder neue Mail.
+/// The open compose form: reply, forward or new mail.
 ///
-/// Es gibt höchstens eine. Eine zweite Maske neben der ersten wäre ein
-/// eigenes Fenster — das kommt, wenn jemand es braucht, nicht vorher.
-struct Schreibmaske {
-    konto_id: String,
-    art: ComposeKind,
-    bezug: Option<String>,
-    an: Entity<InputState>,
-    kopie: Entity<InputState>,
-    blindkopie: Entity<InputState>,
-    betreff: Entity<InputState>,
-    /// Der Text: formatiert oder „Nur Text" (#11452).
-    text: Entity<editor::Schreibfeld>,
-    /// Was mitgeht. Nur zur Anzeige — die Dateien selbst liegen beim Entwurf
-    /// im Kern, sobald es ihn gibt. Gelesen werden sie beim Anhängen und
-    /// nicht beim Senden: Wer die Datei danach verschiebt, schickt trotzdem
-    /// die, die er gesehen hat.
-    anhaenge: Vec<AttachmentInfo>,
-    entwurf: entwuerfe::Entwurfsstand,
+/// There is at most one. A second form next to the first would be a window
+/// of its own — that comes when someone needs it, not before.
+struct ComposeForm {
+    account_id: String,
+    kind: ComposeKind,
+    reference: Option<String>,
+    to: Entity<InputState>,
+    cc: Entity<InputState>,
+    bcc: Entity<InputState>,
+    subject: Entity<InputState>,
+    /// The text: formatted or "Nur Text" (#11452).
+    text: Entity<editor::ComposeField>,
+    /// What goes along. Only for display — the files themselves are with the
+    /// draft in the core as soon as it exists. They are read when attaching,
+    /// not when sending: whoever moves the file afterwards still sends the
+    /// one they saw.
+    attachments: Vec<AttachmentInfo>,
+    draft: drafts::DraftState,
     /// Cc and Bcc only on request, each on its own, like Thunderbird and
     /// Spark. Open from the start when they hold someone (reply all with
     /// copies, a draft): otherwise a recipient would be hidden.
     show_cc: bool,
     show_bcc: bool,
-    laeuft: bool,
-    /// Das Konto hat eine HTML-Signatur: Die Maske zeigt sie unter dem Text.
-    html_signatur: bool,
-    /// Sie geht mit dieser Mail mit (`Entwurfsinhalt::mit_signatur`).
-    mit_signatur: bool,
+    running: bool,
+    /// The account has an HTML signature: the form shows it below the text.
+    html_signature: bool,
+    /// It goes along with this mail (`DraftContent::with_signature`).
+    with_signature: bool,
 }
 
-impl Schreibmaske {
-    fn aus_vorlage(
-        vorlage: ComposeTemplate,
-        an: Option<String>,
+impl ComposeForm {
+    fn from_template(
+        template: ComposeTemplate,
+        to: Option<String>,
         window: &mut Window,
-        cx: &mut Context<Postfach>,
+        cx: &mut Context<Mailbox>,
     ) -> Self {
-        let nur_text = !vorlage.formatted;
-        let zitat_text = vorlage
+        let plain_text = !template.formatted;
+        let quote_text = template
             .quote
             .as_ref()
-            .map(|zitat| zitat_einleiten(vorlage.kind, zitat));
-        let text = entwuerfe::vorbelegung(vorlage.signature.as_deref(), zitat_text.as_deref());
-        // Formatiert: das Original als Dokument, eine Zitatebene tiefer.
-        let dokument = (!nur_text).then(|| match &vorlage.quote {
-            Some(zitat) => mail_core::compose_document::quote_document(
-                vorlage.kind != ComposeKind::Forward,
-                vorlage.signature.clone(),
-                zitat_kopf(vorlage.kind, zitat),
-                zitat.document.clone(),
+            .map(|quote| introduce_quote(template.kind, quote));
+        let text = drafts::prefill(template.signature.as_deref(), quote_text.as_deref());
+        // Formatted: the original as a document, one quote level deeper.
+        let document = (!plain_text).then(|| match &template.quote {
+            Some(quote) => mail_core::compose_document::quote_document(
+                template.kind != ComposeKind::Forward,
+                template.signature.clone(),
+                quote_header(template.kind, quote),
+                quote.document.clone(),
             ),
-            None => mail_core::compose_document::new_document(vorlage.signature.clone()),
+            None => mail_core::compose_document::new_document(template.signature.clone()),
         });
-        let inhalt = DraftContent {
-            account_id: vorlage.account_id,
-            kind: vorlage.kind,
-            reference_local_id: vorlage.reference_local_id,
-            to: an.unwrap_or_else(|| adressfeld(&vorlage.to)),
-            cc: adressfeld(&vorlage.cc),
+        let content = DraftContent {
+            account_id: template.account_id,
+            kind: template.kind,
+            reference_local_id: template.reference_local_id,
+            to: to.unwrap_or_else(|| address_field(&template.to)),
+            cc: address_field(&template.cc),
             bcc: String::new(),
-            subject: vorlage.subject,
+            subject: template.subject,
             text,
-            with_signature: vorlage.html_signature,
-            document: dokument,
+            with_signature: template.html_signature,
+            document,
         };
-        // Wer antwortet, schreibt sofort. Wer weiterleitet oder neu
-        // schreibt, muss erst sagen, an wen.
-        let text_zuerst = matches!(vorlage.kind, ComposeKind::Reply | ComposeKind::ReplyAll);
-        Self::bauen(
-            inhalt,
-            vorlage.attachments,
+        // Whoever replies writes right away. Whoever forwards or writes a
+        // new mail must first say to whom.
+        let text_first = matches!(template.kind, ComposeKind::Reply | ComposeKind::ReplyAll);
+        Self::build(
+            content,
+            template.attachments,
             Vec::new(),
-            entwuerfe::Entwurfsstand::neu(vorlage.draft_id),
-            text_zuerst,
+            drafts::DraftState::new(template.draft_id),
+            text_first,
             window,
             cx,
         )
     }
 
-    /// Einen Entwurf weiterschreiben. Steht schon ein Empfänger da, geht es
-    /// im Text weiter.
-    fn aus_entwurf(
-        entwurf: mail_core::Draft,
-        window: &mut Window,
-        cx: &mut Context<Postfach>,
-    ) -> Self {
-        let stand = entwuerfe::Entwurfsstand::aus(&entwurf);
-        let text_zuerst = !entwurf.content.to.trim().is_empty();
-        Self::bauen(
-            entwurf.content,
-            entwurf.attachments,
-            entwurf.images,
-            stand,
-            text_zuerst,
+    /// Continue writing a draft. If a recipient is already there, it goes on
+    /// in the text.
+    fn from_draft(draft: mail_core::Draft, window: &mut Window, cx: &mut Context<Mailbox>) -> Self {
+        let state = drafts::DraftState::off(&draft);
+        let text_first = !draft.content.to.trim().is_empty();
+        Self::build(
+            draft.content,
+            draft.attachments,
+            draft.images,
+            state,
+            text_first,
             window,
             cx,
         )
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn bauen(
-        inhalt: DraftContent,
-        anhaenge: Vec<AttachmentInfo>,
-        bilder: Vec<mail_core::ComposeImage>,
-        entwurf: entwuerfe::Entwurfsstand,
-        text_zuerst: bool,
+    fn build(
+        content: DraftContent,
+        attachments: Vec<AttachmentInfo>,
+        images: Vec<mail_core::ComposeImage>,
+        draft: drafts::DraftState,
+        text_first: bool,
         window: &mut Window,
-        cx: &mut Context<Postfach>,
+        cx: &mut Context<Mailbox>,
     ) -> Self {
-        let feld = |wert: String,
-                    platzhalter: &'static str,
-                    window: &mut Window,
-                    cx: &mut Context<Postfach>| {
+        let field = |value: String,
+                     placeholder: &'static str,
+                     window: &mut Window,
+                     cx: &mut Context<Mailbox>| {
             cx.new(|cx| {
                 InputState::new(window, cx)
-                    .placeholder(platzhalter)
-                    .default_value(wert)
+                    .placeholder(placeholder)
+                    .default_value(value)
             })
         };
-        let art = inhalt.kind;
-        let show_cc = !inhalt.cc.is_empty();
-        let show_bcc = !inhalt.bcc.is_empty();
-        let mit_signatur = inhalt.with_signature;
-        let an = feld(inhalt.to, "Empfänger, durch Komma getrennt", window, cx);
-        let kopie = feld(inhalt.cc, "", window, cx);
-        let blindkopie = feld(inhalt.bcc, "sieht sonst niemand", window, cx);
-        let betreff = feld(inhalt.subject, "", window, cx);
-        // Die Schreibmarke steht am Anfang — über Signatur und Zitat, wo man
-        // zu schreiben anfängt. Ohne Dokument ist es ein Entwurf in „Nur
-        // Text“ (oder von vor #11452).
-        let nur_text = inhalt.document.is_none();
-        let dokument = inhalt
+        let kind = content.kind;
+        let show_cc = !content.cc.is_empty();
+        let show_bcc = !content.bcc.is_empty();
+        let with_signature = content.with_signature;
+        let to = field(content.to, "Empfänger, durch Komma getrennt", window, cx);
+        let cc = field(content.cc, "", window, cx);
+        let bcc = field(content.bcc, "sieht sonst niemand", window, cx);
+        let subject = field(content.subject, "", window, cx);
+        // The cursor is at the start — above signature and quote, where one
+        // starts writing. Without a document it is a draft in "Nur Text" (or
+        // from before #11452).
+        let plain_text = content.document.is_none();
+        let document = content
             .document
-            .unwrap_or_else(|| mail_core::ComposeDocument::from_plain_text(&inhalt.text));
-        let text = cx.new(|cx| editor::Schreibfeld::new(dokument, bilder, nur_text, window, cx));
+            .unwrap_or_else(|| mail_core::ComposeDocument::from_plain_text(&content.text));
+        let text = cx.new(|cx| editor::ComposeField::new(document, images, plain_text, window, cx));
         // The signature stands where it goes out: between the own text and
         // the quote (#11800). A reply opens with the quote folded, as in
         // Gmail; a forward shows what it forwards.
-        let postfach = cx.entity();
-        let platz = cx.new(|cx| signatur::SignaturePlace::new(postfach, cx));
-        let falten = matches!(art, ComposeKind::Reply | ComposeKind::ReplyAll);
-        text.update(cx, |feld, cx| {
-            feld.set_boundary_slot(Some(platz.into()), cx);
-            feld.fold_quote(falten, cx);
+        let mailbox = cx.entity();
+        let room = cx.new(|cx| signature::SignaturePlace::new(mailbox, cx));
+        let fold = matches!(kind, ComposeKind::Reply | ComposeKind::ReplyAll);
+        text.update(cx, |field, cx| {
+            field.set_boundary_slot(Some(room.into()), cx);
+            field.fold_quote(fold, cx);
         });
-        if text_zuerst {
-            let fokus = text.read(cx).focus_handle(cx);
-            window.focus(&fokus, cx);
+        if text_first {
+            let focus_handle = text.read(cx).focus_handle(cx);
+            window.focus(&focus_handle, cx);
         } else {
-            an.update(cx, |feld, cx| feld.focus(window, cx));
+            to.update(cx, |field, cx| field.focus(window, cx));
         }
 
-        let mut maske = Self {
-            konto_id: inhalt.account_id,
-            art: inhalt.kind,
-            bezug: inhalt.reference_local_id,
+        let mut compose_form = Self {
+            account_id: content.account_id,
+            kind: content.kind,
+            reference: content.reference_local_id,
             show_cc,
             show_bcc,
-            an,
-            kopie,
-            blindkopie,
-            betreff,
+            to,
+            cc,
+            bcc,
+            subject,
             text,
-            anhaenge,
-            entwurf,
-            laeuft: false,
-            // Steht fest, sobald die Signatur des Kontos gelesen ist
-            // (`signatur_laden`); ein Entwurf mit Signatur zeigt sie sofort.
-            html_signatur: mit_signatur,
-            mit_signatur,
+            attachments,
+            draft,
+            running: false,
+            // Settled as soon as the account's signature is read
+            // (`load_signature`); a draft with a signature shows it at once.
+            html_signature: with_signature,
+            with_signature,
         };
-        maske.beobachten(window, cx);
-        maske
+        compose_form.watch(window, cx);
+        compose_form
     }
 }
 
-/// Liest die gewählten Dateien. Was zu groß ist, wird gar nicht erst
-/// gelesen — eine 4-GB-Datei soll nicht im Speicher landen, nur um dann
-/// abgelehnt zu werden.
-fn dateien_lesen(pfade: &[PathBuf]) -> (Vec<DraftFile>, Vec<String>) {
-    let mut dateien = Vec::new();
-    let mut fehler = Vec::new();
-    for pfad in pfade {
-        let name = pfad
+/// Reads the chosen files. Whatever is too large is not even read — a 4 GB
+/// file should not end up in memory only to be rejected then.
+fn read_files(paths: &[PathBuf]) -> (Vec<DraftFile>, Vec<String>) {
+    let mut files = Vec::new();
+    let mut error = Vec::new();
+    for path in paths {
+        let name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| "Anhang".to_owned());
-        let groesse = std::fs::metadata(pfad).map(|m| m.len()).unwrap_or(0);
-        if groesse > mail_core::MAX_ATTACHMENTS {
-            fehler.push(format!(
+        let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        if size > mail_core::MAX_ATTACHMENTS {
+            error.push(format!(
                 "„{name}“ ist {} groß — mehr als {} MB nimmt der Versand nicht an.",
-                groesse_lesbar(groesse),
+                size_readable(size),
                 mail_core::MAX_ATTACHMENTS / (1024 * 1024)
             ));
             continue;
         }
-        match std::fs::read(pfad) {
-            Ok(inhalt) => dateien.push(DraftFile {
+        match std::fs::read(path) {
+            Ok(content) => files.push(DraftFile {
                 file_name: name,
-                // Den Typ rät der Kern aus der Endung — eine Stelle für alle
-                // drei Oberflächen.
+                // The core guesses the type from the extension — one place
+                // for all three UIs.
                 media_type: None,
-                content: inhalt,
+                content,
             }),
-            Err(grund) => fehler.push(format!("„{name}“ ließ sich nicht lesen: {grund}")),
+            Err(reason) => error.push(format!("„{name}“ ließ sich nicht lesen: {reason}")),
         }
     }
-    (dateien, fehler)
+    (files, error)
 }
 
-/// Adressen so, wie man sie in ein Feld tippen würde.
-fn adressfeld(adressen: &[Address]) -> String {
-    adressen
+/// Addresses as one would type them into a field.
+fn address_field(addresses: &[Address]) -> String {
+    addresses
         .iter()
-        .map(adresse_lesbar)
+        .map(address_readable)
         .collect::<Vec<_>>()
         .join(", ")
 }
 
-fn adresse_lesbar(adresse: &Address) -> String {
-    match &adresse.name {
-        Some(name) if !name.trim().is_empty() && name != &adresse.address => {
-            // Ein Komma im Namen bräche das Feld an der falschen Stelle auf.
+fn address_readable(address: &Address) -> String {
+    match &address.name {
+        Some(name) if !name.trim().is_empty() && name != &address.address => {
+            // A comma in the name would split the field at the wrong place.
             if name.contains(',') {
-                format!("\"{name}\" <{}>", adresse.address)
+                format!("\"{name}\" <{}>", address.address)
             } else {
-                format!("{name} <{}>", adresse.address)
+                format!("{name} <{}>", address.address)
             }
         }
-        _ => adresse.address.clone(),
+        _ => address.address.clone(),
     }
 }
 
-/// Die Zeile über dem Zitat samt Zitat, für „Nur Text“.
-fn zitat_einleiten(art: ComposeKind, zitat: &mail_core::Quote) -> String {
-    format!("{}\n{}", zitat_kopf(art, zitat), zitat.text)
+/// The line above the quote together with the quote, for "Nur Text".
+fn introduce_quote(kind: ComposeKind, quote: &mail_core::Quote) -> String {
+    format!("{}\n{}", quote_header(kind, quote), quote.text)
 }
 
-/// Die Zeile über dem Zitat. Das Datum formatiert die Oberfläche, nicht der
-/// Kern — siehe `mail_core::Zitat`.
-fn zitat_kopf(art: ComposeKind, zitat: &mail_core::Quote) -> String {
+/// The line above the quote. The UI formats the date, not the core — see
+/// `mail_core::Quote`.
+fn quote_header(kind: ComposeKind, quote: &mail_core::Quote) -> String {
     use chrono::{Local, TimeZone};
-    let datum = Local
-        .timestamp_millis_opt(zitat.sent_at)
+    let date = Local
+        .timestamp_millis_opt(quote.sent_at)
         .single()
-        .map(|zeit| zeit.format("%d.%m.%Y um %H:%M").to_string())
+        .map(|time| time.format("%d.%m.%Y um %H:%M").to_string())
         .unwrap_or_default();
-    match art {
+    match kind {
         ComposeKind::Forward => {
-            let mut kopf = format!(
-                "---------- Weitergeleitete Nachricht ----------\nVon: {}\nDatum: {datum}\nBetreff: {}\nAn: {}\n",
-                adresse_lesbar(&zitat.from),
-                zitat.subject,
-                adressfeld(&zitat.to),
+            let mut header = format!(
+                "---------- Weitergeleitete Nachricht ----------\nVon: {}\nDatum: {date}\nBetreff: {}\nAn: {}\n",
+                address_readable(&quote.from),
+                quote.subject,
+                address_field(&quote.to),
             );
-            if !zitat.cc.is_empty() {
-                kopf.push_str(&format!("Kopie: {}\n", adressfeld(&zitat.cc)));
+            if !quote.cc.is_empty() {
+                header.push_str(&format!("Kopie: {}\n", address_field(&quote.cc)));
             }
-            kopf
+            header
         }
-        _ => format!("Am {datum} schrieb {}:", adresse_lesbar(&zitat.from)),
+        _ => format!("Am {date} schrieb {}:", address_readable(&quote.from)),
     }
 }
 
-/// Die Originalansicht einer Nachricht: angefordert, gezeichnet, verortet.
+/// The original view of a message: requested, drawn, located.
 struct Original {
-    /// Wofür zuletzt angefordert: Breite, Skalierung, Zahl der Bilder,
-    /// dunkle Oberfläche. Ändert sich eins davon, wird neu gezeichnet.
-    angefordert: (f32, f32, usize, bool),
-    /// Wann zum ersten Mal angefordert — für die Messung „bis sichtbar“.
-    seit: Instant,
-    gezeichnet: Option<Gezeichnet>,
-    /// Wo die Darstellung zuletzt auf dem Schirm stand. Ein Klick kommt in
-    /// Fensterkoordinaten; der Treffertest braucht sie relativ zur Mail.
-    flaeche: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
-    /// Was schon einmal geholt werden sollte. Ein Bild, das nicht kommt
-    /// (404, kaputt), fehlt nach jedem Neuzeichnen wieder — ohne diese
-    /// Liste würde es dann jedes Mal neu angefragt, und bei einem
-    /// Zählpixel hiesse das: jedes Mal eine neue Lesebestätigung.
-    versucht: HashSet<String>,
-    /// Was zuletzt unter dem Mauszeiger lag (Zeigerform, Linkziel).
-    zeiger: mail_html::HitTarget,
-    /// Waagerechte Rolle, wenn die Mail breiter ist als die Spalte (#11530).
-    rolle: ScrollHandle,
+    /// What it was last requested for: width, scale, number of images, dark
+    /// UI. If one of them changes, it is drawn again.
+    requested: (f32, f32, usize, bool),
+    /// When first requested — for the measurement "until visible".
+    since: Instant,
+    drawn: Option<Drawn>,
+    /// Where the rendering last stood on the screen. A click comes in window
+    /// coordinates; the hit test needs them relative to the mail.
+    surface: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
+    /// What was already meant to be fetched once. An image that does not
+    /// come (404, broken) is missing again after every redraw — without this
+    /// list it would be requested anew each time, and for a tracking pixel
+    /// that would mean: a new read receipt each time.
+    tried: HashSet<String>,
+    /// What was last under the mouse pointer (pointer shape, link target).
+    pointer: mail_html::HitTarget,
+    /// Horizontal scroll when the mail is wider than the column (#11530).
+    role: ScrollHandle,
 }
 
 impl Original {
-    /// Ist die Zeichnung breiter als die Spalte, für die sie bestellt wurde?
-    /// Dann rollt die Mail waagerecht.
-    fn zu_breit(&self) -> bool {
-        let spalte = self.angefordert.0;
-        spalte >= 1.0
+    /// Is the drawing wider than the column it was ordered for? Then the
+    /// mail scrolls horizontally.
+    fn too_wide(&self) -> bool {
+        let column = self.requested.0;
+        column >= 1.0
             && self
-                .gezeichnet
+                .drawn
                 .as_ref()
-                .is_some_and(|gezeichnet| gezeichnet.breite > spalte + 0.5)
+                .is_some_and(|drawn| drawn.width > column + 0.5)
     }
 
-    /// Um so viel ist die Mail waagerecht gerollt (Punkte, ≥ 0).
-    fn gerollt(&self) -> f32 {
-        if self.zu_breit() {
-            -f32::from(self.rolle.offset().x)
+    /// This is how far the mail is scrolled horizontally (points, ≥ 0).
+    fn scrolled(&self) -> f32 {
+        if self.too_wide() {
+            -f32::from(self.role.offset().x)
         } else {
             0.0
         }
     }
 }
 
-struct Gezeichnet {
-    hoehe: f32,
-    /// Logische Breite der Zeichnung: die Spalte, oder mehr, wenn die Mail
-    /// breiter ist.
-    breite: f32,
-    /// Oberkante, Breite, Höhe (logisch) und das Bild jeder Kachel.
-    kacheln: Vec<(f32, f32, f32, Arc<RenderImage>)>,
-    /// Was das HTML laden wollte und nicht bekam.
-    fehlende: Vec<String>,
-    /// Farbe unten links im letzten Streifen, als `0xRRGGBB`: der Grund, auf
-    /// dem die Mail endet. Mit ihm wird die Fläche darunter gefüllt.
-    grund: Option<u32>,
+struct Drawn {
+    height: f32,
+    /// Logical width of the drawing: the column, or more if the mail is
+    /// wider.
+    width: f32,
+    /// Top edge, width, height (logical) and the image of each tile.
+    tiles: Vec<(f32, f32, f32, Arc<RenderImage>)>,
+    /// What the HTML wanted to load and did not get.
+    missing_sources: Vec<String>,
+    /// Color at the bottom left of the last strip, as `0xRRGGBB`: the
+    /// background the mail ends on. The surface below is filled with it.
+    reason: Option<u32>,
 }
 
-struct Postfach {
-    laufzeit: tokio::runtime::Handle,
-    kern: Option<Arc<Core>>,
-    /// Zählt die begonnenen Browser-Anmeldungen (`Browserlauf::nummer`).
-    browserlaeufe: u64,
-    konten: Vec<AccountInfo>,
-    gewaehltes_konto: Option<String>,
-    /// Die Ordner des gewählten Kontos; die der übrigen: `nebenkonten`.
-    ordner: Vec<FolderInfo>,
-    nebenkonten: klappen::Nebenkonten,
-    /// Welche Konten der Seitenleiste offen sind (`klappen.rs`).
-    klappen: klappen::Klappzustand,
-    gewaehlter_ordner: Option<String>,
+struct Mailbox {
+    runtime: tokio::runtime::Handle,
+    core: Option<Arc<Core>>,
+    /// Counts the browser logins started (`BrowserRun::index`).
+    browser_runs: u64,
+    accounts: Vec<AccountInfo>,
+    selected_account: Option<String>,
+    /// The folders of the selected account; those of the others:
+    /// `other_accounts`.
+    folder: Vec<FolderInfo>,
+    other_accounts: sidebar_collapse::OtherAccounts,
+    /// Which accounts in the sidebar are open (`sidebar_collapse.rs`).
+    sidebar_collapse: sidebar_collapse::CollapseState,
+    selected_folder: Option<String>,
     threads: Vec<ThreadSummary>,
-    gewaehltes_gespraech: Option<String>,
-    nachrichten: Vec<MessageInfo>,
-    gespraech_laedt: bool,
-    schreiben: Option<Schreibmaske>,
-    /// Welche Nachrichten des offenen Gesprächs ausgeklappt sind. Ältere
-    /// stehen zugeklappt als eine Zeile da — ein Verlauf mit zwölf Mails
-    /// soll nicht zwölf Bildschirme lang sein.
-    aufgeklappt: HashSet<String>,
-    /// Nachrichten, deren Zitate eingeblendet sind.
-    zitate_offen: HashSet<String>,
-    /// Nachrichten, deren zitierter Verlauf gezeigt wird. Ausgeblendet ist
-    /// er nur, wo der Kern ihn im Gespräch belegt hat (`faden.rs`).
-    verlauf_offen: HashSet<String>,
-    /// Nachrichten, deren wiederholte Signatur ganz gezeigt wird.
-    signatur_offen: HashSet<String>,
-    /// Ältere gelesene Nachrichten stehen gebündelt als „N ältere“, bis
-    /// jemand das Bündel öffnet.
-    buendel_offen: bool,
+    selected_thread: Option<String>,
+    messages: Vec<MessageInfo>,
+    thread_loading: bool,
+    compose: Option<ComposeForm>,
+    /// Which messages of the open conversation are expanded. Older ones are
+    /// collapsed to one row — a timeline with twelve mails should not be
+    /// twelve screens long.
+    expanded: HashSet<String>,
+    /// Messages whose quotes are shown.
+    quotes_open: HashSet<String>,
+    /// Messages whose quoted history is shown. It is hidden only where the
+    /// core has found it in the conversation (`thread.rs`).
+    history_open: HashSet<String>,
+    /// Messages whose repeated signature is shown in full.
+    signature_open: HashSet<String>,
+    /// Older read messages are bundled as "N ältere" until someone opens
+    /// the bundle.
+    bundle_open: bool,
     /// Which way the conversation runs, oldest or newest on top (#11775).
-    time_order: verlauf::TimeOrder,
-    /// Bildlauf der Leseansicht: beim Öffnen dorthin, wo man weiterliest
-    /// (`verlauf::bildlaufziel`).
-    verlauf_rolle: ScrollHandle,
-    /// Wohin die Leseansicht rollt (Kind der Spalte), bis jemand selbst
-    /// rollt oder klickt. Es wird bei jedem Zeichnen neu angefordert: Die
-    /// Originale wachsen erst, wenn Blitz sie gezeichnet hat, und vorher
-    /// liesse sich nicht weit genug rollen.
-    bildlauf_ziel: Option<usize>,
-    /// „Gesendet“ wartet auf das Ende des ersten Eingangs-Abgleichs. Beide
-    /// teilen sich eine IMAP-Verbindung; käme „Gesendet“ zuerst dran, wäre
-    /// der Eingang doppelt so spät da (gemessen in
+    time_order: timeline::TimeOrder,
+    /// Scrolling of the reading view: on opening, to where one reads on
+    /// (`timeline::scroll_target_for`).
+    timeline_scroll: ScrollHandle,
+    /// Where the reading view scrolls to (child of the column), until
+    /// someone scrolls or clicks themselves. It is requested again on every
+    /// draw: the originals only grow once Blitz has drawn them, and before
+    /// that one could not scroll far enough.
+    scroll_target: Option<usize>,
+    /// "Gesendet" waits for the end of the first inbox sync. Both share one
+    /// IMAP connection; if "Gesendet" went first, the inbox would arrive
+    /// twice as late (measured in
     /// `mail-core/tests/sent_against_greenmail.rs`).
-    gesendet_faellig: bool,
-    /// Die gefalteten Fassungen als Dokument für die schlichte Ansicht, je
-    /// Nachricht: ohne Verlauf, ohne Verlauf und Signatur. Einmal beim
-    /// Eintreffen zerlegt, nicht bei jedem Zeichnen.
-    gefaltet: HashMap<String, (Option<MailDocument>, Option<MailDocument>)>,
-    /// Geladene Bilder, je Nachricht und Quelle.
-    bilder: HashMap<(String, String), Arc<Image>>,
-    /// Nachrichten, deren externe Bilder laden dürfen: angeklickt, oder
-    /// der Absender ist freigegeben.
-    fremdbilder: HashSet<String>,
-    /// Absender, deren Bilder ohne Nachfrage laden (`bilderfreigabe.rs`).
-    bilderfreigaben: bilderfreigabe::Bilderfreigaben,
-    /// Ein angeklickter Verweis, der auf Bestätigung wartet.
-    verweis_frage: Option<verweis::Rueckfrage>,
-    /// Die Originalansicht, in der gerade Text markiert ist.
-    auswahl_original: Option<String>,
-    /// Ein Mausdruck in einer Originalansicht, solange er hält.
-    ziehen: Option<markieren::Ziehen>,
-    /// Das Ziel des Verweises unter dem Mauszeiger, unten eingeblendet.
-    zeiger_ziel: Option<String>,
-    /// HTML-Mails in der Originalansicht (Blitz, so wie der Absender sie
-    /// gemeint hat). Aus: die schlichte Ansicht aus dem flachen Dokument.
-    originalansicht: bool,
-    /// Zeichnet die Originalansicht auf einem eigenen Faden.
-    zeichner: mail_html::Renderer,
-    /// Gezeichnete Originalansichten, je Nachricht.
-    originale: HashMap<String, Original>,
-    laedt: bool,
-    felder: Felder,
-    /// Der Signaturteil der Einstellungen (#11448).
-    signaturformular: signatur::SignaturFormular,
-    signaturen: signatur::Signaturen,
-    /// Offen, wenn die Einstellungen gezeigt werden. Sie ersetzen dann
-    /// Gesprächsliste und Lesespalte.
-    einstellungen: Option<Einstellungen>,
-    hinweis: Option<String>,
-    /// Hell, Dunkel oder wie das System.
-    farbmodus: Farbmodus,
-    farbschema: Farbschema,
-    /// Die Schrift für Mails ohne Schriftangabe (`mailschrift.rs`).
-    mailschrift: mail_html::DefaultFont,
-    /// Die Breiten von Ordnerleiste und Liste (`bereiche.rs`), dazu die
-    /// Fensterbreite, die `render` zuletzt gemessen hat, und ob gerade
-    /// eine Trennlinie gezogen wird.
-    bereiche: bereiche::Bereiche,
-    fensterbreite: f32,
-    zieht: bool,
-    /// Die Schriftauswahl der Einstellungen, angelegt beim ersten Öffnen
-    /// (die Liste der Schriften braucht einen Suchlauf), samt Abo.
-    schriftauswahl: Option<(Entity<mailschrift::Schriftauswahl>, Subscription)>,
-    /// Systembenachrichtigung bei neuer Post, an oder aus.
-    benachrichtigungen: benachrichtigung::Benachrichtigungen,
-    /// Der Postfachassistent: Einstellungsseite und was der Kern über
-    /// Quelle und Einwilligungen gesagt hat (`assistent_seite.rs`).
-    assistent: assistent_seite::Assistentseite,
-    /// „Zusammenfassen“ je Gespräch, nur im Arbeitsspeicher (`assistent.rs`).
-    zusammenfassungen: assistent::Zusammenfassungen,
-    /// Neue Post, die sich gleich meldet, und gezeigte Meldungen für den
-    /// Klick (`benachrichtigung.rs`).
-    postmeldungen: benachrichtigung::Postmeldungen,
-    /// Die Uhr, nach der wartende Post sich meldet.
-    _meldeuhr: Option<Task<()>>,
-    /// Hört auf das Erscheinungsbild des Fensters — wirkt nur bei
-    /// „Wie das System“.
-    _erscheinungsbild: Subscription,
-    /// Hält das gewählte Konto frisch, ohne Klick (Klingel und Takt im
-    /// Kern). Wird ersetzt, wenn ein anderes Konto gewählt wird; die alte
-    /// endet dabei von selbst.
-    beobachtung: Option<Arc<mail_core::Watch>>,
-    /// Filter und Sortierung der Gesprächsliste (`listenwahl.rs`).
-    listenwahl: listenwahl::Listenwahl,
-    /// Bildlauf der Gesprächsliste. Gemerkt, damit neue Post oben die
-    /// Zeilen, die man gerade ansieht, nicht wegschiebt.
-    liste_bildlauf: UniformListScrollHandle,
-    /// Kommt das Fenster wieder nach vorn, wird sofort abgeglichen statt
-    /// auf den nächsten Takt zu warten.
-    _fensteraktiv: Subscription,
-    /// Zählt, wie oft das offene Gespräch gelesen oder eine Gelesen-Flagge
-    /// gesetzt wurde. Eine Antwort des Kerns, die zu einem älteren Stand
-    /// gehört, darf den neueren nicht überschreiben.
-    gespraech_stand: u64,
-    /// Während das Gespräch noch lud, kam Post in seinen Ordner: danach
-    /// einmal nachladen.
-    gespraech_nochmal: bool,
-    /// Bildlauf der Trefferliste, aus demselben Grund gemerkt wie
-    /// `liste_bildlauf`.
-    treffer_bildlauf: UniformListScrollHandle,
-    /// Das Suchfeld über der Gesprächsliste.
-    suchfeld: Entity<InputState>,
-    /// Gesetzt, solange etwas im Suchfeld steht: Dann zeigt die Liste
-    /// Treffer statt des Ordners.
-    suchergebnis: Option<SearchResult>,
-    /// Die Eingabe, nach der gerade beim Server gesucht wird — solange
-    /// gesetzt, steht statt des Knopfs „Suche auf dem Server …“ da.
-    serversuche: Option<String>,
-    /// Der Ordner, aus dem das offene Gespräch stammt. Meist der gewählte;
-    /// ein Suchtreffer kann aus jedem Ordner des Kontos kommen.
-    gespraech_ordner: Option<String>,
-    /// Der Fokus des Fensters selbst, damit Strg+F, „/“ und Esc auch
-    /// ankommen, wenn kein Feld den Fokus hat.
-    fokus: FocusHandle,
-    _suche: Subscription,
-    /// Auswahl, Ziehen, Rückgängig, Schlummern (`ziehen.rs`).
-    ablage: ziehen::Ziehen,
+    sent_due: bool,
+    /// The folded versions as a document for the plain view, per message:
+    /// without history, without history and signature. Broken down once on
+    /// arrival, not on every draw.
+    folded: HashMap<String, (Option<MailDocument>, Option<MailDocument>)>,
+    /// Loaded images, per message and source.
+    images: HashMap<(String, String), Arc<Image>>,
+    /// Messages whose remote images may load: clicked, or the sender is
+    /// allowed.
+    remote_images: HashSet<String>,
+    /// Senders whose images load without asking (`remote_content.rs`).
+    remote_content_permissions: remote_content::RemoteContentPermissions,
+    /// A clicked link waiting for confirmation.
+    link_question: Option<link::Prompt>,
+    /// The original view in which text is currently selected.
+    selection_original: Option<String>,
+    /// A mouse press in an original view, as long as it lasts.
+    drag: Option<text_selection::Drag>,
+    /// The target of the link under the mouse pointer, shown at the bottom.
+    pointer_target: Option<String>,
+    /// HTML mails in the original view (Blitz, as the sender meant them).
+    /// Off: the plain view from the flat document.
+    original_view: bool,
+    /// Draws the original view on its own thread.
+    painter: mail_html::Renderer,
+    /// Drawn original views, per message.
+    originals: HashMap<String, Original>,
+    loading: bool,
+    fields: Fields,
+    /// The signature part of the settings (#11448).
+    signature_form: signature::SignatureForm,
+    signatures: signature::Signatures,
+    /// Open when the settings are shown. They then replace the conversation
+    /// list and the reading column.
+    settings: Option<Settings>,
+    hint: Option<String>,
+    /// Light, dark or like the system.
+    color_mode: ColorMode,
+    color_scheme: ColorScheme,
+    /// The font for mails without a font of their own (`mail_font.rs`).
+    mail_font: mail_html::DefaultFont,
+    /// The widths of the folder sidebar and the list (`pane_widths.rs`),
+    /// plus the window width `render` last measured, and whether a divider
+    /// is being dragged right now.
+    pane_widths: pane_widths::PaneWidths,
+    window_width: f32,
+    drags: bool,
+    /// The font choice of the settings, created on first opening (the list
+    /// of fonts needs a scan), with its subscription.
+    font_choice: Option<(Entity<mail_font::FontChoice>, Subscription)>,
+    /// System notification for new mail, on or off.
+    notifications: notification::Notifications,
+    /// The mailbox assistant: settings page and what the core said about
+    /// source and consents (`assistant_settings.rs`).
+    assistant: assistant_settings::AssistantSettings,
+    /// "Zusammenfassen" per conversation, only in memory (`assistant.rs`).
+    summaries: assistant::Summaries,
+    /// New mail that is about to notify, and shown notifications for the
+    /// click (`notification.rs`).
+    mail_notifications: notification::MailNotifications,
+    /// The timer after which waiting mail notifies.
+    _notify_timer: Option<Task<()>>,
+    /// Listens to the window's appearance — only takes effect with
+    /// "Wie das System".
+    _appearance: Subscription,
+    /// Keeps the selected account fresh without a click (bell and tick in
+    /// the core). Replaced when another account is selected; the old one
+    /// ends by itself then.
+    watching: Option<Arc<mail_core::Watch>>,
+    /// Filter and sorting of the conversation list (`list_options.rs`).
+    list_options: list_options::ListOptions,
+    /// Scrolling of the conversation list. Saved so that new mail at the top
+    /// does not push away the rows one is looking at.
+    list_scroll: UniformListScrollHandle,
+    /// When the window comes to the front again, it syncs at once instead of
+    /// waiting for the next tick.
+    _window_active: Subscription,
+    /// Counts how often the open conversation was read or a seen flag was
+    /// set. An answer from the core that belongs to an older state must not
+    /// overwrite the newer one.
+    thread_state: u64,
+    /// While the conversation was still loading, mail came into its folder:
+    /// reload once afterwards.
+    thread_again: bool,
+    /// Scrolling of the hit list, saved for the same reason as
+    /// `list_scroll`.
+    hits_scroll: UniformListScrollHandle,
+    /// The search field above the conversation list.
+    search_field: Entity<InputState>,
+    /// Set as long as something is in the search field: then the list shows
+    /// hits instead of the folder.
+    search_result: Option<SearchResult>,
+    /// The input currently being searched for on the server — while set,
+    /// it stands in place of the button "Suche auf dem Server …".
+    server_search: Option<String>,
+    /// The folder the open conversation comes from. Usually the selected
+    /// one; a search hit can come from any folder of the account.
+    thread_folder: Option<String>,
+    /// The focus of the window itself, so that Ctrl+F, "/" and Esc also
+    /// arrive when no field has the focus.
+    focus_handle: FocusHandle,
+    _search: Subscription,
+    /// Selection, dragging, undo, snooze (`drag.rs`).
+    filing: drag::Drag,
 }
 
-impl Postfach {
-    fn neu(laufzeit: tokio::runtime::Handle, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (meldungen_rein, meldungen) = tokio::sync::mpsc::unbounded_channel();
-        let kern = Core::new(
+impl Mailbox {
+    fn new(runtime: tokio::runtime::Handle, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (notifications_in, notices) = tokio::sync::mpsc::unbounded_channel();
+        let core = Core::new(
             CoreConfig {
-                data_dir: datenverzeichnis(),
+                data_dir: data_dir(),
             },
-            Arc::new(Schluesselbund),
-            Arc::new(Kanalhoerer(meldungen_rein)),
+            Arc::new(SystemKeyring),
+            Arc::new(ChannelListener(notifications_in)),
         );
 
-        // Ohne Kern gibt es keine App — aber ein Fenster mit der Begründung
-        // ist besser als ein Absturz beim Start, bei dem niemand die Meldung
-        // sieht.
-        let (kern, hinweis) = match kern {
-            Ok(kern) => {
+        // Without a core there is no app — but a window with the reason is
+        // better than a crash at startup where nobody sees the notice.
+        let (core, hint) = match core {
+            Ok(core) => {
                 #[cfg(feature = "test-support")]
-                browseranmeldung::testanbieter(&kern);
-                (Some(kern), None)
+                browser_login::test_provider(&core);
+                (Some(core), None)
             }
-            Err(fehler) => (None, Some(fehler.to_string())),
+            Err(error) => (None, Some(error.to_string())),
         };
 
-        let suchfeld = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(concat!("Suchen  (", taste!("F"), " oder /)"))
+        let search_field = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(concat!(
+                "Suchen  (",
+                shortcut!("F"),
+                " oder /)"
+            ))
         });
-        let suche = cx.subscribe_in(&suchfeld, window, |dies, _feld, ereignis, window, cx| {
-            match ereignis {
-                InputEvent::Change => dies.suchen(window, cx),
-                // Enter heisst: auch beim Server. Nur dann, nicht je Taste —
-                // bei IMAP ist das ein Befehl je Ordner.
-                InputEvent::PressEnter { .. } => dies.auf_dem_server_suchen(window, cx),
+        let search = cx.subscribe_in(&search_field, window, |this, _field, event, window, cx| {
+            match event {
+                InputEvent::Change => this.run_search(window, cx),
+                // Enter means: on the server too. Only then, not per key —
+                // with IMAP that is one command per folder.
+                InputEvent::PressEnter { .. } => this.search_on_server(window, cx),
                 _ => {}
             }
         });
-        let fokus = cx.focus_handle();
-        window.focus(&fokus, cx);
+        let focus_handle = cx.focus_handle();
+        window.focus(&focus_handle, cx);
 
-        let mut postfach = Self {
-            laufzeit,
-            kern,
-            browserlaeufe: 0,
-            konten: Vec::new(),
-            gewaehltes_konto: None,
-            ordner: Vec::new(),
-            nebenkonten: Default::default(),
-            klappen: klappen::Klappzustand::lesen_aus(&klappen::Klappzustand::datei(
-                &datenverzeichnis(),
-            )),
-            gewaehlter_ordner: None,
-            threads: Vec::new(),
-            gewaehltes_gespraech: None,
-            nachrichten: Vec::new(),
-            gespraech_laedt: false,
-            schreiben: None,
-            aufgeklappt: HashSet::new(),
-            zitate_offen: HashSet::new(),
-            verlauf_offen: HashSet::new(),
-            signatur_offen: HashSet::new(),
-            buendel_offen: false,
-            time_order: verlauf::TimeOrder::read_from(&verlauf::TimeOrder::file(
-                &datenverzeichnis(),
-            )),
-            verlauf_rolle: ScrollHandle::new(),
-            bildlauf_ziel: None,
-            gesendet_faellig: false,
-            gefaltet: HashMap::new(),
-            bilder: HashMap::new(),
-            fremdbilder: HashSet::new(),
-            bilderfreigaben: Default::default(),
-            verweis_frage: None,
-            auswahl_original: None,
-            ziehen: None,
-            zeiger_ziel: None,
-            originalansicht: true,
-            zeichner: mail_html::Renderer::spawn(),
-            originale: HashMap::new(),
-            laedt: false,
-            felder: Felder::neu(window, cx),
-            signaturformular: signatur::SignaturFormular::neu(window, cx),
-            signaturen: signatur::Signaturen::default(),
-            einstellungen: None,
-            hinweis,
-            farbmodus: Farbmodus::gespeichert(),
-            farbschema: Farbschema::lesen_aus(&Farbschema::datei(&datenverzeichnis())),
-            mailschrift: mailschrift::lesen_aus(&mailschrift::datei(&datenverzeichnis())),
-            bereiche: bereiche::lesen_aus(&bereiche::datei(&datenverzeichnis())),
-            fensterbreite: f32::from(window.viewport_size().width),
-            zieht: false,
-            schriftauswahl: None,
-            benachrichtigungen: benachrichtigung::Benachrichtigungen::lesen_aus(
-                &benachrichtigung::Benachrichtigungen::datei(&datenverzeichnis()),
+        let mut mailbox = Self {
+            runtime,
+            core,
+            browser_runs: 0,
+            accounts: Vec::new(),
+            selected_account: None,
+            folder: Vec::new(),
+            other_accounts: Default::default(),
+            sidebar_collapse: sidebar_collapse::CollapseState::read_from(
+                &sidebar_collapse::CollapseState::file(&data_dir()),
             ),
-            assistent: assistent_seite::Assistentseite::neu(window, cx),
-            zusammenfassungen: Default::default(),
-            postmeldungen: Default::default(),
-            _meldeuhr: None,
-            _erscheinungsbild: cx.observe_window_appearance(window, |dies, window, cx| {
-                // Das Fenster meldet sich auch ohne echten Wechsel (beim
-                // Start mehrmals). Neu gefärbt wird nur, wenn sich etwas ändert.
-                let modus = dies.farbmodus.aufgeloest(window.appearance());
-                if dies.farbmodus == Farbmodus::System && cx.theme().mode != modus {
-                    tracing::info!(?modus, "System wechselt die Darstellung");
-                    dies.farbschema.anwenden(modus, cx);
+            selected_folder: None,
+            threads: Vec::new(),
+            selected_thread: None,
+            messages: Vec::new(),
+            thread_loading: false,
+            compose: None,
+            expanded: HashSet::new(),
+            quotes_open: HashSet::new(),
+            history_open: HashSet::new(),
+            signature_open: HashSet::new(),
+            bundle_open: false,
+            time_order: timeline::TimeOrder::read_from(&timeline::TimeOrder::file(&data_dir())),
+            timeline_scroll: ScrollHandle::new(),
+            scroll_target: None,
+            sent_due: false,
+            folded: HashMap::new(),
+            images: HashMap::new(),
+            remote_images: HashSet::new(),
+            remote_content_permissions: Default::default(),
+            link_question: None,
+            selection_original: None,
+            drag: None,
+            pointer_target: None,
+            original_view: true,
+            painter: mail_html::Renderer::spawn(),
+            originals: HashMap::new(),
+            loading: false,
+            fields: Fields::new(window, cx),
+            signature_form: signature::SignatureForm::new(window, cx),
+            signatures: signature::Signatures::default(),
+            settings: None,
+            hint,
+            color_mode: ColorMode::stored(),
+            color_scheme: ColorScheme::read_from(&ColorScheme::file(&data_dir())),
+            mail_font: mail_font::read_from(&mail_font::file(&data_dir())),
+            pane_widths: pane_widths::read_from(&pane_widths::file(&data_dir())),
+            window_width: f32::from(window.viewport_size().width),
+            drags: false,
+            font_choice: None,
+            notifications: notification::Notifications::read_from(
+                &notification::Notifications::file(&data_dir()),
+            ),
+            assistant: assistant_settings::AssistantSettings::new(window, cx),
+            summaries: Default::default(),
+            mail_notifications: Default::default(),
+            _notify_timer: None,
+            _appearance: cx.observe_window_appearance(window, |this, window, cx| {
+                // The window reports even without a real change (several
+                // times at startup). Colors are only redone when something
+                // changes.
+                let mode = this.color_mode.resolved(window.appearance());
+                if this.color_mode == ColorMode::System && cx.theme().mode != mode {
+                    tracing::info!(?mode, "system changes the appearance");
+                    this.color_scheme.apply(mode, cx);
                 }
             }),
-            beobachtung: None,
-            liste_bildlauf: UniformListScrollHandle::new(),
-            _fensteraktiv: cx.observe_window_activation(window, |dies, window, cx| {
+            watching: None,
+            list_scroll: UniformListScrollHandle::new(),
+            _window_active: cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
-                    // Wer hinsieht, sieht die neue Post in der Liste.
-                    dies.postmeldungen.verwerfen();
-                    // Was ohne Netz nicht kam, noch einmal versuchen.
-                    dies.nebenkonten_laden(window, cx);
+                    // Whoever looks sees the new mail in the list.
+                    this.mail_notifications.discard();
+                    // Try again what did not come without network.
+                    this.load_other_accounts(window, cx);
                 }
                 if window.is_window_active()
-                    && let Some(beobachtung) = &dies.beobachtung
+                    && let Some(watching) = &this.watching
                 {
-                    beobachtung.nudge();
+                    watching.nudge();
                 }
             }),
-            gespraech_stand: 0,
-            gespraech_nochmal: false,
-            treffer_bildlauf: UniformListScrollHandle::new(),
-            suchfeld,
-            suchergebnis: None,
-            serversuche: None,
-            gespraech_ordner: None,
-            listenwahl: Default::default(),
-            fokus,
-            _suche: suche,
-            ablage: Default::default(),
+            thread_state: 0,
+            thread_again: false,
+            hits_scroll: UniformListScrollHandle::new(),
+            search_field,
+            search_result: None,
+            server_search: None,
+            thread_folder: None,
+            list_options: Default::default(),
+            focus_handle,
+            _search: search,
+            filing: Default::default(),
         };
-        let selbst = cx.weak_entity();
+        let itself = cx.weak_entity();
         window.on_window_should_close(cx, move |_window, cx| {
-            selbst
-                .update(cx, |dies, cx| dies.fenster_schliessen(cx))
+            itself
+                .update(cx, |this, cx| this.close_window(cx))
                 .unwrap_or(true)
         });
-        postfach.meldungen_hoeren(meldungen, window, cx);
-        Self::benachrichtigung_beantworten(window, cx);
-        // Beim Start stand noch kein Fenster; dessen Erscheinungsbild ist
-        // unter Linux das verlässlichere (gpui-kit #104).
-        if postfach.farbmodus == Farbmodus::System {
-            let modus = postfach.farbmodus.aufgeloest(window.appearance());
-            postfach.farbschema.anwenden(modus, cx);
+        mailbox.listen_for_notifications(notices, window, cx);
+        Self::answer_notification(window, cx);
+        // At startup there was no window yet; on Linux its appearance is
+        // the more reliable one (gpui-kit #104).
+        if mailbox.color_mode == ColorMode::System {
+            let mode = mailbox.color_mode.resolved(window.appearance());
+            mailbox.color_scheme.apply(mode, cx);
         }
-        postfach.konten_laden(window, cx);
-        postfach.suche_nachbauen();
-        postfach
+        mailbox.load_accounts(window, cx);
+        mailbox.rebuild_search();
+        mailbox
     }
 
-    /// Trägt im Hintergrund in den Suchindex nach, was dort fehlt — auf
-    /// Geräten mit Bestand von vor dem Index einmal alles, sonst nichts.
+    /// Fills in, in the background, what is missing from the search index —
+    /// on devices with mail from before the index everything once, otherwise
+    /// nothing.
     ///
-    /// Stapelweise, jeder Stapel für sich festgeschrieben: Wird die App
-    /// mittendrin beendet, macht der nächste Start beim Rest weiter. Die
-    /// Oberfläche wartet nicht darauf; was noch fehlt, findet die Suche bis
-    /// dahin nur über Betreff und Absender.
-    fn suche_nachbauen(&self) {
-        let Some(kern) = self.kern.clone() else {
+    /// In batches, each batch committed on its own: if the app is quit
+    /// midway, the next start continues with the rest. The UI does not wait
+    /// for it; until then the search finds what is still missing only by
+    /// subject and sender.
+    fn rebuild_search(&self) {
+        let Some(core) = self.core.clone() else {
             return;
         };
-        self.laufzeit.spawn(async move {
-            let beginn = Instant::now();
-            let mut gesamt = 0u64;
+        self.runtime.spawn(async move {
+            let begin = Instant::now();
+            let mut total = 0u64;
             loop {
-                match kern.fill_in_search(NACHBAU_STAPEL).await {
+                match core.fill_in_search(REBUILD_STACK).await {
                     Ok(0) => break,
-                    Ok(anzahl) => gesamt += u64::from(anzahl),
-                    Err(fehler) => {
-                        tracing::warn!(%fehler, "Suchindex: Nachbau abgebrochen");
+                    Ok(count) => total += u64::from(count),
+                    Err(error) => {
+                        tracing::warn!(%error, "search index: rebuild aborted");
                         return;
                     }
                 }
-                // Zwischen zwei Stapeln die Datenbank freigeben — Liste und
-                // Lesen sollen nicht hinter dem Nachbau anstehen.
+                // Free the database between two batches — the list and
+                // reading should not queue behind the rebuild.
                 tokio::task::yield_now().await;
             }
-            if gesamt > 0 {
+            if total > 0 {
                 tracing::info!(
-                    anzahl = gesamt,
-                    ms = beginn.elapsed().as_millis() as u64,
-                    "Suchindex nachgetragen"
+                    count = total,
+                    ms = begin.elapsed().as_millis() as u64,
+                    "search index filled in"
                 );
             }
         });
     }
 
-    /// Sucht, was im Suchfeld steht, im gewählten Konto. Bei jedem
-    /// Tastendruck — die Suche im eigenen Bestand braucht Millisekunden.
-    /// Antworten kommen in beliebiger Reihenfolge zurück; es zählt nur die,
-    /// die zur jetzigen Eingabe passt.
-    fn suchen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let eingabe = self.suchfeld.read(cx).value().to_string();
-        let (Some(kern), Some(konto)) = (self.kern.clone(), self.gewaehltes_konto.clone()) else {
+    /// Searches the selected account for what is in the search field. On
+    /// every keystroke — searching the local store takes milliseconds.
+    /// Answers come back in any order; only the one that matches the current
+    /// input counts.
+    fn run_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.search_field.read(cx).value().to_string();
+        let (Some(core), Some(account)) = (self.core.clone(), self.selected_account.clone()) else {
             return;
         };
-        if eingabe.trim().is_empty() {
-            self.suchergebnis = None;
+        if input.trim().is_empty() {
+            self.search_result = None;
             cx.notify();
             return;
         }
-        self.im_kern(
+        self.in_core(
             window,
             cx,
-            async move { kern.search(konto, eingabe, SUCHTREFFER).await },
-            |dies, ergebnis, _window, cx| match ergebnis {
-                Ok(ergebnis) => {
-                    // Die Antwort des Servers auf dieselbe Eingabe ist schon
-                    // da: Die lokale weiss weniger.
-                    let schon_beim_server = dies
-                        .suchergebnis
-                        .as_ref()
-                        .is_some_and(|da| !da.local_only && da.query == ergebnis.query);
-                    if !schon_beim_server
-                        && dies.suchfeld.read(cx).value().as_ref() == ergebnis.query.as_str()
+            async move { core.search(account, input, SEARCH_HITS).await },
+            |this, result, _window, cx| match result {
+                Ok(result) => {
+                    // The server's answer to the same input is already
+                    // there: the local one knows less.
+                    let already_on_server = this.search_result.as_ref().is_some_and(|existing| {
+                        !existing.local_only && existing.query == result.query
+                    });
+                    if !already_on_server
+                        && this.search_field.read(cx).value().as_ref() == result.query.as_str()
                     {
-                        // Eine andere Eingabe ist eine andere Liste: von oben.
-                        dies.treffer_bildlauf
+                        // A different input is a different list: from the top.
+                        this.hits_scroll
                             .0
                             .borrow()
                             .base_handle
                             .set_offset(point(px(0.0), px(0.0)));
-                        dies.suchergebnis = Some(ergebnis);
+                        this.search_result = Some(result);
                         cx.notify();
                     }
                 }
-                Err(fehler) => {
-                    tracing::warn!(%fehler, "Suche fehlgeschlagen");
-                    dies.hinweis = Some(fehler.to_string());
+                Err(error) => {
+                    tracing::warn!(%error, "search failed");
+                    this.hint = Some(error.to_string());
                 }
             },
         );
     }
 
-    /// „Auch auf dem Server suchen“: findet, was hier nicht liegt, und legt
-    /// es ab. Die Antwort kommt über dieselbe Trefferliste; sie gilt nur,
-    /// wenn im Feld noch dasselbe steht.
-    fn auf_dem_server_suchen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let eingabe = self.suchfeld.read(cx).value().to_string();
-        let (Some(kern), Some(konto)) = (self.kern.clone(), self.gewaehltes_konto.clone()) else {
+    /// "Auch auf dem Server suchen": finds what is not stored here, and
+    /// stores it. The answer comes through the same hit list; it only counts
+    /// if the field still holds the same input.
+    fn search_on_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.search_field.read(cx).value().to_string();
+        let (Some(core), Some(account)) = (self.core.clone(), self.selected_account.clone()) else {
             return;
         };
-        if eingabe.trim().is_empty() || self.serversuche.as_deref() == Some(eingabe.as_str()) {
+        if input.trim().is_empty() || self.server_search.as_deref() == Some(input.as_str()) {
             return;
         }
-        self.serversuche = Some(eingabe.clone());
+        self.server_search = Some(input.clone());
         cx.notify();
-        self.im_kern(
+        self.in_core(
             window,
             cx,
-            async move { kern.search_on_server(konto, eingabe, SUCHTREFFER).await },
-            |dies, ergebnis, _window, cx| {
-                let gilt = |dies: &Self, abfrage: &str, cx: &mut Context<Self>| {
-                    dies.suchfeld.read(cx).value().as_ref() == abfrage
+            async move { core.search_on_server(account, input, SEARCH_HITS).await },
+            |this, result, _window, cx| {
+                let valid = |this: &Self, query: &str, cx: &mut Context<Self>| {
+                    this.search_field.read(cx).value().as_ref() == query
                 };
-                match ergebnis {
-                    Ok(ergebnis) => {
-                        if dies.serversuche.as_deref() == Some(ergebnis.query.as_str()) {
-                            dies.serversuche = None;
+                match result {
+                    Ok(result) => {
+                        if this.server_search.as_deref() == Some(result.query.as_str()) {
+                            this.server_search = None;
                         }
-                        if gilt(dies, &ergebnis.query, cx) {
+                        if valid(this, &result.query, cx) {
                             tracing::info!(
-                                treffer = ergebnis.hits.len(),
-                                nicht_durchsucht = ergebnis.not_searched_folders.len(),
-                                "Suche auf dem Server"
+                                hits = result.hits.len(),
+                                not_searched = result.not_searched_folders.len(),
+                                "search on the server"
                             );
-                            let alt = dies
-                                .suchergebnis
+                            let old_result = this
+                                .search_result
                                 .take()
-                                .map(|alt| alt.hits)
+                                .map(|old_result| old_result.hits)
                                 .unwrap_or_default();
-                            let mut ergebnis = ergebnis;
-                            ergebnis.hits = treffer_zusammenfuehren(&alt, ergebnis.hits);
-                            dies.suchergebnis = Some(ergebnis);
+                            let mut result = result;
+                            result.hits = merge_hits(&old_result, result.hits);
+                            this.search_result = Some(result);
                         }
                     }
-                    Err(fehler) => {
-                        tracing::warn!(%fehler, "Suche auf dem Server fehlgeschlagen");
-                        dies.serversuche = None;
-                        dies.hinweis = Some(format!("Suche auf dem Server: {fehler}"));
+                    Err(error) => {
+                        tracing::warn!(%error, "search on the server failed");
+                        this.server_search = None;
+                        this.hint = Some(format!("Suche auf dem Server: {error}"));
                     }
                 }
                 cx.notify();
@@ -1659,255 +1635,243 @@ impl Postfach {
         );
     }
 
-    /// Dieselbe Suche still noch einmal, weil sich der Bestand geändert hat.
-    /// Neue Treffer kommen nach ihrem Datum dazu, verschwundene fallen raus,
-    /// die übrigen bleiben, wo sie stehen — und was man gerade ansieht,
-    /// rutscht nicht weg.
-    fn suche_nachladen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(kern), Some(konto), Some(abfrage)) = (
-            self.kern.clone(),
-            self.gewaehltes_konto.clone(),
-            self.suchergebnis
+    /// The same search again, quietly, because the stored mail has changed.
+    /// New hits are added by their date, vanished ones drop out, the others
+    /// stay where they are — and what one is looking at does not slide away.
+    fn reload_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(core), Some(account), Some(query)) = (
+            self.core.clone(),
+            self.selected_account.clone(),
+            self.search_result
                 .as_ref()
-                .map(|ergebnis| ergebnis.query.clone()),
+                .map(|result| result.query.clone()),
         ) else {
             return;
         };
-        let angefragt = konto.clone();
-        self.im_kern(
+        let asked = account.clone();
+        self.in_core(
             window,
             cx,
-            async move { kern.search(konto, abfrage, SUCHTREFFER).await },
-            move |dies, ergebnis, _window, cx| {
-                let mut neu = match ergebnis {
-                    Ok(neu) => neu,
-                    Err(fehler) => {
-                        tracing::warn!(%fehler, "Suche nicht nachgezogen");
+            async move { core.search(account, query, SEARCH_HITS).await },
+            move |this, result, _window, cx| {
+                let mut new = match result {
+                    Ok(new) => new,
+                    Err(error) => {
+                        tracing::warn!(%error, "search not caught up");
                         return;
                     }
                 };
-                // Inzwischen weitergetippt, Suche zu oder anderes Konto?
-                if dies.gewaehltes_konto.as_deref() != Some(angefragt.as_str())
-                    || dies.suchfeld.read(cx).value().as_ref() != neu.query.as_str()
+                // Typed on meanwhile, search closed or another account?
+                if this.selected_account.as_deref() != Some(asked.as_str())
+                    || this.search_field.read(cx).value().as_ref() != new.query.as_str()
                 {
                     return;
                 }
-                let Some(alt) = dies.suchergebnis.take() else {
+                let Some(old_result) = this.search_result.take() else {
                     return;
                 };
-                // War schon beim Server gesucht, bleibt das so: Die Funde,
-                // die der eigene Index nicht trifft (Teilwort, Körper fehlt),
-                // fielen sonst beim nächsten Abgleich wieder heraus.
-                if !alt.local_only {
-                    let fehlend: Vec<SearchHit> = alt
+                // If the server was already searched, it stays that way: the
+                // finds the local index does not match (partial word, body
+                // missing) would otherwise drop out again at the next sync.
+                if !old_result.local_only {
+                    let missing: Vec<SearchHit> = old_result
                         .hits
                         .iter()
-                        .filter(|treffer| !neu.hits.iter().any(|n| selber_treffer(treffer, n)))
+                        .filter(|hits| !new.hits.iter().any(|n| same_hit(hits, n)))
                         .cloned()
                         .collect();
-                    neu.hits.extend(fehlend);
-                    neu.local_only = false;
-                    neu.not_searched_folders = alt.not_searched_folders.clone();
+                    new.hits.extend(missing);
+                    new.local_only = false;
+                    new.not_searched_folders = old_result.not_searched_folders.clone();
                 }
-                neu.hits = treffer_zusammenfuehren(&alt.hits, neu.hits);
-                tracing::info!(anzahl = neu.hits.len(), "Suche nachgezogen");
-                dies.treffer_ohne_wegrutschen(&alt.hits, &neu.hits);
-                dies.suchergebnis = Some(neu);
+                new.hits = merge_hits(&old_result.hits, new.hits);
+                tracing::info!(count = new.hits.len(), "search caught up");
+                this.hits_without_shifting(&old_result.hits, &new.hits);
+                this.search_result = Some(new);
                 cx.notify();
             },
         );
     }
 
-    /// Hält den obersten sichtbaren Treffer an seiner Stelle auf dem Schirm.
-    /// Ganz oben bleibt es oben, wie in der Gesprächsliste.
-    fn treffer_ohne_wegrutschen(&self, alt: &[SearchHit], neu: &[SearchHit]) {
-        let zustand = self.treffer_bildlauf.0.borrow();
-        let versatz = zustand.base_handle.offset();
-        if alt.is_empty() || versatz.y >= px(0.0) {
+    /// Keeps the topmost visible hit at its position on the screen. At the
+    /// very top it stays at the top, as in the conversation list.
+    fn hits_without_shifting(&self, old_result: &[SearchHit], new: &[SearchHit]) {
+        let status = self.hits_scroll.0.borrow();
+        let offset = status.base_handle.offset();
+        if old_result.is_empty() || offset.y >= px(0.0) {
             return;
         }
-        let Some(groesse) = zustand.last_item_size else {
+        let Some(size) = status.last_item_size else {
             return;
         };
-        let zeilenhoehe = groesse.contents.height / alt.len() as f32;
-        let oberster = (-versatz.y / zeilenhoehe) as usize;
-        let verschoben = zeilen_verschoben(alt, neu, oberster);
-        if verschoben != 0 {
-            let y = (versatz.y - zeilenhoehe * verschoben as f32).min(px(0.0));
-            zustand.base_handle.set_offset(point(versatz.x, y));
+        let line_height = size.contents.height / old_result.len() as f32;
+        let topmost = (-offset.y / line_height) as usize;
+        let moved = rows_moved(old_result, new, topmost);
+        if moved != 0 {
+            let y = (offset.y - line_height * moved as f32).min(px(0.0));
+            status.base_handle.set_offset(point(offset.x, y));
         }
     }
 
-    /// Strg+F oder „/“: ins Suchfeld, vorhandenen Text markiert.
-    fn suche_oeffnen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.einstellungen.is_some() || self.schreiben.is_some() {
+    /// Ctrl+F or "/": into the search field, existing text selected.
+    fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.is_some() || self.compose.is_some() {
             return;
         }
-        self.suchfeld.update(cx, |feld, cx| {
-            feld.focus(window, cx);
-            feld.select_all(window, cx);
+        self.search_field.update(cx, |field, cx| {
+            field.focus(window, cx);
+            field.select_all(window, cx);
         });
     }
 
-    /// Esc: Suchfeld leeren, zurück zur Liste des gewählten Ordners. Ein
-    /// Gespräch aus einem anderen Ordner schliesst mit — es gehört nicht zu
-    /// der Liste, die jetzt wieder dasteht.
-    fn suche_beenden(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.suchergebnis.is_none() && self.suchfeld.read(cx).value().is_empty() {
+    /// Esc: clear the search field, back to the list of the selected folder.
+    /// A conversation from another folder closes too — it does not belong to
+    /// the list that is now back.
+    fn end_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search_result.is_none() && self.search_field.read(cx).value().is_empty() {
             return;
         }
-        self.suchfeld
-            .update(cx, |feld, cx| feld.set_value("", window, cx));
-        self.suchergebnis = None;
-        if self.gespraech_ordner.is_some() && self.gespraech_ordner != self.gewaehlter_ordner {
-            self.zurueck(cx);
+        self.search_field
+            .update(cx, |field, cx| field.set_value("", window, cx));
+        self.search_result = None;
+        if self.thread_folder.is_some() && self.thread_folder != self.selected_folder {
+            self.back(cx);
         }
-        window.focus(&self.fokus, cx);
+        window.focus(&self.focus_handle, cx);
         cx.notify();
     }
 
-    /// An oder aus, sofort und für das nächste Mal. Wie bei der Darstellung:
-    /// Geht das Speichern nicht, gilt die Wahl bis zum Beenden.
-    fn benachrichtigungen_waehlen(&mut self, an: bool, cx: &mut Context<Self>) {
-        self.benachrichtigungen = benachrichtigung::Benachrichtigungen { an };
-        if !an {
-            self.postmeldungen.verwerfen();
+    /// On or off, at once and for next time. As with the appearance: if
+    /// saving fails, the choice applies until the app quits.
+    fn choose_notifications(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.notifications = notification::Notifications { on };
+        if !on {
+            self.mail_notifications.discard();
         }
-        if let Err(fehler) =
-            self.benachrichtigungen
-                .speichern_in(&benachrichtigung::Benachrichtigungen::datei(
-                    &datenverzeichnis(),
-                ))
+        if let Err(error) = self
+            .notifications
+            .save_to(&notification::Notifications::file(&data_dir()))
         {
-            tracing::warn!(%fehler, "Benachrichtigungen nicht gespeichert");
-            self.hinweis = Some(format!(
-                "Benachrichtigungen gelten bis zum Beenden — speichern ging nicht: {fehler}"
+            tracing::warn!(%error, "notifications not saved");
+            self.hint = Some(format!(
+                "Benachrichtigungen gelten bis zum Beenden — speichern ging nicht: {error}"
             ));
         }
         cx.notify();
     }
 
-    /// Neue Post meldet sich als Systembenachrichtigung — nur wenn das
-    /// Fenster nicht vorn ist (sonst sieht man sie in der Liste) und nur,
-    /// wenn es in den Einstellungen an ist. Sie wartet kurz, damit ein Schub
-    /// eine Meldung wird (`benachrichtigung::SAMMELN`).
-    fn neue_post(
+    /// New mail shows up as a system notification — only when the window is
+    /// not in front (otherwise one sees it in the list) and only when it is
+    /// on in the settings. It waits briefly, so that a burst becomes one
+    /// notification (`notification::COLLECT`).
+    fn new_mail(
         &mut self,
-        konto_id: String,
-        ordner_id: String,
-        nachrichten: Vec<mail_core::NewMessage>,
+        account_id: String,
+        folder_id: String,
+        messages: Vec<mail_core::NewMessage>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.benachrichtigungen.an || window.is_window_active() {
+        if !self.notifications.on || window.is_window_active() {
             return;
         }
         if self
-            .postmeldungen
-            .vormerken(konto_id, ordner_id, nachrichten)
+            .mail_notifications
+            .schedule(account_id, folder_id, messages)
         {
-            let uhr = cx.background_executor().timer(benachrichtigung::SAMMELN);
-            self._meldeuhr = Some(cx.spawn_in(window, async move |dies, cx| {
-                uhr.await;
-                dies.update_in(cx, |dies, window, cx| dies.post_melden(window, cx))
+            let clock = cx.background_executor().timer(notification::COLLECT);
+            self._notify_timer = Some(cx.spawn_in(window, async move |this, cx| {
+                clock.await;
+                this.update_in(cx, |this, window, cx| this.notify_mail(window, cx))
                     .ok();
             }));
         }
     }
 
-    /// Die Uhr ist abgelaufen: je Konto eine Meldung. Kam das Fenster
-    /// inzwischen nach vorn, hat `verwerfen` die Warteschlange schon geleert.
-    fn post_melden(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self._meldeuhr = None;
-        if !self.benachrichtigungen.an || window.is_window_active() {
-            self.postmeldungen.verwerfen();
+    /// The timer has run out: one notification per account. If the window
+    /// came to the front meanwhile, `discard` has already emptied the queue.
+    fn notify_mail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self._notify_timer = None;
+        if !self.notifications.on || window.is_window_active() {
+            self.mail_notifications.discard();
             return;
         }
-        for (kennung, gemeldet) in self.postmeldungen.faellig() {
-            let konto = if self.konten.len() > 1 {
-                self.konten
+        for (id, notified) in self.mail_notifications.due() {
+            let account = if self.accounts.len() > 1 {
+                self.accounts
                     .iter()
-                    .find(|konto| konto.id == gemeldet.konto_id)
-                    .map(|konto| konto.label.clone())
+                    .find(|account| account.id == notified.account_id)
+                    .map(|account| account.label.clone())
             } else {
                 None
             };
-            let (ueberschrift, text) =
-                benachrichtigung::meldung(konto.as_deref(), &gemeldet.nachrichten);
+            let (heading, text) = notification::notice(account.as_deref(), &notified.messages);
             tracing::info!(
-                anzahl = gemeldet.nachrichten.len(),
-                "Systembenachrichtigung: neue Post"
+                count = notified.messages.len(),
+                "system notification: new mail"
             );
             cx.show_system_notification(SystemNotification {
-                tag: kennung.into(),
-                title: ueberschrift.into(),
+                tag: id.into(),
+                title: heading.into(),
                 body: text.into(),
                 actions: Vec::new(),
             });
         }
     }
 
-    /// Ein Klick auf die Benachrichtigung öffnet, worum es ging: bei einer
-    /// Nachricht das Gespräch, bei mehreren den Eingang — und bittet, das
-    /// Fenster nach vorn zu holen. Ob der Compositor das ohne frische
-    /// Eingabe im Fenster erlaubt, entscheidet er (siehe GPUI `activate`).
-    fn benachrichtigung_beantworten(window: &mut Window, cx: &mut Context<Self>) {
-        let selbst = cx.weak_entity();
-        let fenster = window.window_handle();
-        cx.on_system_notification_response(move |antwort, cx| {
-            let selbst = selbst.clone();
-            let _ = fenster.update(cx, |_, window, cx| {
-                let _ = selbst.update(cx, |dies, cx| {
-                    dies.benachrichtigung_geklickt(&antwort.tag, window, cx)
+    /// A click on the notification opens what it was about: for one message
+    /// the conversation, for several the inbox — and asks to bring the
+    /// window to the front. Whether the compositor allows that without fresh
+    /// input in the window is its decision (see GPUI `activate`).
+    fn answer_notification(window: &mut Window, cx: &mut Context<Self>) {
+        let itself = cx.weak_entity();
+        let window_handle = window.window_handle();
+        cx.on_system_notification_response(move |reply, cx| {
+            let itself = itself.clone();
+            let _ = window_handle.update(cx, |_, window, cx| {
+                let _ = itself.update(cx, |this, cx| {
+                    this.notification_clicked(&reply.tag, window, cx)
                 });
                 window.activate_window();
             });
         });
     }
 
-    fn benachrichtigung_geklickt(
-        &mut self,
-        kennung: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(gemeldet) = self.postmeldungen.angeklickt(kennung) else {
-            tracing::info!(%kennung, "Benachrichtigung angeklickt, aber nicht mehr bekannt");
+    fn notification_clicked(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(notified) = self.mail_notifications.clicked(id) else {
+            tracing::info!(%id, "notification clicked, but no longer known");
             return;
         };
-        tracing::info!(
-            anzahl = gemeldet.nachrichten.len(),
-            "Benachrichtigung angeklickt"
-        );
-        if self.einstellungen.is_some() {
-            self.einstellungen_schliessen(cx);
+        tracing::info!(count = notified.messages.len(), "notification clicked");
+        if self.settings.is_some() {
+            self.close_settings(cx);
         }
-        if self.gewaehltes_konto.as_deref() != Some(gemeldet.konto_id.as_str()) {
-            // Ein anderes Konto: Wählen öffnet dessen Eingang.
-            self.konto_klappen(&gemeldet.konto_id, true, window, cx);
-            return self.konto_waehlen(gemeldet.konto_id, window, cx);
+        if self.selected_account.as_deref() != Some(notified.account_id.as_str()) {
+            // Another account: selecting it opens its inbox.
+            self.collapse_account(&notified.account_id, true, window, cx);
+            return self.choose_account(notified.account_id, window, cx);
         }
-        if self.gewaehlter_ordner.as_deref() != Some(gemeldet.ordner_id.as_str())
-            || self.suchergebnis.is_some()
+        if self.selected_folder.as_deref() != Some(notified.folder_id.as_str())
+            || self.search_result.is_some()
         {
-            self.ordner_waehlen(gemeldet.ordner_id.clone(), window, cx);
+            self.choose_folder(notified.folder_id.clone(), window, cx);
         }
-        if let [eine] = gemeldet.nachrichten.as_slice() {
-            self.gespraech_oeffnen(gemeldet.ordner_id, eine.thread_id.clone(), window, cx);
+        if let [one] = notified.messages.as_slice() {
+            self.open_thread(notified.folder_id, one.thread_id.clone(), window, cx);
         }
     }
 
-    /// Die Wahl aus den Einstellungen: sofort anwenden, dann merken. Kann
-    /// sie nicht gespeichert werden, gilt sie trotzdem bis zum Beenden —
-    /// und der Hinweis sagt, dass sie danach weg ist.
-    fn farbmodus_waehlen(&mut self, modus: Farbmodus, window: &mut Window, cx: &mut Context<Self>) {
-        self.farbmodus = modus;
-        self.farbschema
-            .anwenden(modus.aufgeloest(window.appearance()), cx);
-        if let Err(fehler) = modus.speichern() {
-            tracing::warn!(%fehler, "Darstellung nicht gespeichert");
-            self.hinweis = Some(format!(
-                "Darstellung gilt bis zum Beenden — speichern ging nicht: {fehler}"
+    /// The choice from the settings: apply at once, then save. If it cannot
+    /// be saved, it still applies until the app quits — and the hint says
+    /// that it is gone afterwards.
+    fn choose_color_mode(&mut self, mode: ColorMode, window: &mut Window, cx: &mut Context<Self>) {
+        self.color_mode = mode;
+        self.color_scheme
+            .apply(mode.resolved(window.appearance()), cx);
+        if let Err(error) = mode.save() {
+            tracing::warn!(%error, "appearance not saved");
+            self.hint = Some(format!(
+                "Darstellung gilt bis zum Beenden — speichern ging nicht: {error}"
             ));
         }
         cx.notify();
@@ -1915,94 +1879,91 @@ impl Postfach {
 
     /// The order of a conversation from the settings (#11775): apply at
     /// once, then remember, like the colour mode.
-    fn time_order_choose(&mut self, order: verlauf::TimeOrder, cx: &mut Context<Self>) {
+    fn time_order_choose(&mut self, order: timeline::TimeOrder, cx: &mut Context<Self>) {
         if self.time_order == order {
             return;
         }
         self.time_order = order;
-        if let Err(error) = order.save_to(&verlauf::TimeOrder::file(&datenverzeichnis())) {
+        if let Err(error) = order.save_to(&timeline::TimeOrder::file(&data_dir())) {
             tracing::warn!(%error, "time order not saved");
-            self.hinweis = Some(format!(
+            self.hint = Some(format!(
                 "Reihenfolge gilt bis zum Beenden — speichern ging nicht: {error}"
             ));
         }
         cx.notify();
     }
 
-    /// Das Farbschema aus den Einstellungen (#11628), wie die Darstellung:
-    /// sofort anwenden, dann merken.
-    fn farbschema_waehlen(
+    /// The color scheme from the settings (#11628), like the appearance:
+    /// apply at once, then save.
+    fn choose_color_scheme(
         &mut self,
-        schema: Farbschema,
+        schema: ColorScheme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.farbschema = schema;
-        schema.anwenden(self.farbmodus.aufgeloest(window.appearance()), cx);
-        if let Err(fehler) = schema.speichern_in(&Farbschema::datei(&datenverzeichnis())) {
-            tracing::warn!(%fehler, "Farbschema nicht gespeichert");
-            self.hinweis = Some(format!(
-                "Farbschema gilt bis zum Beenden — speichern ging nicht: {fehler}"
+        self.color_scheme = schema;
+        schema.apply(self.color_mode.resolved(window.appearance()), cx);
+        if let Err(error) = schema.save_to(&ColorScheme::file(&data_dir())) {
+            tracing::warn!(%error, "color scheme not saved");
+            self.hint = Some(format!(
+                "Farbschema gilt bis zum Beenden — speichern ging nicht: {error}"
             ));
         }
         cx.notify();
     }
 
-    /// Die Schriftwahl aus den Einstellungen (#11585): sofort anwenden — die
-    /// offenen Originale werden neu angefordert —, dann merken.
-    fn mailschrift_waehlen(&mut self, vorgabe: mail_html::DefaultFont, cx: &mut Context<Self>) {
-        if self.mailschrift == vorgabe {
+    /// The font choice from the settings (#11585): apply at once — the open
+    /// originals are requested again —, then save.
+    fn choose_mail_font(&mut self, default: mail_html::DefaultFont, cx: &mut Context<Self>) {
+        if self.mail_font == default {
             return;
         }
-        self.mailschrift = vorgabe;
-        for original in self.originale.values_mut() {
-            original.angefordert = Default::default();
+        self.mail_font = default;
+        for original in self.originals.values_mut() {
+            original.requested = Default::default();
         }
-        if let Err(fehler) =
-            mailschrift::speichern_in(&self.mailschrift, &mailschrift::datei(&datenverzeichnis()))
-        {
-            tracing::warn!(%fehler, "Mailschrift nicht gespeichert");
-            self.hinweis = Some(format!(
-                "Schrift gilt bis zum Beenden — speichern ging nicht: {fehler}"
+        if let Err(error) = mail_font::save_to(&self.mail_font, &mail_font::file(&data_dir())) {
+            tracing::warn!(%error, "mail font not saved");
+            self.hint = Some(format!(
+                "Schrift gilt bis zum Beenden — speichern ging nicht: {error}"
             ));
         }
         cx.notify();
     }
 
-    fn schriftauswahl_anlegen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.schriftauswahl.is_some() {
+    fn create_font_choice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.font_choice.is_some() {
             return;
         }
-        let auswahl = mailschrift::auswahl(&self.mailschrift, window, cx);
-        let abo = cx.subscribe(&auswahl, |dies, _, ereignis, cx| {
-            let SelectEvent::Confirm(wert) = ereignis;
-            let vorgabe = mail_html::DefaultFont {
-                generic_family: dies.mailschrift.generic_family,
-                font: mailschrift::schrift_aus_auswahl(wert.as_ref()),
+        let selection = mail_font::selection(&self.mail_font, window, cx);
+        let subscription = cx.subscribe(&selection, |this, _, event, cx| {
+            let SelectEvent::Confirm(value) = event;
+            let default = mail_html::DefaultFont {
+                generic_family: this.mail_font.generic_family,
+                font: mail_font::font_from_choice(value.as_ref()),
             };
-            dies.mailschrift_waehlen(vorgabe, cx);
+            this.choose_mail_font(default, cx);
         });
-        self.schriftauswahl = Some((auswahl, abo));
+        self.font_choice = Some((selection, subscription));
     }
 
-    /// Liest die Ereignisse des Kerns im Faden der Oberfläche. Kommen mehrere
-    /// auf einmal (der Beobachter gleicht oft mehrere Ordner hintereinander
-    /// ab), werden sie zusammen behandelt — eine Liste liest man einmal neu,
-    /// nicht fünfmal.
-    fn meldungen_hoeren(
+    /// Reads the core's events on the UI thread. If several come at once
+    /// (the watcher often syncs several folders in a row), they are handled
+    /// together — a list is read again once, not five times.
+    fn listen_for_notifications(
         &mut self,
-        mut meldungen: tokio::sync::mpsc::UnboundedReceiver<Event>,
+        mut notices: tokio::sync::mpsc::UnboundedReceiver<Event>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        cx.spawn_in(window, async move |dies, cx| {
-            while let Some(erste) = meldungen.recv().await {
-                let mut alle = vec![erste];
-                while let Ok(weitere) = meldungen.try_recv() {
-                    alle.push(weitere);
+        cx.spawn_in(window, async move |this, cx| {
+            while let Some(first) = notices.recv().await {
+                let mut all = vec![first];
+                while let Ok(more) = notices.try_recv() {
+                    all.push(more);
                 }
-                if dies
-                    .update_in(cx, |dies, window, cx| dies.kern_meldet(alle, window, cx))
+                if this
+                    .update_in(cx, |this, window, cx| this.core_reports(all, window, cx))
                     .is_err()
                 {
                     return;
@@ -2012,292 +1973,288 @@ impl Postfach {
         .detach();
     }
 
-    /// Hat ein Abgleich etwas verändert — gleich ob vom Beobachter oder vom
-    /// eigenen Ordnerwechsel —, ziehen Zähler, Liste, das offene Gespräch
-    /// und eine offene Suche nach. Ohne Änderung
-    /// passiert nichts: Der Takt läuft jede Minute, und eine Liste, die jede
-    /// Minute neu gesetzt wird, flackert.
-    fn kern_meldet(&mut self, ereignisse: Vec<Event>, window: &mut Window, cx: &mut Context<Self>) {
-        let mut zaehler: Vec<String> = Vec::new();
-        let mut liste = false;
-        let mut gespraech = false;
-        let mut geaenderte_ordner: Vec<String> = Vec::new();
-        for ereignis in ereignisse {
-            if let Event::AccountHealth {
-                account_id: konto_id,
-                health: gesundheit,
-            } = ereignis
-            {
-                if let Some(konto) = self.konten.iter_mut().find(|konto| konto.id == konto_id) {
-                    konto.health = gesundheit;
+    /// If a sync changed something — whether from the watcher or from our
+    /// own folder switch —, the counts, the list, the open conversation and
+    /// an open search catch up. Without a change nothing happens: the tick
+    /// runs every minute, and a list that is reset every minute flickers.
+    fn core_reports(&mut self, events: Vec<Event>, window: &mut Window, cx: &mut Context<Self>) {
+        let mut counter: Vec<String> = Vec::new();
+        let mut list = false;
+        let mut thread = false;
+        let mut changed_folders: Vec<String> = Vec::new();
+        for event in events {
+            if let Event::AccountHealth { account_id, health } = event {
+                if let Some(account) = self
+                    .accounts
+                    .iter_mut()
+                    .find(|account| account.id == account_id)
+                {
+                    account.health = health;
                     cx.notify();
                 }
             } else if let Event::NewMail {
-                account_id: konto_id,
-                folder_id: ordner_id,
-                messages: nachrichten,
-            } = ereignis
+                account_id,
+                folder_id,
+                messages,
+            } = event
             {
-                self.neue_post(konto_id, ordner_id, nachrichten, window, cx);
+                self.new_mail(account_id, folder_id, messages, window, cx);
             } else if let Event::SyncFinished {
-                account_id: konto_id,
-                folder_id: ordner_id,
-                changed: geaendert,
+                account_id,
+                folder_id,
+                changed,
                 ..
-            } = ereignis
+            } = event
             {
-                if self.gewaehlter_ordner.as_deref() == Some(ordner_id.as_str()) {
-                    self.listenwahl.blaettern.wieder_erreichbar();
+                if self.selected_folder.as_deref() == Some(folder_id.as_str()) {
+                    self.list_options.paging.reachable_again();
                     cx.notify();
                 }
-                if !geaendert {
+                if !changed {
                     continue;
                 }
-                let eigenes = self.gewaehltes_konto.as_deref() == Some(konto_id.as_str());
-                if !zaehler.contains(&konto_id) {
-                    zaehler.push(konto_id);
+                let own_model = self.selected_account.as_deref() == Some(account_id.as_str());
+                if !counter.contains(&account_id) {
+                    counter.push(account_id);
                 }
-                liste |= self.gewaehlter_ordner.as_deref() == Some(ordner_id.as_str());
-                gespraech |= self.gespraech_ordner.as_deref() == Some(ordner_id.as_str());
-                if eigenes && !geaenderte_ordner.contains(&ordner_id) {
-                    geaenderte_ordner.push(ordner_id);
+                list |= self.selected_folder.as_deref() == Some(folder_id.as_str());
+                thread |= self.thread_folder.as_deref() == Some(folder_id.as_str());
+                if own_model && !changed_folders.contains(&folder_id) {
+                    changed_folders.push(folder_id);
                 }
             }
         }
-        for konto_id in zaehler {
-            self.zahlen_auffrischen(konto_id, window, cx);
+        for account_id in counter {
+            self.refresh_counts(account_id, window, cx);
         }
-        if liste {
-            self.liste_nachladen(window, cx);
+        if list {
+            self.reload_list(window, cx);
         }
-        if gespraech {
-            self.gespraech_nachladen(window, cx);
+        if thread {
+            self.reload_thread(window, cx);
         }
-        if self.suchergebnis.is_some() && !geaenderte_ordner.is_empty() {
-            self.suche_nachladen(window, cx);
-            self.texte_fuer_suche_holen(geaenderte_ordner, window, cx);
+        if self.search_result.is_some() && !changed_folders.is_empty() {
+            self.reload_search(window, cx);
+            self.fetch_texts_for_search(changed_folders, window, cx);
         }
     }
 
-    /// Ein Abgleich bringt nur Kopfzeilen. Passt eine neue Mail allein über
-    /// ihren Text zur offenen Suche, findet sie sich erst, wenn der Text da
-    /// ist — also holen und dann noch einmal suchen.
-    fn texte_fuer_suche_holen(
+    /// A sync only brings headers. If a new mail matches the open search
+    /// only through its text, it is only found once the text is there — so
+    /// fetch it and then search again.
+    fn fetch_texts_for_search(
         &mut self,
-        ordner: Vec<String>,
+        folder: Vec<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(kern) = self.kern.clone() else {
+        let Some(core) = self.core.clone() else {
             return;
         };
-        self.im_kern(
+        self.in_core(
             window,
             cx,
             async move {
-                let mut geholt = 0;
-                for ordner_id in ordner {
-                    match kern.preload(ordner_id, VORLADEN).await {
-                        Ok(anzahl) => geholt += anzahl,
-                        Err(fehler) => tracing::warn!(%fehler, "Vorladen fehlgeschlagen"),
+                let mut fetched = 0;
+                for folder_id in folder {
+                    match core.preload(folder_id, PRELOAD).await {
+                        Ok(count) => fetched += count,
+                        Err(error) => tracing::warn!(%error, "preload failed"),
                     }
                 }
-                geholt
+                fetched
             },
-            |dies, geholt, window, cx| {
-                if geholt > 0 {
-                    dies.suche_nachladen(window, cx);
+            |this, fetched, window, cx| {
+                if fetched > 0 {
+                    this.reload_search(window, cx);
                 }
             },
         );
     }
 
-    /// Das offene Gespräch still nachziehen. Neue Nachrichten kommen
-    /// zugeklappt und ungelesen dazu; nichts wird dabei als gelesen gesetzt.
-    /// Was schon dasteht, bleibt unangetastet — aufgeklappte Karten,
-    /// Zitate, Bilder, Originalansicht, Bildlauf.
-    fn gespraech_nachladen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Lädt es noch, war dessen Anfrage vielleicht schon vor der neuen
-        // Post durch: danach noch einmal.
-        if self.gespraech_laedt {
-            self.gespraech_nochmal = true;
+    /// Quietly catch up the open conversation. New messages are added
+    /// collapsed and unread; nothing is set as seen along the way. What is
+    /// already there stays untouched — expanded cards, quotes, images,
+    /// original view, scrolling.
+    fn reload_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // If it is still loading, its request may have gone through before
+        // the new mail: once more afterwards.
+        if self.thread_loading {
+            self.thread_again = true;
             return;
         }
-        let Some((kern, ordner_id, thread_id)) = self.gespraech_bezug() else {
+        let Some((core, folder_id, thread_id)) = self.thread_reference() else {
             return;
         };
-        self.gespraech_stand += 1;
-        let stand = self.gespraech_stand;
-        let angefragt = (ordner_id.clone(), thread_id.clone());
-        self.im_kern(
+        self.thread_state += 1;
+        let state = self.thread_state;
+        let asked = (folder_id.clone(), thread_id.clone());
+        self.in_core(
             window,
             cx,
-            async move { kern.thread(ordner_id, thread_id).await },
-            move |dies, ergebnis, window, cx| {
-                // Inzwischen geschlossen, ein anderes Gespräch, eine neuere Anfrage oder
-                // eine gesetzte Flagge (die fragt selbst noch einmal).
-                let offen = dies
-                    .gespraech_bezug()
-                    .map(|(_, ordner_id, thread_id)| (ordner_id, thread_id));
-                if dies.gespraech_stand != stand || offen != Some(angefragt) {
+            async move { core.thread(folder_id, thread_id).await },
+            move |this, result, window, cx| {
+                // Closed meanwhile, another conversation, a newer request or
+                // a flag set (that one asks again itself).
+                let is_open = this
+                    .thread_reference()
+                    .map(|(_, folder_id, thread_id)| (folder_id, thread_id));
+                if this.thread_state != state || is_open != Some(asked) {
                     return;
                 }
-                let frisch = match ergebnis {
-                    Ok(frisch) => frisch,
-                    Err(fehler) => {
-                        tracing::warn!(%fehler, "Gespräch nicht nachgezogen");
+                let fresh = match result {
+                    Ok(fresh) => fresh,
+                    Err(error) => {
+                        tracing::warn!(%error, "conversation not caught up");
                         return;
                     }
                 };
-                let vorher: HashMap<String, Option<mail_core::QuoteFold>> = dies
-                    .nachrichten
+                let before: HashMap<String, Option<mail_core::QuoteFold>> = this
+                    .messages
                     .iter()
-                    .map(|nachricht| (nachricht.id.clone(), nachricht.quote_fold.clone()))
+                    .map(|message| (message.id.clone(), message.quote_fold.clone()))
                     .collect();
-                let neue = nachrichten_nachziehen(&mut dies.nachrichten, frisch);
-                // Hat sich eine Faltung geändert, zeichnet ihr Original neu.
-                let geaendert: Vec<String> = dies
-                    .nachrichten
+                let new_items = catch_up_messages(&mut this.messages, fresh);
+                // If a fold has changed, its original is redrawn.
+                let changed: Vec<String> = this
+                    .messages
                     .iter()
-                    .filter(|nachricht| {
-                        vorher
-                            .get(&nachricht.id)
-                            .is_some_and(|alt| *alt != nachricht.quote_fold)
+                    .filter(|message| {
+                        before
+                            .get(&message.id)
+                            .is_some_and(|old_result| *old_result != message.quote_fold)
                     })
-                    .map(|nachricht| nachricht.id.clone())
+                    .map(|message| message.id.clone())
                     .collect();
-                for id in geaendert {
-                    dies.neu_zeichnen(&id);
+                for id in changed {
+                    this.redraw(&id);
                 }
-                dies.gefaltet = gefaltete_dokumente(&dies.nachrichten);
-                if !neue.is_empty() {
-                    tracing::info!(anzahl = neue.len(), "Gespräch nachgezogen");
+                this.folded = folded_documents(&this.messages);
+                if !new_items.is_empty() {
+                    tracing::info!(count = new_items.len(), "conversation caught up");
                 }
-                dies.inline_bilder_laden(&neue, window, cx);
-                dies.bilderstand_holen(window, cx);
+                this.load_inline_images(&new_items, window, cx);
+                this.fetch_image_state(window, cx);
                 cx.notify();
             },
         );
     }
 
-    /// Inline-Bilder stecken in der Mail selbst und verraten niemandem
-    /// etwas: Die werden gleich geholt.
-    fn inline_bilder_laden(
+    /// Inline images are inside the mail itself and give nothing away to
+    /// anyone: they are fetched right away.
+    fn load_inline_images(
         &mut self,
-        nachricht_ids: &[String],
+        message_ids: &[String],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let inline: Vec<(String, String)> = self
-            .nachrichten
+            .messages
             .iter()
-            .filter(|nachricht| nachricht_ids.contains(&nachricht.id))
-            .flat_map(|nachricht| {
-                bildquellen(nachricht)
+            .filter(|message| message_ids.contains(&message.id))
+            .flat_map(|message| {
+                image_sources(message)
                     .into_iter()
-                    .filter(|quelle| quelle.starts_with("cid:"))
-                    .map(|quelle| (nachricht.id.clone(), quelle))
+                    .filter(|source| source.starts_with("cid:"))
+                    .map(|source| (message.id.clone(), source))
             })
             .collect();
-        for (nachricht_id, quelle) in inline {
-            self.bild_laden(nachricht_id, quelle, window, cx);
+        for (message_id, source) in inline {
+            self.load_image(message_id, source, window, cx);
         }
     }
 
-    /// Die Gesprächsliste still aus dem Bestand neu lesen: kein „lädt…",
-    /// keine geleerte Liste. Die Zeilen werden getauscht, die Liste bleibt
-    /// dieselbe — Auswahl (über die Kennung) und Bildlaufstelle bleiben.
-    fn liste_nachladen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(kern), Some(ordner)) = (self.kern.clone(), self.gewaehlter_ordner.clone()) else {
+    /// Quietly read the conversation list again from the store: no
+    /// "lädt…", no emptied list. The rows are swapped, the list stays the
+    /// same — selection (by id) and scroll position stay.
+    fn reload_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(core), Some(folder)) = (self.core.clone(), self.selected_folder.clone()) else {
             return;
         };
-        // Läuft gerade ein Ordnerwechsel, liest der die Liste ohnehin.
-        if self.laedt {
+        // If a folder switch is running, it reads the list anyway.
+        if self.loading {
             return;
         }
-        let anfrage = self.listenanfrage(ordner);
-        let angefragt = anfrage.clone();
-        self.im_kern(
+        let request = self.list_request(folder);
+        let asked = request.clone();
+        self.in_core(
             window,
             cx,
-            async move { anfrage.lesen(&kern).await },
-            move |dies, liste, window, cx| {
-                if !dies.anfrage_gilt(&angefragt) || dies.laedt {
+            async move { request.read(&core).await },
+            move |this, list, window, cx| {
+                if !this.request_is_current(&asked) || this.loading {
                     return;
                 }
-                if dies.anfrage_zu_kurz(&angefragt) {
-                    dies.liste_nachladen(window, cx);
+                if this.request_too_short(&asked) {
+                    this.reload_list(window, cx);
                     return;
                 }
-                match liste {
-                    Ok(liste) => {
-                        tracing::info!(
-                            anzahl = liste.seite.rows.len(),
-                            "Gesprächsliste nachgezogen"
-                        );
-                        dies.oben_einfuegen_ohne_wegrutschen(&liste.seite.rows);
-                        dies.liste_uebernehmen(liste);
+                match list {
+                    Ok(list) => {
+                        tracing::info!(count = list.page.rows.len(), "conversation list caught up");
+                        this.insert_on_top_without_shifting(&list.page.rows);
+                        this.adopt_list(list);
                         cx.notify();
                     }
-                    Err(fehler) => tracing::warn!(%fehler, "Liste nicht nachgezogen"),
+                    Err(error) => tracing::warn!(%error, "list not caught up"),
                 }
             },
         );
     }
 
-    /// Kommen oben Zeilen dazu, während weiter unten gelesen wird, rückt der
-    /// Bildlauf um genau diese Zeilen nach: Was man ansah, bleibt stehen.
-    /// Ganz oben bleibt es oben — dort will man die neue Post sehen.
-    fn oben_einfuegen_ohne_wegrutschen(&self, neu: &[ThreadSummary]) {
-        let Some(erste_alte) = self.threads.first() else {
+    /// If rows are added at the top while one reads further down, the
+    /// scrolling moves by exactly those rows: what one was looking at stays.
+    /// At the very top it stays at the top — there one wants to see the new
+    /// mail.
+    fn insert_on_top_without_shifting(&self, new: &[ThreadSummary]) {
+        let Some(first_old) = self.threads.first() else {
             return;
         };
-        let dazu = neu
+        let also = new
             .iter()
-            .position(|zeile| zeile.thread_id == erste_alte.thread_id)
+            .position(|row| row.thread_id == first_old.thread_id)
             .unwrap_or(0);
-        let zustand = self.liste_bildlauf.0.borrow();
-        let versatz = zustand.base_handle.offset();
-        if dazu == 0 || versatz.y >= px(0.0) || self.threads.is_empty() {
+        let status = self.list_scroll.0.borrow();
+        let offset = status.base_handle.offset();
+        if also == 0 || offset.y >= px(0.0) || self.threads.is_empty() {
             return;
         }
-        zustand
+        status
             .base_handle
-            .set_offset(point(versatz.x, versatz.y - px(ZEILENHOEHE) * dazu as f32));
+            .set_offset(point(offset.x, offset.y - px(LINE_HEIGHT) * also as f32));
     }
 
-    /// Schickt Arbeit an den Kern und holt das Ergebnis in den Faden der
-    /// Oberfläche zurück.
+    /// Sends work to the core and brings the result back to the UI thread.
     ///
-    /// Die Arbeit läuft auf der tokio-Laufzeit, das Abwarten in GPUI. Ist das
-    /// Fenster inzwischen zu, verfällt das Ergebnis still — es gibt niemanden
-    /// mehr, dem man es zeigen könnte.
-    fn im_kern<T, F>(
+    /// The work runs on the tokio runtime, the waiting in GPUI. If the window
+    /// has been closed meanwhile, the result quietly lapses — there is nobody
+    /// left to show it to.
+    fn in_core<T, F>(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
-        arbeit: F,
-        fertig: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+        work: F,
+        done: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
     ) where
         F: Future<Output = T> + Send + 'static,
         T: Send + 'static,
     {
-        let auftrag = self.laufzeit.spawn(arbeit);
-        cx.spawn_in(window, async move |dies, cx| {
-            let ergebnis = auftrag.await;
-            dies.update_in(cx, |dies, window, cx| {
-                match ergebnis {
-                    Ok(wert) => fertig(dies, wert, window, cx),
-                    // Eine Panik im Kern bringt nicht das Fenster um — sie
-                    // wird gezeigt wie jeder andere Fehler.
-                    Err(fehler) => {
-                        tracing::error!(%fehler, "Kernaufgabe abgebrochen");
-                        dies.hinweis = Some(format!("Interner Fehler: {fehler}"));
-                        dies.laedt = false;
-                        dies.gespraech_laedt = false;
-                        if let Some(maske) = dies.schreiben.as_mut() {
-                            maske.laeuft = false;
-                            maske.entwurf.haengt_an = false;
+        let job = self.runtime.spawn(work);
+        cx.spawn_in(window, async move |this, cx| {
+            let result = job.await;
+            this.update_in(cx, |this, window, cx| {
+                match result {
+                    Ok(value) => done(this, value, window, cx),
+                    // A panic in the core does not kill the window — it is
+                    // shown like any other error.
+                    Err(error) => {
+                        tracing::error!(%error, "core task aborted");
+                        this.hint = Some(format!("Interner Fehler: {error}"));
+                        this.loading = false;
+                        this.thread_loading = false;
+                        if let Some(compose_form) = this.compose.as_mut() {
+                            compose_form.running = false;
+                            compose_form.draft.hangs_on = false;
                         }
                     }
                 }
@@ -2308,275 +2265,271 @@ impl Postfach {
         .detach();
     }
 
-    fn konten_laden(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(kern) = self.kern.clone() else {
+    fn load_accounts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(core) = self.core.clone() else {
             return;
         };
-        self.im_kern(
+        self.in_core(
             window,
             cx,
-            async move { kern.accounts().await.map_err(|fehler| fehler.to_string()) },
-            |dies, ergebnis, window, cx| match ergebnis {
-                Ok(konten) => {
-                    let einziges = (konten.len() == 1 && dies.gewaehltes_konto.is_none())
-                        .then(|| konten[0].id.clone());
-                    let keins = konten.is_empty();
-                    dies.konten = konten;
-                    if let Some(id) = einziges {
-                        dies.konto_waehlen(id, window, cx);
+            async move { core.accounts().await.map_err(|error| error.to_string()) },
+            |this, result, window, cx| match result {
+                Ok(accounts) => {
+                    let only = (accounts.len() == 1 && this.selected_account.is_none())
+                        .then(|| accounts[0].id.clone());
+                    let none = accounts.is_empty();
+                    this.accounts = accounts;
+                    if let Some(id) = only {
+                        this.choose_account(id, window, cx);
                     }
-                    // Ohne Konto gibt es nichts anderes zu tun.
-                    if keins && dies.einstellungen.is_none() {
-                        dies.einstellungen_oeffnen(None, window, cx);
+                    // Without an account there is nothing else to do.
+                    if none && this.settings.is_none() {
+                        this.open_settings(None, window, cx);
                     }
-                    dies.nebenkonten_abgleichen(window, cx);
-                    dies.assistent_laden(window, cx);
+                    this.sync_other_accounts(window, cx);
+                    this.assistant_load(window, cx);
                 }
-                // Fehler werden gezeigt, nicht verschluckt. Eine Oberfläche,
-                // die bei einem Fehlschlag leer bleibt, sieht aus wie ein
-                // Postfach ohne Post.
-                Err(grund) => dies.hinweis = Some(grund),
+                // Errors are shown, not swallowed. A UI that stays empty on a
+                // failure looks like a mailbox without mail.
+                Err(reason) => this.hint = Some(reason),
             },
         );
     }
 
-    fn konto_waehlen(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.konto_waehlen_mit(id, None, window, cx)
+    fn choose_account(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.choose_account_with(id, None, window, cx)
     }
 
-    /// Wählt ein Konto und öffnet `ziel`, ohne Angabe den Eingang.
-    fn konto_waehlen_mit(
+    /// Selects an account and opens `target`, or the inbox if none is given.
+    fn choose_account_with(
         &mut self,
         id: String,
-        ziel: Option<String>,
+        target: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(kern) = self.kern.clone() else {
+        let Some(core) = self.core.clone() else {
             return;
         };
-        self.konto_zeigen(&id);
-        self.ordner_beiseite();
-        if self.gewaehltes_konto.as_ref() != Some(&id) {
-            // Die Ordner des alten Kontos können sichtbar bleiben; keiner
-            // davon ist jetzt noch der offene.
-            self.gewaehlter_ordner = klappen::zu_oeffnen(self.ordner_von(&id), ziel.as_deref());
+        self.show_account(&id);
+        self.folders_aside();
+        if self.selected_account.as_ref() != Some(&id) {
+            // The folders of the old account may stay visible; none of them
+            // is the open one any more.
+            self.selected_folder =
+                sidebar_collapse::to_open(self.folders_of(&id), target.as_deref());
             self.threads.clear();
-            self.ablage.auswahl.clear();
+            self.filing.selection.clear();
         }
-        self.gewaehltes_konto = Some(id.clone());
-        let vorher = self.gewaehlter_ordner.clone();
-        let angefragt = id.clone();
-        // Treffer aus dem vorigen Konto gehören nicht zum neuen.
-        self.suche_beenden(window, cx);
-        // Sichtbar machen, DASS etwas läuft. Eine Ordnerliste über eine
-        // langsame Leitung braucht Sekunden, und eine Oberfläche, die dabei
-        // unverändert aussieht, wirkt kaputt.
-        self.laedt = true;
-        self.hinweis = None;
+        self.selected_account = Some(id.clone());
+        let before = self.selected_folder.clone();
+        let asked = id.clone();
+        // Hits from the previous account do not belong to the new one.
+        self.end_search(window, cx);
+        // Make it visible THAT something is running. A folder list over a
+        // slow line takes seconds, and a UI that looks unchanged meanwhile
+        // seems broken.
+        self.loading = true;
+        self.hint = None;
         cx.notify();
 
-        self.im_kern(
+        self.in_core(
             window,
             cx,
-            async move { kern.folders(id).await.map_err(|fehler| fehler.to_string()) },
-            move |dies, ergebnis, window, cx| match ergebnis {
-                // Inzwischen ein anderes Konto gewählt: Die Liste gehört in
-                // die Seitenleiste, öffnen darf sie nichts mehr.
-                _ if dies.gewaehltes_konto.as_ref() != Some(&angefragt) => {
-                    if let Ok(ordner) = ergebnis {
-                        dies.nebenkonten
-                            .insert(angefragt, klappen::Nebenordner::Da(ordner));
+            async move { core.folders(id).await.map_err(|error| error.to_string()) },
+            move |this, result, window, cx| match result {
+                // Another account selected meanwhile: the list belongs in the
+                // sidebar, it may not open anything any more.
+                _ if this.selected_account.as_ref() != Some(&asked) => {
+                    if let Ok(folder) = result {
+                        this.other_accounts
+                            .insert(asked, sidebar_collapse::OtherFolders::Ready(folder));
                     }
                 }
-                Ok(ordner) => {
-                    tracing::info!(anzahl = ordner.len(), "Ordnerliste da");
-                    // Den Eingang gleich öffnen. Niemand startet ein
-                    // Mailprogramm, um danach den Eingang anzuklicken. Hat
-                    // während des Ladens jemand selbst einen Ordner geöffnet,
-                    // bleibt es dabei.
-                    let selbst_geoeffnet = dies.gewaehlter_ordner != vorher;
-                    let oeffnen = (!selbst_geoeffnet)
-                        .then(|| klappen::zu_oeffnen(&ordner, ziel.as_deref()))
+                Ok(folder) => {
+                    tracing::info!(count = folder.len(), "folder list arrived");
+                    // Open the inbox right away. Nobody starts a mail program
+                    // to click the inbox afterwards. If someone opened a
+                    // folder themselves while loading, that stays.
+                    let opened_by_itself = this.selected_folder != before;
+                    let open = (!opened_by_itself)
+                        .then(|| sidebar_collapse::to_open(&folder, target.as_deref()))
                         .flatten();
-                    dies.ordner = ordner;
-                    dies.nebenkonten.remove(&angefragt);
-                    if !selbst_geoeffnet {
-                        dies.laedt = false;
+                    this.folder = folder;
+                    this.other_accounts.remove(&asked);
+                    if !opened_by_itself {
+                        this.loading = false;
                     }
-                    if let Some(id) = oeffnen {
-                        dies.gesendet_faellig = true;
-                        dies.ordner_waehlen(id, window, cx);
+                    if let Some(id) = open {
+                        this.sent_due = true;
+                        this.choose_folder(id, window, cx);
                     } else {
-                        dies.gesendet_abgleichen(window, cx);
+                        this.sync_sent(window, cx);
                     }
-                    dies.beobachten(window, cx);
+                    this.watch(window, cx);
                 }
-                Err(grund) => {
-                    tracing::warn!(%grund, "Ordnerliste fehlgeschlagen");
-                    dies.laedt = false;
-                    dies.hinweis = Some(grund);
+                Err(reason) => {
+                    tracing::warn!(%reason, "folder list failed");
+                    this.loading = false;
+                    this.hint = Some(reason);
                 }
             },
         );
     }
 
-    /// „Gesendet“ einmal im Hintergrund abgleichen: Daraus kommen die
-    /// eigenen Antworten eines Gesprächs. Danach hält ihn der Beobachter
-    /// aktuell. Ein Fehler hier kostet nur die eigenen Antworten — er wird
-    /// protokolliert, nicht gezeigt.
-    fn gesendet_abgleichen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(kern), Some(konto)) = (self.kern.clone(), self.gewaehltes_konto.clone()) else {
+    /// Sync "Gesendet" once in the background: the own replies of a
+    /// conversation come from there. After that the watcher keeps it up to
+    /// date. An error here only costs the own replies — it is logged, not
+    /// shown.
+    fn sync_sent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(core), Some(account)) = (self.core.clone(), self.selected_account.clone()) else {
             return;
         };
-        self.im_kern(
+        self.in_core(
             window,
             cx,
-            async move { kern.sync_sent(konto).await },
-            |_dies, ergebnis, _window, _cx| {
-                if let Err(fehler) = ergebnis {
-                    tracing::warn!(%fehler, "Gesendet nicht abgeglichen");
+            async move { core.sync_sent(account).await },
+            |_this, result, _window, _cx| {
+                if let Err(error) = result {
+                    tracing::warn!(%error, "sent folder not synced");
                 }
             },
         );
     }
 
-    /// Den Beobachter für das gewählte Konto starten. Der alte (anderes
-    /// Konto) endet, sobald er ersetzt ist.
-    fn beobachten(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(kern), Some(konto)) = (self.kern.clone(), self.gewaehltes_konto.clone()) else {
+    /// Start the watcher for the selected account. The old one (other
+    /// account) ends as soon as it is replaced.
+    fn watch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(core), Some(account)) = (self.core.clone(), self.selected_account.clone()) else {
             return;
         };
-        self.beobachtung = None;
-        let angefragt = konto.clone();
-        self.im_kern(
+        self.watching = None;
+        let asked = account.clone();
+        self.in_core(
             window,
             cx,
-            async move { kern.watch(konto).await },
-            move |dies, ergebnis, _window, _cx| match ergebnis {
-                Ok(beobachtung) => {
-                    // Inzwischen ein anderes Konto? Dann fällt diese gleich.
-                    if dies.gewaehltes_konto.as_deref() == Some(angefragt.as_str()) {
-                        beobachtung.show_folder(dies.gewaehlter_ordner.clone());
-                        dies.beobachtung = Some(beobachtung);
+            async move { core.watch(account).await },
+            move |this, result, _window, _cx| match result {
+                Ok(watching) => {
+                    // Another account meanwhile? Then this one drops at once.
+                    if this.selected_account.as_deref() == Some(asked.as_str()) {
+                        watching.show_folder(this.selected_folder.clone());
+                        this.watching = Some(watching);
                     }
                 }
-                Err(fehler) => tracing::warn!(%fehler, "Beobachter nicht gestartet"),
+                Err(error) => tracing::warn!(%error, "watcher not started"),
             },
         );
     }
 
-    fn ordner_waehlen(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(kern) = self.kern.clone() else {
+    fn choose_folder(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(core) = self.core.clone() else {
             return;
         };
-        if let Some(beobachtung) = &self.beobachtung {
-            beobachtung.show_folder(Some(id.clone()));
+        if let Some(watching) = &self.watching {
+            watching.show_folder(Some(id.clone()));
         }
-        // Ein anderer Ordner beginnt oben; der Bildlauf ist jetzt gemerkt
-        // und fiele sonst nicht mehr mit der geleerten Liste weg.
-        self.liste_bildlauf
+        // Another folder starts at the top; the scrolling is now saved and
+        // would otherwise no longer go away with the emptied list.
+        self.list_scroll
             .0
             .borrow()
             .base_handle
             .set_offset(point(px(0.0), px(0.0)));
-        self.gewaehlter_ordner = Some(id.clone());
+        self.selected_folder = Some(id.clone());
         self.threads.clear();
-        self.listenwahl.neuer_ordner();
-        // Wer einen Ordner anklickt, will ihn sehen, nicht die Suche.
-        self.suche_beenden(window, cx);
-        self.laedt = true;
-        self.hinweis = None;
+        self.list_options.new_folder();
+        // Whoever clicks a folder wants to see it, not the search.
+        self.end_search(window, cx);
+        self.loading = true;
+        self.hint = None;
         cx.notify();
 
-        // Zuerst, was schon da ist: Die Liste aus der Datenbank braucht eine
-        // Millisekunde, der Abgleich mit dem Server eine Zehntelsekunde bis
-        // Sekunden. Wer auf den Server wartet, bevor er etwas zeigt, macht
-        // jeden Ordnerwechsel so langsam wie die Leitung.
-        let aus_bestand = kern.clone();
-        let anfrage = self.listenanfrage(id.clone());
-        self.im_kern(
+        // First what is already there: the list from the database takes a
+        // millisecond, the sync with the server a tenth of a second to
+        // seconds. Whoever waits for the server before showing anything
+        // makes every folder switch as slow as the line.
+        let from_stock = core.clone();
+        let request = self.list_request(id.clone());
+        self.in_core(
             window,
             cx,
             {
-                let anfrage = anfrage.clone();
-                async move { anfrage.lesen(&aus_bestand).await }
+                let request = request.clone();
+                async move { request.read(&from_stock).await }
             },
             {
-                let anfrage = anfrage.clone();
-                move |dies, liste, _window, cx| {
-                    // Inzwischen ein anderer Ordner oder Filter gewählt? Dann
-                    // gehört diese Liste nicht mehr auf den Schirm.
-                    if !dies.anfrage_gilt(&anfrage) {
+                let request = request.clone();
+                move |this, list, _window, cx| {
+                    // Another folder or filter chosen meanwhile? Then this
+                    // list no longer belongs on the screen.
+                    if !this.request_is_current(&request) {
                         return;
                     }
-                    if let Ok(liste) = liste {
+                    if let Ok(list) = list {
                         tracing::info!(
-                            anzahl = liste.seite.rows.len(),
-                            "Gesprächsliste da (Bestand)"
+                            count = list.page.rows.len(),
+                            "conversation list from store"
                         );
-                        // Leer heisst hier nicht „keine Post", sondern „noch
-                        // nie abgeglichen" — dann bleibt „lädt…" stehen.
-                        dies.laedt = liste.seite.rows.is_empty();
-                        dies.liste_uebernehmen(liste);
+                        // Empty here does not mean "no mail" but "never synced
+                        // yet" — then "lädt…" stays.
+                        this.loading = list.page.rows.is_empty();
+                        this.adopt_list(list);
                         cx.notify();
                     }
                 }
             },
         );
 
-        // Dann abgleichen, im Hintergrund, und die Liste ein zweites Mal aus
-        // der Datenbank lesen. Neue Post taucht so einfach auf.
-        let abgleich_ordner = id.clone();
-        let angefragt = anfrage.clone();
-        self.im_kern(
+        // Then sync, in the background, and read the list a second time from
+        // the database. That way new mail simply shows up.
+        let sync_folder = id.clone();
+        let asked = request.clone();
+        self.in_core(
             window,
             cx,
             async move {
-                let abgleich = kern.sync(abgleich_ordner).await.map_err(|f| f.to_string());
-                // Ist der Abgleich gescheitert, die Liste trotzdem aus der
-                // Datenbank zeigen. Was beim letzten Mal ankam, ist mehr als
-                // nichts.
-                let liste = anfrage.lesen(&kern).await.map_err(|f| f.to_string());
-                (abgleich, liste)
+                let sync = core.sync(sync_folder).await.map_err(|f| f.to_string());
+                // If the sync failed, still show the list from the database.
+                // What arrived last time is more than nothing.
+                let list = request.read(&core).await.map_err(|f| f.to_string());
+                (sync, list)
             },
-            move |dies, (abgleich, liste), window, cx| {
-                if dies.gewaehlter_ordner.as_deref() != Some(id.as_str()) {
+            move |this, (sync, list), window, cx| {
+                if this.selected_folder.as_deref() != Some(id.as_str()) {
                     return;
                 }
-                match abgleich {
-                    // Der Abgleich hat neue Post gebracht oder alte als
-                    // gelesen gemeldet — die Zahlen an den Ordnern ziehen nach,
-                    // und die Texte der neuesten Mails werden vorgeladen.
+                match sync {
+                    // The sync brought new mail or reported old mail as
+                    // seen — the counts at the folders catch up, and the texts
+                    // of the newest mails are preloaded.
                     Ok(_) => {
-                        dies.ordner_auffrischen(window, cx);
-                        dies.vorladen(id.clone(), window, cx);
+                        this.refresh_folders(window, cx);
+                        this.preload(id.clone(), window, cx);
                     }
-                    Err(grund) => {
-                        tracing::warn!(%grund, "Abgleich fehlgeschlagen");
-                        dies.hinweis = Some(grund);
+                    Err(reason) => {
+                        tracing::warn!(%reason, "sync failed");
+                        this.hint = Some(reason);
                     }
                 }
-                // Erst jetzt „Gesendet“: Der Eingang ist da.
-                if std::mem::take(&mut dies.gesendet_faellig) {
-                    dies.gesendet_abgleichen(window, cx);
+                // Only now "Gesendet": the inbox is there.
+                if std::mem::take(&mut this.sent_due) {
+                    this.sync_sent(window, cx);
                 }
-                dies.laedt = false;
-                match liste {
-                    // Während des Abgleichs wurde gefiltert, sortiert oder
-                    // weitergeblättert.
-                    Ok(_)
-                        if !dies.anfrage_gilt(&angefragt) || dies.anfrage_zu_kurz(&angefragt) =>
-                    {
-                        dies.liste_nachladen(window, cx)
+                this.loading = false;
+                match list {
+                    // During the sync the list was filtered, sorted or paged
+                    // further.
+                    Ok(_) if !this.request_is_current(&asked) || this.request_too_short(&asked) => {
+                        this.reload_list(window, cx)
                     }
-                    Ok(liste) => {
-                        tracing::info!(anzahl = liste.seite.rows.len(), "Gesprächsliste da");
-                        dies.liste_uebernehmen(liste);
+                    Ok(list) => {
+                        tracing::info!(count = list.page.rows.len(), "conversation list arrived");
+                        this.adopt_list(list);
                     }
-                    Err(grund) => {
-                        tracing::warn!(%grund, "Gesprächsliste fehlgeschlagen");
-                        dies.hinweis = Some(grund);
+                    Err(reason) => {
+                        tracing::warn!(%reason, "conversation list failed");
+                        this.hint = Some(reason);
                     }
                 }
                 cx.notify();
@@ -2584,316 +2537,311 @@ impl Postfach {
         );
     }
 
-    /// Die Texte der neuesten Mails eines Ordners im Hintergrund holen.
-    /// Wer dann eine öffnet, wartet nicht auf den Server. Scheitert das, ist
-    /// nichts verloren: Beim Öffnen wird ohnehin nachgeholt.
-    fn vorladen(&mut self, ordner_id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(kern) = self.kern.clone() else {
+    /// Fetch the texts of a folder's newest mails in the background. Whoever
+    /// then opens one does not wait for the server. If that fails, nothing
+    /// is lost: opening fetches it anyway.
+    fn preload(&mut self, folder_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(core) = self.core.clone() else {
             return;
         };
-        self.im_kern(
+        self.in_core(
             window,
             cx,
-            async move { kern.preload(ordner_id, VORLADEN).await },
-            |dies, ergebnis, window, cx| match ergebnis {
+            async move { core.preload(folder_id, PRELOAD).await },
+            |this, result, window, cx| match result {
                 Ok(0) => {}
-                Ok(anzahl) => {
-                    tracing::info!(anzahl, "Texte vorgeladen");
-                    // An wen ein Entwurf von anderswo geht, steht erst in
-                    // seinem Text. Ebenso das Absenderbild von Gesendetem und
-                    // von Mails, deren Name beim Abgleich nicht ankam. Nicht
-                    // nach der Rolle des Ordners fragen: Ohne SPECIAL-USE hat
-                    // „Sent“ keine.
-                    dies.liste_nachladen(window, cx);
+                Ok(count) => {
+                    tracing::info!(count, "texts preloaded");
+                    // Whom a draft from elsewhere goes to is only in its
+                    // text. Likewise the sender avatar of sent mail and of
+                    // mails whose name did not arrive with the sync. Do not
+                    // ask for the folder's role: without SPECIAL-USE "Sent"
+                    // has none.
+                    this.reload_list(window, cx);
                 }
-                Err(fehler) => tracing::warn!(%fehler, "Vorladen fehlgeschlagen"),
+                Err(error) => tracing::warn!(%error, "preload failed"),
             },
         );
     }
 
-    fn gespraech_waehlen(
-        &mut self,
-        thread_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(ordner_id) = self.gewaehlter_ordner.clone() else {
+    fn choose_thread(&mut self, thread_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(folder_id) = self.selected_folder.clone() else {
             return;
         };
-        self.gespraech_oeffnen(ordner_id, thread_id, window, cx);
+        self.open_thread(folder_id, thread_id, window, cx);
     }
 
-    /// Öffnet ein Gespräch aus einem bestimmten Ordner — für Suchtreffer,
-    /// die aus jedem Ordner des Kontos kommen können.
-    fn gespraech_oeffnen(
+    /// Opens a conversation from a given folder — for search hits, which can
+    /// come from any folder of the account.
+    fn open_thread(
         &mut self,
-        ordner_id: String,
+        folder_id: String,
         thread_id: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(kern) = self.kern.clone() else {
+        let Some(core) = self.core.clone() else {
             return;
         };
-        // Eine offene Maske steht, wo das Gespräch erscheinen soll. Sie geht
-        // in die Entwürfe; nur während des Sendens bleibt sie.
-        if self.zeile_ist_maske(&thread_id) || !self.schreiben_schliessen(window, cx) {
+        // An open form stands where the conversation should appear. It goes
+        // into the drafts; only while sending does it stay.
+        if self.row_is_form(&thread_id) || !self.close_compose(window, cx) {
             return;
         }
-        if self.ist_entwuerfe(&ordner_id) {
-            return self.entwurf_oeffnen(kern, ordner_id, thread_id, window, cx);
+        if self.is_drafts(&folder_id) {
+            return self.open_draft(core, folder_id, thread_id, window, cx);
         }
-        self.gespraech_ordner = Some(ordner_id.clone());
-        self.gewaehltes_gespraech = Some(thread_id.clone());
-        self.nachrichten.clear();
-        self.aufgeklappt.clear();
-        self.zitate_offen.clear();
-        self.verlauf_offen.clear();
-        self.signatur_offen.clear();
-        self.buendel_offen = false;
-        self.bildlauf_ziel = None;
-        self.gefaltet.clear();
-        self.bilder.clear();
-        self.fremdbilder.clear();
-        self.bilderstand_leeren();
-        self.verweis_frage = None;
-        self.auswahl_original = None;
-        self.ziehen = None;
-        self.zeiger_ziel = None;
-        self.gespraech_laedt = true;
-        // Was noch unterwegs ist, gehört zum vorigen Stand.
-        self.gespraech_stand += 1;
-        self.gespraech_nochmal = false;
-        self.hinweis = None;
+        self.thread_folder = Some(folder_id.clone());
+        self.selected_thread = Some(thread_id.clone());
+        self.messages.clear();
+        self.expanded.clear();
+        self.quotes_open.clear();
+        self.history_open.clear();
+        self.signature_open.clear();
+        self.bundle_open = false;
+        self.scroll_target = None;
+        self.folded.clear();
+        self.images.clear();
+        self.remote_images.clear();
+        self.clear_image_state();
+        self.link_question = None;
+        self.selection_original = None;
+        self.drag = None;
+        self.pointer_target = None;
+        self.thread_loading = true;
+        // Whatever is still on its way belongs to the previous state.
+        self.thread_state += 1;
+        self.thread_again = false;
+        self.hint = None;
         cx.notify();
-        tracing::info!(%thread_id, "Gespräch angefragt");
+        tracing::info!(%thread_id, "conversation requested");
 
-        self.im_kern(
+        self.in_core(
             window,
             cx,
             async move {
-                kern.thread(ordner_id, thread_id)
+                core.thread(folder_id, thread_id)
                     .await
-                    .map_err(|fehler| fehler.to_string())
+                    .map_err(|error| error.to_string())
             },
-            Self::gespraech_da,
+            Self::thread_ready,
         );
     }
 
-    fn gespraech_da(
+    fn thread_ready(
         &mut self,
-        ergebnis: Result<Vec<MessageInfo>, String>,
+        result: Result<Vec<MessageInfo>, String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.gespraech_laedt = false;
-        match ergebnis {
-            Ok(nachrichten) => {
-                tracing::info!(anzahl = nachrichten.len(), "Gespräch da");
-                self.aufgeklappt = verlauf::offen_beim_oeffnen(&nachrichten, &self.aufgeklappt);
-                // Dorthin rollen, wo man weiterliest. Kind 0 der Spalte ist
-                // der Betreff, danach kommen die Glieder.
-                let gebuendelt = (!self.buendel_offen)
-                    .then(|| buendel(&nachrichten, &self.aufgeklappt))
+        self.thread_loading = false;
+        match result {
+            Ok(messages) => {
+                tracing::info!(count = messages.len(), "conversation arrived");
+                self.expanded = timeline::open_on_opening(&messages, &self.expanded);
+                // Scroll to where one reads on. Child 0 of the column is the
+                // subject, the items come after it.
+                let bundled = (!self.bundle_open)
+                    .then(|| bundle(&messages, &self.expanded))
                     .flatten();
-                let glieder = verlauf::glieder(&nachrichten, gebuendelt, self.time_order);
-                self.bildlauf_ziel =
-                    verlauf::bildlaufziel(&nachrichten, &glieder).map(|ziel| ziel + 1);
-                self.gefaltet = gefaltete_dokumente(&nachrichten);
-                let alle: Vec<String> = nachrichten.iter().map(|n| n.id.clone()).collect();
-                let ungelesene: Vec<String> = nachrichten
+                let items = timeline::items(&messages, bundled, self.time_order);
+                self.scroll_target =
+                    timeline::scroll_target_for(&messages, &items).map(|target| target + 1);
+                self.folded = folded_documents(&messages);
+                let all: Vec<String> = messages.iter().map(|n| n.id.clone()).collect();
+                let unread_ids: Vec<String> = messages
                     .iter()
-                    .filter(|nachricht| nachricht.unread)
-                    .map(|nachricht| nachricht.id.clone())
+                    .filter(|message| message.unread)
+                    .map(|message| message.id.clone())
                     .collect();
-                self.nachrichten = nachrichten;
-                self.inline_bilder_laden(&alle, window, cx);
-                self.bilderstand_holen(window, cx);
+                self.messages = messages;
+                self.load_inline_images(&all, window, cx);
+                self.fetch_image_state(window, cx);
 
-                // Geöffnet heisst gelesen — aber nur, was vorher ungelesen
-                // war. Sonst landet bei jedem Öffnen ein überflüssiger
-                // Auftrag in der Warteschlange. Und nur, was hier ankam:
-                // Kam seit der Anfrage noch etwas dazu, hat es niemand
-                // gesehen.
-                self.nachrichten_gelesen(ungelesene, window, cx);
-                if std::mem::take(&mut self.gespraech_nochmal) {
-                    self.gespraech_nachladen(window, cx);
+                // Opened means seen — but only what was unread before.
+                // Otherwise every opening puts a needless job in the queue.
+                // And only what arrived here: if something was added since
+                // the request, nobody has seen it.
+                self.messages_seen(unread_ids, window, cx);
+                if std::mem::take(&mut self.thread_again) {
+                    self.reload_thread(window, cx);
                 }
             }
-            Err(grund) => {
-                tracing::warn!(%grund, "Gespräch fehlgeschlagen");
-                self.hinweis = Some(grund);
+            Err(reason) => {
+                tracing::warn!(%reason, "conversation failed");
+                self.hint = Some(reason);
             }
         }
     }
 
-    fn aktuelle_zeile(&self) -> Option<&ThreadSummary> {
-        let id = self.gewaehltes_gespraech.as_deref()?;
-        // Aus der Liste, wenn es aus dem gewählten Ordner stammt und dort
-        // steht; sonst aus den Suchtreffern — die Liste zeigt nur die
-        // neuesten Gespräche, ein Treffer kann älter sein.
-        let in_liste = (self.gespraech_ordner.is_none()
-            || self.gespraech_ordner == self.gewaehlter_ordner)
-            .then(|| self.threads.iter().find(|zeile| zeile.thread_id == id))
+    fn current_line(&self) -> Option<&ThreadSummary> {
+        let id = self.selected_thread.as_deref()?;
+        // From the list if it comes from the selected folder and is listed
+        // there; otherwise from the search hits — the list only shows the
+        // newest conversations, a hit can be older.
+        let in_list = (self.thread_folder.is_none() || self.thread_folder == self.selected_folder)
+            .then(|| self.threads.iter().find(|row| row.thread_id == id))
             .flatten();
-        in_liste
-            .or_else(|| self.suchtreffer_offen().map(|treffer| &treffer.row))
+        in_list
+            .or_else(|| self.search_hit_open().map(|hits| &hits.row))
             .or_else(|| {
-                self.listenwahl
-                    .ausserhalb
+                self.list_options
+                    .outside
                     .as_ref()
-                    .filter(|zeile| zeile.thread_id == id)
+                    .filter(|row| row.thread_id == id)
             })
     }
 
-    /// Der Betreff des offenen Gesprächs. Fällt seine Zeile aus Liste und
-    /// Treffern (anderswo gelöscht oder verschoben), bleibt der Text stehen
-    /// — dann auch mit Überschrift.
-    fn gespraechsbetreff(&self) -> Option<&str> {
-        self.aktuelle_zeile()
-            .map(|zeile| zeile.subject.as_str())
-            .or_else(|| self.nachrichten.last().map(|n| n.subject.as_str()))
+    /// The subject of the open conversation. If its row drops out of the
+    /// list and the hits (deleted or moved elsewhere), the text stays —
+    /// then with a heading too.
+    fn thread_subject(&self) -> Option<&str> {
+        self.current_line()
+            .map(|row| row.subject.as_str())
+            .or_else(|| self.messages.last().map(|n| n.subject.as_str()))
     }
 
-    /// Der Suchtreffer, dessen Gespräch offen ist.
-    fn suchtreffer_offen(&self) -> Option<&SearchHit> {
-        let id = self.gewaehltes_gespraech.as_deref()?;
-        let ordner = self.gespraech_ordner.as_deref()?;
-        self.suchergebnis
+    /// The search hit whose conversation is open.
+    fn search_hit_open(&self) -> Option<&SearchHit> {
+        let id = self.selected_thread.as_deref()?;
+        let folder = self.thread_folder.as_deref()?;
+        self.search_result
             .as_ref()?
             .hits
             .iter()
-            .find(|treffer| treffer.row.thread_id == id && treffer.folder_id == ordner)
+            .find(|hits| hits.row.thread_id == id && hits.folder_id == folder)
     }
 
-    /// Die Zeilen eines Gesprächs in Liste UND Suchtreffern — eine Flagge,
-    /// die man setzt, soll an beiden Stellen sofort stimmen.
-    fn zeilen_von(&mut self, ordner_id: &str, thread_id: &str) -> Vec<&mut ThreadSummary> {
-        let in_liste = self.gewaehlter_ordner.as_deref() == Some(ordner_id);
-        let mut zeilen: Vec<&mut ThreadSummary> = Vec::new();
-        if in_liste {
-            zeilen.extend(
+    /// The rows of a conversation in the list AND the search hits — a flag
+    /// one sets should be right in both places at once.
+    fn rows_of(&mut self, folder_id: &str, thread_id: &str) -> Vec<&mut ThreadSummary> {
+        let in_list = self.selected_folder.as_deref() == Some(folder_id);
+        let mut rows: Vec<&mut ThreadSummary> = Vec::new();
+        if in_list {
+            rows.extend(
                 self.threads
                     .iter_mut()
-                    .filter(|zeile| zeile.thread_id == thread_id),
+                    .filter(|row| row.thread_id == thread_id),
             );
-            zeilen.extend(
-                self.listenwahl
-                    .ausserhalb
+            rows.extend(
+                self.list_options
+                    .outside
                     .iter_mut()
-                    .filter(|zeile| zeile.thread_id == thread_id),
+                    .filter(|row| row.thread_id == thread_id),
             );
         }
-        if let Some(ergebnis) = self.suchergebnis.as_mut() {
-            zeilen.extend(
-                ergebnis
+        if let Some(result) = self.search_result.as_mut() {
+            rows.extend(
+                result
                     .hits
                     .iter_mut()
-                    .filter(|treffer| {
-                        treffer.folder_id == ordner_id && treffer.row.thread_id == thread_id
-                    })
-                    .map(|treffer| &mut treffer.row),
+                    .filter(|hits| hits.folder_id == folder_id && hits.row.thread_id == thread_id)
+                    .map(|hits| &mut hits.row),
             );
         }
-        zeilen
+        rows
     }
 
-    /// Kern, Ordner und Gespräch — die drei braucht jede Aktion an einem
-    /// geöffneten Gespräch.
-    fn gespraech_bezug(&self) -> Option<(Arc<Core>, String, String)> {
+    /// Core, folder and conversation — every action on an opened
+    /// conversation needs these three.
+    fn thread_reference(&self) -> Option<(Arc<Core>, String, String)> {
         Some((
-            self.kern.clone()?,
-            self.gespraech_ordner
+            self.core.clone()?,
+            self.thread_folder
                 .clone()
-                .or_else(|| self.gewaehlter_ordner.clone())?,
-            self.gewaehltes_gespraech.clone()?,
+                .or_else(|| self.selected_folder.clone())?,
+            self.selected_thread.clone()?,
         ))
     }
 
-    fn zurueck(&mut self, cx: &mut Context<Self>) {
-        self.gewaehltes_gespraech = None;
-        self.gespraech_ordner = None;
-        self.gespraech_laedt = false;
-        self.nachrichten.clear();
+    fn back(&mut self, cx: &mut Context<Self>) {
+        self.selected_thread = None;
+        self.thread_folder = None;
+        self.thread_loading = false;
+        self.messages.clear();
         cx.notify();
     }
 
-    /// Öffnet die Schreibmaske. Ohne Bezug eine neue Mail aus dem gewählten
-    /// Konto, mit Bezug eine Antwort oder Weiterleitung auf diese Nachricht.
-    fn schreiben_oeffnen(
+    /// Opens the compose form. Without a reference a new mail from the
+    /// selected account, with a reference a reply to or forward of that
+    /// message.
+    fn open_compose(
         &mut self,
-        art: ComposeKind,
-        bezug: Option<String>,
-        an: Option<String>,
+        kind: ComposeKind,
+        reference: Option<String>,
+        to: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(kern), Some(konto_id)) = (self.kern.clone(), self.gewaehltes_konto.clone())
+        let (Some(core), Some(account_id)) = (self.core.clone(), self.selected_account.clone())
         else {
-            self.hinweis = Some("Erst ein Postfach wählen.".to_owned());
+            self.hint = Some("Erst ein Postfach wählen.".to_owned());
             cx.notify();
             return;
         };
-        if !self.schreiben_schliessen(window, cx) {
+        if !self.close_compose(window, cx) {
             return;
         }
-        self.hinweis = None;
-        self.im_kern(
+        self.hint = None;
+        self.in_core(
             window,
             cx,
             async move {
-                kern.compose_template(konto_id, art, bezug)
+                core.compose_template(account_id, kind, reference)
                     .await
-                    .map_err(|fehler| fehler.to_string())
+                    .map_err(|error| error.to_string())
             },
-            |dies, ergebnis, window, cx| match ergebnis {
-                Ok(vorlage) => {
-                    // Ein zweiter Klick, während die Vorlage unterwegs war.
-                    if dies.schreiben_schliessen(window, cx) {
-                        let konto_id = vorlage.account_id.clone();
-                        dies.schreiben = Some(Schreibmaske::aus_vorlage(vorlage, an, window, cx));
-                        dies.signatur_laden(konto_id, window, cx);
+            |this, result, window, cx| match result {
+                Ok(template) => {
+                    // A second click while the template was on its way.
+                    if this.close_compose(window, cx) {
+                        let account_id = template.account_id.clone();
+                        this.compose = Some(ComposeForm::from_template(template, to, window, cx));
+                        this.load_signature(account_id, window, cx);
                     }
                 }
-                Err(grund) => dies.hinweis = Some(grund),
+                Err(reason) => this.hint = Some(reason),
             },
         );
     }
 
-    /// Die Dateiauswahl des Systems, mehrere auf einmal. Gelesen wird auf
-    /// der Kern-Laufzeit, nicht im Fenster: Eine große Datei von einem
-    /// Netzlaufwerk soll die Oberfläche nicht einfrieren.
-    fn dateien_waehlen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let auswahl = cx.prompt_for_paths(PathPromptOptions {
+    /// The system's file picker, several at once. Reading happens on the
+    /// core runtime, not in the window: a large file from a network drive
+    /// should not freeze the UI.
+    fn choose_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let selection = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
             multiple: true,
             prompt: Some("Anhängen".into()),
         });
-        // Das Fenster der Auswahl gehört zu dieser Maske, nicht zur nächsten.
-        let gemeint = self
-            .schreiben
+        // The picker window belongs to this form, not to the next one.
+        let meant = self
+            .compose
             .as_ref()
-            .map(|maske| maske.entwurf.id.clone());
-        cx.spawn_in(window, async move |dies, cx| {
-            let pfade = match auswahl.await {
-                Ok(Ok(Some(pfade))) => pfade,
-                // Abgebrochen.
+            .map(|compose_form| compose_form.draft.id.clone());
+        cx.spawn_in(window, async move |this, cx| {
+            let paths = match selection.await {
+                Ok(Ok(Some(paths))) => paths,
+                // Cancelled.
                 Ok(Ok(None)) | Err(_) => return,
-                Ok(Err(fehler)) => {
-                    tracing::warn!(%fehler, "Dateiauswahl");
-                    dies.update(cx, |dies, cx| {
-                        dies.hinweis = Some(format!("Die Dateiauswahl ging nicht auf: {fehler}"));
+                Ok(Err(error)) => {
+                    tracing::warn!(%error, "file picker");
+                    this.update(cx, |this, cx| {
+                        this.hint = Some(format!("Die Dateiauswahl ging nicht auf: {error}"));
                         cx.notify();
                     })
                     .ok();
                     return;
                 }
             };
-            dies.update_in(cx, |dies, window, cx| {
-                let offen = dies.schreiben.as_ref().map(|maske| &maske.entwurf.id);
-                if offen == gemeint.as_ref() {
-                    dies.dateien_anhaengen(pfade, window, cx);
+            this.update_in(cx, |this, window, cx| {
+                let is_open = this
+                    .compose
+                    .as_ref()
+                    .map(|compose_form| &compose_form.draft.id);
+                if is_open == meant.as_ref() {
+                    this.attach_files(paths, window, cx);
                 }
             })
             .ok();
@@ -2901,178 +2849,180 @@ impl Postfach {
         .detach();
     }
 
-    fn schreiben_senden(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(kern) = self.kern.clone() else {
+    fn send_compose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(core) = self.core.clone() else {
             return;
         };
-        let Some(maske) = self.schreiben.as_mut() else {
+        let Some(compose_form) = self.compose.as_mut() else {
             return;
         };
-        if maske.laeuft {
+        if compose_form.running {
             return;
         }
-        if maske.entwurf.haengt_an {
-            self.hinweis = Some("Die Anhänge werden noch gelesen.".to_owned());
+        if compose_form.draft.hangs_on {
+            self.hint = Some("Die Anhänge werden noch gelesen.".to_owned());
             cx.notify();
             return;
         }
-        if entwuerfe::ohne_eigenen_text(maske.art, &maske.text.read(cx).dokument().as_text())
-            && maske.art != ComposeKind::Forward
+        if drafts::without_own_text(
+            compose_form.kind,
+            &compose_form.text.read(cx).document().as_text(),
+        ) && compose_form.kind != ComposeKind::Forward
         {
-            self.hinweis = Some("Die Nachricht ist leer.".to_owned());
+            self.hint = Some("Die Nachricht ist leer.".to_owned());
             cx.notify();
             return;
         }
-        let konto_id = maske.konto_id.clone();
-        self.hinweis = None;
-        // Gesendet wird der Entwurf. Stürzt die App dabei ab, ist er noch da.
-        let Some(entwurf_id) = self.entwurf_zum_senden(cx) else {
+        let account_id = compose_form.account_id.clone();
+        self.hint = None;
+        // The draft is what gets sent. If the app crashes meanwhile, it is
+        // still there.
+        let Some(draft_id) = self.draft_for_sending(cx) else {
             return;
         };
-        if let Some(maske) = self.schreiben.as_mut() {
-            maske.laeuft = true;
+        if let Some(compose_form) = self.compose.as_mut() {
+            compose_form.running = true;
         }
         cx.notify();
 
-        // Danach abgleichen und neu lesen: Liste UND offenes Gespräch. Sonst
-        // steht die eigene Antwort zwar im Verlauf, die Liste zählt aber
-        // weiter eine Nachricht zu wenig.
-        let ordner = self.gewaehlter_ordner.clone();
-        let gespraech = self.gewaehltes_gespraech.clone();
-        let anfrage = ordner.clone().map(|id| self.listenanfrage(id));
-        let angefragt = anfrage.clone();
-        self.im_kern(
+        // Then sync and read again: the list AND the open conversation.
+        // Otherwise the own reply is in the timeline, but the list still
+        // counts one message too few.
+        let folder = self.selected_folder.clone();
+        let thread = self.selected_thread.clone();
+        let request = folder.clone().map(|id| self.list_request(id));
+        let asked = request.clone();
+        self.in_core(
             window,
             cx,
             async move {
-                kern.send_draft(entwurf_id)
+                core.send_draft(draft_id)
                     .await
-                    .map_err(|fehler| fehler.to_string())?;
-                let (Some(ordner_id), Some(anfrage)) = (ordner, anfrage) else {
+                    .map_err(|error| error.to_string())?;
+                let (Some(folder_id), Some(request)) = (folder, request) else {
                     return Ok((None, None));
                 };
-                kern.sync(ordner_id.clone()).await.ok();
-                let liste = anfrage.lesen(&kern).await.ok();
-                let verlauf = match gespraech {
-                    Some(thread_id) => kern.thread(ordner_id, thread_id).await.ok(),
+                core.sync(folder_id.clone()).await.ok();
+                let list = request.read(&core).await.ok();
+                let history = match thread {
+                    Some(thread_id) => core.thread(folder_id, thread_id).await.ok(),
                     None => None,
                 };
-                Ok((liste, verlauf))
+                Ok((list, history))
             },
-            move |dies, ergebnis: Nachgeladen, window, cx| match ergebnis {
-                Ok((liste, verlauf)) => {
-                    tracing::info!("Mail gesendet");
-                    // Die Maske erst NACH dem Erfolg schliessen. Wer sie
-                    // vorher schliesst, verliert den Text, wenn der Server
-                    // ablehnt.
-                    dies.schreiben = None;
-                    dies.hinweis = Some("Gesendet.".to_owned());
-                    if let (Some(liste), Some(anfrage)) = (liste, angefragt)
-                        && dies.anfrage_gilt(&anfrage)
-                        && !dies.anfrage_zu_kurz(&anfrage)
+            move |this, result: Reloaded, window, cx| match result {
+                Ok((list, history)) => {
+                    tracing::info!("mail sent");
+                    // Close the form only AFTER success. Whoever closes it
+                    // before loses the text if the server rejects it.
+                    this.compose = None;
+                    this.hint = Some("Gesendet.".to_owned());
+                    if let (Some(list), Some(request)) = (list, asked)
+                        && this.request_is_current(&request)
+                        && !this.request_too_short(&request)
                     {
-                        dies.liste_uebernehmen(liste);
+                        this.adopt_list(list);
                     }
-                    if let Some(nachrichten) = verlauf {
-                        dies.gespraech_da(Ok(nachrichten), window, cx);
+                    if let Some(messages) = history {
+                        this.thread_ready(Ok(messages), window, cx);
                     }
-                    // Die Kopie des Entwurfs beim Server ist überholt.
-                    dies.entwuerfe_zum_server(konto_id, window, cx);
+                    // The draft's copy on the server is outdated.
+                    this.drafts_to_server(account_id, window, cx);
                 }
-                Err(grund) => {
-                    tracing::warn!(%grund, "Senden fehlgeschlagen");
-                    if let Some(maske) = dies.schreiben.as_mut() {
-                        maske.laeuft = false;
+                Err(reason) => {
+                    tracing::warn!(%reason, "sending failed");
+                    if let Some(compose_form) = this.compose.as_mut() {
+                        compose_form.running = false;
                     }
-                    // Was währenddessen getippt wurde, ist noch ungesichert.
-                    dies.nach_gescheitertem_senden(window, cx);
-                    dies.hinweis = Some(grund);
+                    // What was typed meanwhile is not saved yet.
+                    this.after_failed_send(window, cx);
+                    this.hint = Some(reason);
                 }
             },
         );
     }
 
-    /// Einzelne Nachrichten des offenen Gesprächs als gelesen merken. Das
-    /// Gespräch selbst bleibt ungelesen, solange noch eine es ist.
-    fn nachrichten_gelesen(
+    /// Mark single messages of the open conversation as seen. The
+    /// conversation itself stays unread as long as one of them still is.
+    fn messages_seen(
         &mut self,
-        nachricht_ids: Vec<String>,
+        message_ids: Vec<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if nachricht_ids.is_empty() {
+        if message_ids.is_empty() {
             return;
         }
-        let Some((kern, ordner_id, thread_id)) = self.gespraech_bezug() else {
+        let Some((core, folder_id, thread_id)) = self.thread_reference() else {
             return;
         };
-        for nachricht in &mut self.nachrichten {
-            if nachricht_ids.contains(&nachricht.id) {
-                nachricht.unread = false;
+        for message in &mut self.messages {
+            if message_ids.contains(&message.id) {
+                message.unread = false;
             }
         }
-        let noch_ungelesen = self.nachrichten.iter().any(|n| n.unread);
-        for zeile in self.zeilen_von(&ordner_id, &thread_id) {
-            zeile.unread = noch_ungelesen;
+        let still_unread = self.messages.iter().any(|n| n.unread);
+        for row in self.rows_of(&folder_id, &thread_id) {
+            row.unread = still_unread;
         }
-        self.gespraech_stand += 1;
+        self.thread_state += 1;
         cx.notify();
-        self.im_kern(
+        self.in_core(
             window,
             cx,
             async move {
-                kern.set_messages_seen(ordner_id, thread_id, nachricht_ids, true)
+                core.set_messages_seen(folder_id, thread_id, message_ids, true)
                     .await
-                    .map_err(|fehler| fehler.to_string())
+                    .map_err(|error| error.to_string())
             },
-            Self::gelesen_gesetzt,
+            Self::seen_set,
         );
     }
 
-    /// Wie `flagge_gesetzt` — und das offene Gespräch noch einmal lesen:
-    /// Ein Nachladen, das sich mit der Flagge überschnitt, wurde verworfen.
-    fn gelesen_gesetzt(
+    /// Like `flag_set` — and read the open conversation once more: a reload
+    /// that overlapped with the flag was discarded.
+    fn seen_set(
         &mut self,
-        ergebnis: Result<(), String>,
+        result: Result<(), String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.flagge_gesetzt(ergebnis, window, cx);
-        self.gespraech_nachladen(window, cx);
+        self.flag_set(result, window, cx);
+        self.reload_thread(window, cx);
     }
 
-    /// Gelesen oder ungelesen — für das offene Gespräch (Werkzeugleiste)
-    /// oder das, auf das ein Rechtsklick zeigt.
-    fn gelesen_setzen(
+    /// Seen or unread — for the open conversation (toolbar) or the one a
+    /// right-click points at.
+    fn set_seen(
         &mut self,
-        gelesen: bool,
-        ziel: rechtsklick::Ziel,
+        seen: bool,
+        target: context_menu::Target,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(kern) = self.kern.clone() else {
+        let Some(core) = self.core.clone() else {
             return;
         };
-        let offen_dabei = self.offen_im_ziel(&ziel);
-        if offen_dabei {
-            for nachricht in &mut self.nachrichten {
-                nachricht.unread = !gelesen;
+        let open_with_it = self.open_in_target(&target);
+        if open_with_it {
+            for message in &mut self.messages {
+                message.unread = !seen;
             }
-            self.gespraech_stand += 1;
+            self.thread_state += 1;
         }
-        // Die Liste gleich mitziehen, damit der Punkt sofort umspringt — der
-        // Kern hat lokal schon geschrieben.
-        let rechtsklick::Ziel {
-            ordner_id,
+        // Update the list right away so the dot switches at once — the core
+        // has already written locally.
+        let context_menu::Target {
+            folder_id,
             thread_ids,
-        } = ziel;
+        } = target;
         for thread_id in &thread_ids {
-            for zeile in self.zeilen_von(&ordner_id, thread_id) {
-                zeile.unread = !gelesen;
+            for row in self.rows_of(&folder_id, thread_id) {
+                row.unread = !seen;
             }
         }
         cx.notify();
-        self.im_kern(
+        self.in_core(
             window,
             cx,
             // One failure does not stop the others (#11780).
@@ -3080,13 +3030,13 @@ impl Postfach {
                 let mut results = Vec::new();
                 for thread_id in thread_ids {
                     results.push(
-                        kern.set_seen(ordner_id.clone(), thread_id, gelesen)
+                        core.set_seen(folder_id.clone(), thread_id, seen)
                             .await
-                            .map_err(|fehler| fehler.to_string()),
+                            .map_err(|error| error.to_string()),
                     );
                 }
                 let outcome = multi_select::BatchOutcome::from_results(results);
-                match outcome.notice(if gelesen {
+                match outcome.notice(if seen {
                     "als gelesen markiert"
                 } else {
                     "als ungelesen markiert"
@@ -3095,37 +3045,37 @@ impl Postfach {
                     None => Ok(()),
                 }
             },
-            move |dies, ergebnis, window, cx| {
-                if offen_dabei {
-                    dies.gelesen_gesetzt(ergebnis, window, cx)
+            move |this, result, window, cx| {
+                if open_with_it {
+                    this.seen_set(result, window, cx)
                 } else {
-                    dies.flagge_gesetzt(ergebnis, window, cx)
+                    this.flag_set(result, window, cx)
                 }
             },
         );
     }
 
-    fn markieren(
+    fn text_selection(
         &mut self,
-        markiert: bool,
-        ziel: rechtsklick::Ziel,
+        flagged: bool,
+        target: context_menu::Target,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(kern) = self.kern.clone() else {
+        let Some(core) = self.core.clone() else {
             return;
         };
-        let rechtsklick::Ziel {
-            ordner_id,
+        let context_menu::Target {
+            folder_id,
             thread_ids,
-        } = ziel;
+        } = target;
         for thread_id in &thread_ids {
-            for zeile in self.zeilen_von(&ordner_id, thread_id) {
-                zeile.flagged = markiert;
+            for row in self.rows_of(&folder_id, thread_id) {
+                row.flagged = flagged;
             }
         }
         cx.notify();
-        self.im_kern(
+        self.in_core(
             window,
             cx,
             // One failure does not stop the others (#11780).
@@ -3133,13 +3083,13 @@ impl Postfach {
                 let mut results = Vec::new();
                 for thread_id in thread_ids {
                     results.push(
-                        kern.set_flagged(ordner_id.clone(), thread_id, markiert)
+                        core.set_flagged(folder_id.clone(), thread_id, flagged)
                             .await
-                            .map_err(|fehler| fehler.to_string()),
+                            .map_err(|error| error.to_string()),
                     );
                 }
                 let outcome = multi_select::BatchOutcome::from_results(results);
-                match outcome.notice(if markiert {
+                match outcome.notice(if flagged {
                     "markiert"
                 } else {
                     "nicht mehr markiert"
@@ -3148,241 +3098,240 @@ impl Postfach {
                     None => Ok(()),
                 }
             },
-            Self::flagge_gesetzt,
+            Self::flag_set,
         );
     }
 
-    fn flagge_gesetzt(
+    fn flag_set(
         &mut self,
-        ergebnis: Result<(), String>,
+        result: Result<(), String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match ergebnis {
-            // Gelesen oder nicht ändert die Zahl an den Ordnern.
-            Ok(()) => self.ordner_auffrischen(window, cx),
-            Err(grund) => {
-                tracing::warn!(%grund, "Flagge nicht gesetzt");
-                self.hinweis = Some(grund);
+        match result {
+            // Seen or not changes the count at the folders.
+            Ok(()) => self.refresh_folders(window, cx),
+            Err(reason) => {
+                tracing::warn!(%reason, "flag not set");
+                self.hint = Some(reason);
                 // Some may have gone through (#11780): show the real state,
                 // not the one the list assumed.
-                self.ordner_auffrischen(window, cx);
-                self.liste_nachladen(window, cx);
+                self.refresh_folders(window, cx);
+                self.reload_list(window, cx);
             }
         }
     }
 
-    /// Die Zahlen an den Ordnern nachziehen — aus der eigenen Datenbank,
-    /// nicht vom Server. Die Ordnerliste selbst bleibt, wie sie ist.
-    fn ordner_auffrischen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(konto) = self.gewaehltes_konto.clone() {
-            self.zahlen_auffrischen(konto, window, cx);
+    /// Catch up the counts at the folders — from the local database, not
+    /// from the server. The folder list itself stays as it is.
+    fn refresh_folders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(account) = self.selected_account.clone() {
+            self.refresh_counts(account, window, cx);
         }
     }
 
-    fn zahlen_auffrischen(&mut self, konto: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(kern) = self.kern.clone() else {
+    fn refresh_counts(&mut self, account: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(core) = self.core.clone() else {
             return;
         };
-        let angefragt = konto.clone();
-        self.im_kern(
+        let asked = account.clone();
+        self.in_core(
             window,
             cx,
-            async move { kern.count_unread(konto).await },
-            move |dies, ergebnis, _window, cx| {
-                if let Ok(je_ordner) = ergebnis {
-                    dies.zahlen_setzen(&angefragt, &je_ordner);
+            async move { core.count_unread(account).await },
+            move |this, result, _window, cx| {
+                if let Ok(per_folder) = result {
+                    this.set_counts(&asked, &per_folder);
                     cx.notify();
                 }
             },
         );
     }
 
-    /// Noch kein Öffnen im Browser: Das ist ein Schritt nach draussen, und er
-    /// gehört ausdrücklich gewollt. Bis dahin wird wenigstens sichtbar, WOHIN
-    /// ein Verweis führt — bei Post von Fremden ist das die wichtigere Hälfte.
-    /// Ein Verweis wird nicht sofort geöffnet. Erst steht das echte Ziel da
-    /// — der sichtbare Text eines Verweises sagt nichts darüber, wohin er
-    /// führt, und genau davon lebt jede Phishing-Mail.
+    /// No opening in the browser yet: that is a step outside, and it must be
+    /// explicitly wanted. Until then at least it becomes visible WHERE a link
+    /// leads — with mail from strangers that is the more important half.
+    /// A link is not opened right away. First the real target is shown —
+    /// the visible text of a link says nothing about where it leads, and
+    /// every phishing mail lives on exactly that.
     ///
-    /// `text` ist, was der Verweis sichtbar zeigt — nennt er eine andere
-    /// Domain als die, zu der er führt, warnt die Rückfrage.
-    fn verweis_geklickt(
+    /// `text` is what the link visibly shows — if it names a different
+    /// domain than the one it leads to, the prompt warns.
+    fn link_clicked(
         &mut self,
-        ziel: String,
+        target: String,
         text: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let klein = ziel.trim().to_ascii_lowercase();
-        if let Some(adresse) = klein.strip_prefix("mailto:").map(|_| &ziel.trim()[7..]) {
-            let adresse = adresse.split('?').next().unwrap_or_default().to_owned();
-            self.schreiben_oeffnen(ComposeKind::New, None, Some(adresse), window, cx);
-        } else if klein.starts_with("https://") || klein.starts_with("http://") {
-            self.verweis_frage = Some(verweis::Rueckfrage::neu(ziel, text.as_deref()));
-            // Damit Esc die Rückfrage schliesst.
-            window.focus(&self.fokus, cx);
+        let small = target.trim().to_ascii_lowercase();
+        if let Some(address) = small.strip_prefix("mailto:").map(|_| &target.trim()[7..]) {
+            let address = address.split('?').next().unwrap_or_default().to_owned();
+            self.open_compose(ComposeKind::New, None, Some(address), window, cx);
+        } else if small.starts_with("https://") || small.starts_with("http://") {
+            self.link_question = Some(link::Prompt::new(target, text.as_deref()));
+            // So that Esc closes the prompt.
+            window.focus(&self.focus_handle, cx);
         } else {
-            self.hinweis = Some(format!("„{ziel}“ wird nicht geöffnet."));
+            self.hint = Some(format!("„{target}“ wird nicht geöffnet."));
         }
         cx.notify();
     }
 
-    /// Eine Karte auf- oder zuklappen. Aufgeklappt heisst gelesen — nur
-    /// diese Nachricht, nicht die anderen neuen daneben.
-    fn aufklappen(&mut self, nachricht_id: String, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.aufgeklappt.remove(&nachricht_id) {
-            self.aufgeklappt.insert(nachricht_id.clone());
-            let ungelesen = self
-                .nachrichten
+    /// Expand or collapse a card. Expanded means seen — only this message,
+    /// not the other new ones next to it.
+    fn expand(&mut self, message_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.expanded.remove(&message_id) {
+            self.expanded.insert(message_id.clone());
+            let unread = self
+                .messages
                 .iter()
-                .any(|nachricht| nachricht.id == nachricht_id && nachricht.unread);
-            if ungelesen {
-                self.nachrichten_gelesen(vec![nachricht_id], window, cx);
+                .any(|message| message.id == message_id && message.unread);
+            if unread {
+                self.messages_seen(vec![message_id], window, cx);
             }
         }
         cx.notify();
     }
 
-    /// Zeigt oder verbirgt den zitierten Verlauf einer Nachricht.
-    fn verlauf_umschalten(&mut self, nachricht_id: String, cx: &mut Context<Self>) {
-        if !self.verlauf_offen.remove(&nachricht_id) {
-            self.verlauf_offen.insert(nachricht_id.clone());
+    /// Shows or hides the quoted history of a message.
+    fn toggle_history(&mut self, message_id: String, cx: &mut Context<Self>) {
+        if !self.history_open.remove(&message_id) {
+            self.history_open.insert(message_id.clone());
         }
-        self.neu_zeichnen(&nachricht_id);
+        self.redraw(&message_id);
         cx.notify();
     }
 
-    /// Zeigt die wiederholte Signatur ganz oder wieder als eine Zeile.
-    fn signatur_umschalten(&mut self, nachricht_id: String, cx: &mut Context<Self>) {
-        if !self.signatur_offen.remove(&nachricht_id) {
-            self.signatur_offen.insert(nachricht_id.clone());
+    /// Shows the repeated signature in full or again as one line.
+    fn toggle_signature(&mut self, message_id: String, cx: &mut Context<Self>) {
+        if !self.signature_open.remove(&message_id) {
+            self.signature_open.insert(message_id.clone());
         }
-        self.neu_zeichnen(&nachricht_id);
+        self.redraw(&message_id);
         cx.notify();
     }
 
-    /// Die Originalansicht beim nächsten Zeichnen neu anfordern — mit der
-    /// Fassung, die dann gilt.
-    fn neu_zeichnen(&mut self, nachricht_id: &str) {
-        if let Some(original) = self.originale.get_mut(nachricht_id) {
-            original.angefordert = (0.0, 0.0, 0, false);
+    /// Request the original view again on the next draw — with the version
+    /// that applies then.
+    fn redraw(&mut self, message_id: &str) {
+        if let Some(original) = self.originals.get_mut(message_id) {
+            original.requested = (0.0, 0.0, 0, false);
         }
     }
 
-    /// Was von einer Nachricht zu sehen ist: ohne belegten Verlauf, ohne
-    /// wiederholte Signatur — je nachdem, was aufgeklappt ist. `None`: alles.
-    fn fassung<'a>(&self, nachricht: &'a MessageInfo) -> Option<&'a str> {
-        let faltung = nachricht.quote_fold.as_ref()?;
-        if self.verlauf_offen.contains(&nachricht.id) {
+    /// What of a message is visible: without the found history, without the
+    /// repeated signature — depending on what is expanded. `None`: all.
+    fn version<'a>(&self, message: &'a MessageInfo) -> Option<&'a str> {
+        let quote_fold = message.quote_fold.as_ref()?;
+        if self.history_open.contains(&message.id) {
             return None;
         }
-        faltung
+        quote_fold
             .without_signature
             .as_deref()
-            .filter(|_| !self.signatur_offen.contains(&nachricht.id))
-            .or(faltung.without_quote.as_deref())
+            .filter(|_| !self.signature_open.contains(&message.id))
+            .or(quote_fold.without_quote.as_deref())
     }
 
-    /// Dasselbe als Dokument für die schlichte Ansicht.
-    fn fassung_dokument(&self, nachricht: &MessageInfo) -> Option<&MailDocument> {
-        let faltung = nachricht.quote_fold.as_ref()?;
-        if self.verlauf_offen.contains(&nachricht.id) {
+    /// The same as a document for the plain view.
+    fn version_document(&self, message: &MessageInfo) -> Option<&MailDocument> {
+        let quote_fold = message.quote_fold.as_ref()?;
+        if self.history_open.contains(&message.id) {
             return None;
         }
-        let (ohne_verlauf, ohne_signatur) = self.gefaltet.get(&nachricht.id)?;
-        ohne_signatur
+        let (without_history, without_signature) = self.folded.get(&message.id)?;
+        without_signature
             .as_ref()
             .filter(|_| {
-                faltung.without_signature.is_some() && !self.signatur_offen.contains(&nachricht.id)
+                quote_fold.without_signature.is_some() && !self.signature_open.contains(&message.id)
             })
-            .or(ohne_verlauf.as_ref())
+            .or(without_history.as_ref())
     }
 
-    fn zitate_umschalten(&mut self, nachricht_id: String, cx: &mut Context<Self>) {
-        if !self.zitate_offen.remove(&nachricht_id) {
-            self.zitate_offen.insert(nachricht_id);
+    fn toggle_quotes(&mut self, message_id: String, cx: &mut Context<Self>) {
+        if !self.quotes_open.remove(&message_id) {
+            self.quotes_open.insert(message_id);
         }
         cx.notify();
     }
 
-    /// Ein Bild holen: `cid:` aus der Mail, alles andere vom fremden Server.
-    fn bild_laden(
+    /// Fetch an image: `cid:` from the mail, everything else from the
+    /// foreign server.
+    fn load_image(
         &mut self,
-        nachricht_id: String,
-        quelle: String,
+        message_id: String,
+        source: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(kern) = self.kern.clone() else {
+        let Some(core) = self.core.clone() else {
             return;
         };
-        let schluessel = (nachricht_id.clone(), quelle.clone());
-        if self.bilder.contains_key(&schluessel) {
+        let key = (message_id.clone(), source.clone());
+        if self.images.contains_key(&key) {
             return;
         }
-        self.im_kern(
+        self.in_core(
             window,
             cx,
             async move {
-                if quelle.starts_with("cid:") {
-                    kern.inline_image(nachricht_id, quelle).await
+                if source.starts_with("cid:") {
+                    core.inline_image(message_id, source).await
                 } else {
-                    kern.remote_image(quelle).await
+                    core.remote_image(source).await
                 }
-                .map_err(|fehler| fehler.to_string())
+                .map_err(|error| error.to_string())
             },
-            move |dies, ergebnis, _window, _cx| match ergebnis {
-                Ok(inhalt) => match bildformat(&inhalt.media_type) {
+            move |this, result, _window, _cx| match result {
+                Ok(content) => match image_format(&content.media_type) {
                     Some(format) => {
-                        dies.bilder.insert(
-                            schluessel,
-                            Arc::new(Image::from_bytes(format, inhalt.content)),
-                        );
+                        this.images
+                            .insert(key, Arc::new(Image::from_bytes(format, content.content)));
                     }
-                    None => tracing::debug!(typ = %inhalt.media_type, "Bildformat unbekannt"),
+                    None => tracing::debug!(ty = %content.media_type, "unknown image format"),
                 },
-                Err(grund) => tracing::warn!(%grund, "Bild nicht ladbar"),
+                Err(reason) => tracing::warn!(%reason, "image not loadable"),
             },
         );
     }
 
-    /// Fremde Bildadressen einer Nachricht: die aus dem flachen Dokument
-    /// und die, nach denen die Originalansicht gefragt hat (dort kommen
-    /// Hintergrundbilder aus CSS dazu, die das Dokument nicht kennt).
-    fn fremde_bildquellen(&self, nachricht: &MessageInfo) -> Vec<String> {
-        let mut quellen: Vec<String> = bildquellen(nachricht)
+    /// Remote image addresses of a message: those from the flat document and
+    /// those the original view asked for (there, background images from CSS
+    /// are added, which the document does not know).
+    fn foreign_image_sources(&self, message: &MessageInfo) -> Vec<String> {
+        let mut sources: Vec<String> = image_sources(message)
             .into_iter()
-            .filter(|quelle| aus_dem_netz(quelle))
+            .filter(|source| from_the_network(source))
             .collect();
-        if let Some(gezeichnet) = self
-            .originale
-            .get(&nachricht.id)
-            .and_then(|original| original.gezeichnet.as_ref())
+        if let Some(drawn) = self
+            .originals
+            .get(&message.id)
+            .and_then(|original| original.drawn.as_ref())
         {
-            for quelle in &gezeichnet.fehlende {
-                if aus_dem_netz(quelle) && !quellen.contains(quelle) {
-                    quellen.push(quelle.clone());
+            for source in &drawn.missing_sources {
+                if from_the_network(source) && !sources.contains(source) {
+                    sources.push(source.clone());
                 }
             }
         }
-        quellen
+        sources
     }
 
-    /// Die Originalansicht für eine Breite anfordern — aus dem Messen der
-    /// Fläche heraus, also bei jeder Breitenänderung des Fensters.
-    fn original_anfordern(
+    /// Request the original view for a width — from measuring the surface,
+    /// so on every width change of the window.
+    fn request_original(
         &mut self,
-        nachricht_id: String,
-        breite: f32,
-        skala: f32,
+        message_id: String,
+        width: f32,
+        scale: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(html) = self.nachrichten.iter().find_map(|nachricht| {
-            match (&nachricht.body, nachricht.id == nachricht_id) {
+        let Some(html) = self.messages.iter().find_map(|message| {
+            match (&message.body, message.id == message_id) {
                 (mail_core::Body::Html { html, .. }, true) => {
-                    Some(self.fassung(nachricht).unwrap_or(html).to_owned())
+                    Some(self.version(message).unwrap_or(html).to_owned())
                 }
                 _ => None,
             }
@@ -3390,522 +3339,513 @@ impl Postfach {
             return;
         };
 
-        // Originale von Nachrichten, die nicht mehr offen sind, freigeben —
-        // ein Newsletter belegt schnell zweistellige Megabyte an Pixeln.
-        let offen: HashSet<&str> = self.nachrichten.iter().map(|n| n.id.as_str()).collect();
-        let weg: Vec<String> = self
-            .originale
+        // Release originals of messages that are no longer open — a
+        // newsletter quickly takes up tens of megabytes of pixels.
+        let is_open: HashSet<&str> = self.messages.iter().map(|n| n.id.as_str()).collect();
+        let gone: Vec<String> = self
+            .originals
             .keys()
-            .filter(|id| !offen.contains(id.as_str()))
+            .filter(|id| !is_open.contains(id.as_str()))
             .cloned()
             .collect();
-        for id in weg {
-            if let Some(original) = self.originale.remove(&id) {
-                bilder_freigeben(original.gezeichnet, window, cx);
+        for id in gone {
+            if let Some(original) = self.originals.remove(&id) {
+                allow_images(original.drawn, window, cx);
             }
-            self.zeichner.forget(id);
+            self.painter.forget(id);
         }
 
-        // Nur Bilder, die schon geladen sind: `cid:` immer, fremde nur nach
-        // Zustimmung — ins `bilder`-Fach kommen sie ohnehin nur dann.
-        let bilder: HashMap<String, Arc<Vec<u8>>> = self
-            .bilder
+        // Only images that are already loaded: `cid:` always, remote ones
+        // only after consent — they only get into `images` then anyway.
+        let images: HashMap<String, Arc<Vec<u8>>> = self
+            .images
             .iter()
-            .filter(|((id, _), _)| *id == nachricht_id)
-            .map(|((_, quelle), bild)| (quelle.clone(), Arc::new(bild.bytes.clone())))
+            .filter(|((id, _), _)| *id == message_id)
+            .map(|((_, source), image)| (source.clone(), Arc::new(image.bytes.clone())))
             .collect();
-        let dunkel = cx.theme().is_dark();
-        let schluessel = (breite, skala, bilder.len(), dunkel);
+        let dark = cx.theme().is_dark();
+        let key = (width, scale, images.len(), dark);
         let original = self
-            .originale
-            .entry(nachricht_id.clone())
+            .originals
+            .entry(message_id.clone())
             .or_insert_with(|| Original {
-                angefordert: (0.0, 0.0, 0, false),
-                seit: Instant::now(),
-                gezeichnet: None,
-                flaeche: Default::default(),
-                versucht: HashSet::new(),
-                zeiger: Default::default(),
-                rolle: ScrollHandle::new(),
+                requested: (0.0, 0.0, 0, false),
+                since: Instant::now(),
+                drawn: None,
+                surface: Default::default(),
+                tried: HashSet::new(),
+                pointer: Default::default(),
+                role: ScrollHandle::new(),
             });
-        if original.angefordert == schluessel {
+        if original.requested == key {
             return;
         }
-        original.angefordert = schluessel;
-        let seit = original.seit;
+        original.requested = key;
+        let since = original.since;
 
-        let empfang = self.zeichner.paint(
-            nachricht_id.clone(),
-            original_auftrag(html, breite, skala, bilder, dunkel, &self.mailschrift),
+        let receiving = self.painter.paint(
+            message_id.clone(),
+            original_job(html, width, scale, images, dark, &self.mail_font),
         );
-        cx.spawn_in(window, async move |dies, cx| {
-            // Abgebrochen heisst: ein neuerer Auftrag hat diesen überholt.
-            let Ok(darstellung) = empfang.await else {
+        cx.spawn_in(window, async move |this, cx| {
+            // Cancelled means: a newer job has overtaken this one.
+            let Ok(appearance) = receiving.await else {
                 return;
             };
-            let dauer = darstellung.duration;
-            let skala = darstellung.scale;
-            let grund = darstellung.tiles.last().and_then(|kachel| {
-                let stelle = (kachel.height.checked_sub(1)? * kachel.width * 4) as usize;
-                let farbe = kachel.rgba.get(stelle..stelle + 3)?;
-                Some(u32::from_be_bytes([0, farbe[0], farbe[1], farbe[2]]))
+            let duration = appearance.duration;
+            let scale = appearance.scale;
+            let reason = appearance.tiles.last().and_then(|tile| {
+                let position = (tile.height.checked_sub(1)? * tile.width * 4) as usize;
+                let color = tile.rgba.get(position..position + 3)?;
+                Some(u32::from_be_bytes([0, color[0], color[1], color[2]]))
             });
-            let kacheln = cx
+            let tiles = cx
                 .background_spawn(async move {
-                    darstellung
+                    appearance
                         .tiles
                         .into_iter()
-                        .map(|kachel| {
-                            let bild = kachelbild(&kachel);
+                        .map(|tile| {
+                            let image = tile_image(&tile);
                             (
-                                kachel.top as f32 / skala,
-                                kachel.width as f32 / skala,
-                                kachel.height as f32 / skala,
-                                bild,
+                                tile.top as f32 / scale,
+                                tile.width as f32 / scale,
+                                tile.height as f32 / scale,
+                                image,
                             )
                         })
                         .collect::<Vec<_>>()
                 })
                 .await;
-            let gezeichnet = Gezeichnet {
-                hoehe: darstellung.height,
-                breite: darstellung.width,
-                kacheln,
-                fehlende: darstellung.missing,
-                grund,
+            let drawn = Drawn {
+                height: appearance.height,
+                width: appearance.width,
+                tiles,
+                missing_sources: appearance.missing,
+                reason,
             };
-            dies.update_in(cx, |dies, window, cx| {
-                dies.original_fertig(nachricht_id, gezeichnet, dauer, seit, window, cx)
+            this.update_in(cx, |this, window, cx| {
+                this.original_done(message_id, drawn, duration, since, window, cx)
             })
             .ok();
         })
         .detach();
     }
 
-    fn original_fertig(
+    fn original_done(
         &mut self,
-        nachricht_id: String,
-        gezeichnet: Gezeichnet,
-        dauer: std::time::Duration,
-        seit: Instant,
+        message_id: String,
+        drawn: Drawn,
+        duration: std::time::Duration,
+        since: Instant,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(original) = self.originale.get_mut(&nachricht_id) else {
-            bilder_freigeben(Some(gezeichnet), window, cx);
+        let Some(original) = self.originals.get_mut(&message_id) else {
+            allow_images(Some(drawn), window, cx);
             return;
         };
-        let erstes_mal = original.gezeichnet.is_none();
-        let fehlende = gezeichnet.fehlende.clone();
-        let alt = original.gezeichnet.replace(gezeichnet);
-        bilder_freigeben(alt, window, cx);
+        let first_time = original.drawn.is_none();
+        let missing_sources = drawn.missing_sources.clone();
+        let old_result = original.drawn.replace(drawn);
+        allow_images(old_result, window, cx);
         tracing::info!(
             target: "rustymail::original",
-            nachricht = %nachricht_id,
-            zeichnen_ms = dauer.as_millis() as u64,
-            seit_anforderung_ms = seit.elapsed().as_millis() as u64,
-            erstes_mal,
-            "Originalansicht gezeichnet"
+            message = %message_id,
+            draw_ms = duration.as_millis() as u64,
+            since_request_ms = since.elapsed().as_millis() as u64,
+            first_time,
+            "original view drawn"
         );
 
-        // Was das HTML wollte und wir haben dürfen: `cid:` aus der Mail,
-        // fremde nur, wenn sie für diese Nachricht erlaubt wurden.
-        let erlaubt = self.fremdbilder.contains(&nachricht_id);
-        let mut holen = Vec::new();
-        for quelle in fehlende {
-            let fremd = !quelle.starts_with("cid:");
-            // `blob:`, `file:`, relative Pfade: Das lädt niemand, auch nach
-            // Zustimmung nicht — der Rahmen bleibt (#11546).
-            if fremd && !aus_dem_netz(&quelle) {
+        // What the HTML wanted and we may have: `cid:` from the mail, remote
+        // ones only if they were allowed for this message.
+        let allowed = self.remote_images.contains(&message_id);
+        let mut fetch = Vec::new();
+        for source in missing_sources {
+            let foreign = !source.starts_with("cid:");
+            // `blob:`, `file:`, relative paths: nobody loads those, not even
+            // after consent — the frame stays (#11546).
+            if foreign && !from_the_network(&source) {
                 continue;
             }
-            if (!fremd || erlaubt) && original.versucht.insert(quelle.clone()) {
-                holen.push(quelle);
+            if (!foreign || allowed) && original.tried.insert(source.clone()) {
+                fetch.push(source);
             }
         }
-        for quelle in holen {
-            self.bild_laden(nachricht_id.clone(), quelle, window, cx);
+        for source in fetch {
+            self.load_image(message_id.clone(), source, window, cx);
         }
         cx.notify();
     }
 
-    fn fremdbilder_erlauben(
+    fn allow_remote_images(
         &mut self,
-        nachricht_id: String,
+        message_id: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.fremdbilder.insert(nachricht_id.clone());
-        let quellen: Vec<String> = self
-            .nachrichten
+        self.remote_images.insert(message_id.clone());
+        let sources: Vec<String> = self
+            .messages
             .iter()
-            .find(|nachricht| nachricht.id == nachricht_id)
-            .map(|nachricht| self.fremde_bildquellen(nachricht))
+            .find(|message| message.id == message_id)
+            .map(|message| self.foreign_image_sources(message))
             .unwrap_or_default();
-        if let Some(original) = self.originale.get_mut(&nachricht_id) {
-            original.versucht.extend(quellen.iter().cloned());
+        if let Some(original) = self.originals.get_mut(&message_id) {
+            original.tried.extend(sources.iter().cloned());
         }
-        for quelle in quellen {
-            self.bild_laden(nachricht_id.clone(), quelle, window, cx);
+        for source in sources {
+            self.load_image(message_id.clone(), source, window, cx);
         }
         cx.notify();
     }
 
-    /// Öffnen legt den Anhang in den Zwischenspeicher und übergibt ihn dem
-    /// System; Speichern legt ihn in den Download-Ordner.
-    fn anhang_holen(
+    /// Opening puts the attachment into the cache and hands it to the
+    /// system; saving puts it into the download folder.
+    fn fetch_attachment(
         &mut self,
-        anhang: AttachmentInfo,
-        speichern: bool,
+        attachment: AttachmentInfo,
+        save: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(kern) = self.kern.clone() else {
+        let Some(core) = self.core.clone() else {
             return;
         };
-        let ordner = if speichern {
-            downloadordner()
+        let folder = if save {
+            download_dir()
         } else {
-            zwischenspeicher().join(ordnername(&anhang.id))
+            cache().join(folder_name(&attachment.id))
         };
-        self.im_kern(
+        self.in_core(
             window,
             cx,
             async move {
-                let inhalt = kern
-                    .attachment(anhang.id)
+                let content = core
+                    .attachment(attachment.id)
                     .await
-                    .map_err(|fehler| fehler.to_string())?;
-                std::fs::create_dir_all(&ordner).map_err(|fehler| fehler.to_string())?;
-                let ziel = if speichern {
-                    freier_name(&ordner, &inhalt.file_name)
+                    .map_err(|error| error.to_string())?;
+                std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+                let target = if save {
+                    free_name(&folder, &content.file_name)
                 } else {
-                    ordner.join(&inhalt.file_name)
+                    folder.join(&content.file_name)
                 };
-                std::fs::write(&ziel, &inhalt.content).map_err(|fehler| fehler.to_string())?;
-                Ok::<PathBuf, String>(ziel)
+                std::fs::write(&target, &content.content).map_err(|error| error.to_string())?;
+                Ok::<PathBuf, String>(target)
             },
-            move |dies, ergebnis, _window, cx| match ergebnis {
-                Ok(ziel) => {
-                    if speichern {
-                        dies.hinweis = Some(format!("Gespeichert: {}", ziel.display()));
+            move |this, result, _window, cx| match result {
+                Ok(target) => {
+                    if save {
+                        this.hint = Some(format!("Gespeichert: {}", target.display()));
                     } else {
-                        cx.open_with_system(&ziel);
+                        cx.open_with_system(&target);
                     }
                 }
-                Err(grund) => dies.hinweis = Some(grund),
+                Err(reason) => this.hint = Some(reason),
             },
         );
     }
 
-    /// Öffnet die Einstellungen — für ein Konto oder, mit `None`, für ein
-    /// neues.
-    fn einstellungen_oeffnen(
+    /// Opens the settings — for an account or, with `None`, for a new one.
+    fn open_settings(
         &mut self,
-        konto_id: Option<String>,
+        account_id: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Wird gerade gesendet, bleibt die Maske dahinter stehen.
-        self.schreiben_schliessen(window, cx);
-        self.einstellungen = Some(Einstellungen::neu(konto_id.clone()));
-        self.schriftauswahl_anlegen(window, cx);
-        self.bilderfreigaben_lesen(window, cx);
-        self.signaturformular.leeren(window, cx);
-        let Some(konto_id) = konto_id else {
-            self.felder.leeren(window, cx);
+        // If a mail is being sent, the form stays behind.
+        self.close_compose(window, cx);
+        self.settings = Some(Settings::new(account_id.clone()));
+        self.create_font_choice(window, cx);
+        self.read_remote_content_permissions(window, cx);
+        self.signature_form.clear(window, cx);
+        let Some(account_id) = account_id else {
+            self.fields.clear(window, cx);
             cx.notify();
             return;
         };
-        self.signatur_laden(konto_id.clone(), window, cx);
-        let Some(kern) = self.kern.clone() else {
+        self.load_signature(account_id.clone(), window, cx);
+        let Some(core) = self.core.clone() else {
             return;
         };
         cx.notify();
-        self.im_kern(
+        self.in_core(
             window,
             cx,
             async move {
-                kern.account_settings(konto_id)
+                core.account_settings(account_id)
                     .await
-                    .map_err(|fehler| fehler.to_string())
+                    .map_err(|error| error.to_string())
             },
-            |dies, ergebnis, window, cx| {
-                let Some(einstellungen) = dies.einstellungen.as_mut() else {
+            |this, result, window, cx| {
+                let Some(settings) = this.settings.as_mut() else {
                     return;
                 };
-                einstellungen.laedt = false;
-                match ergebnis {
-                    Ok(konto) => {
-                        // Inzwischen ein anderes Konto gewählt? Dann gehört
-                        // die Antwort nicht mehr in dieses Formular.
-                        if einstellungen.konto_id.as_deref() != Some(konto.id.as_str()) {
+                settings.loading = false;
+                match result {
+                    Ok(account) => {
+                        // Another account chosen meanwhile? Then the answer
+                        // no longer belongs in this form.
+                        if settings.account_id.as_deref() != Some(account.id.as_str()) {
                             return;
                         }
-                        einstellungen.protokoll = konto.protocol;
-                        einstellungen.verschluesselung = konto.connection.tls_mode;
-                        einstellungen.anmeldeart = konto.connection.auth_method;
-                        einstellungen.anbieter = konto.connection.provider;
-                        dies.felder.fuellen(&konto, window, cx);
+                        settings.protocol = account.protocol;
+                        settings.tls_mode = account.connection.tls_mode;
+                        settings.auth_method = account.connection.auth_method;
+                        settings.provider = account.connection.provider;
+                        this.fields.fill(&account, window, cx);
                     }
-                    Err(grund) => einstellungen.hinweis = Some(grund),
+                    Err(reason) => settings.hint = Some(reason),
                 }
             },
         );
     }
 
-    fn einstellungen_schliessen(&mut self, cx: &mut Context<Self>) {
-        self.einstellungen = None;
+    fn close_settings(&mut self, cx: &mut Context<Self>) {
+        self.settings = None;
         cx.notify();
     }
 
-    /// IMAP oder JMAP. Steht im Portfeld noch der Standardport des anderen
-    /// Protokolls, wird er mitgetauscht — einen eigenen Port lässt das
-    /// Umschalten stehen.
-    fn protokoll_waehlen(
+    /// IMAP or JMAP. If the port field still holds the standard port of the
+    /// other protocol, it is swapped too — switching leaves a custom port as
+    /// it is.
+    fn choose_protocol(
         &mut self,
-        protokoll: MailProtocol,
+        protocol: MailProtocol,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(einstellungen) = self.einstellungen.as_mut() else {
+        let Some(settings) = self.settings.as_mut() else {
             return;
         };
-        let vorher = Formular::vorgabeport(einstellungen.protokoll).to_string();
-        einstellungen.protokoll = protokoll;
-        einstellungen.pruefung = None;
-        let port = self.felder.port.read(cx).value().trim().to_owned();
-        if port.is_empty() || port == vorher {
-            let neu = Formular::vorgabeport(protokoll).to_string();
-            self.felder
+        let before = Form::default_port(settings.protocol).to_string();
+        settings.protocol = protocol;
+        settings.check = None;
+        let port = self.fields.port.read(cx).value().trim().to_owned();
+        if port.is_empty() || port == before {
+            let new = Form::default_port(protocol).to_string();
+            self.fields
                 .port
-                .update(cx, |feld, cx| feld.set_value(neu, window, cx));
+                .update(cx, |field, cx| field.set_value(new, window, cx));
         }
         cx.notify();
     }
 
-    /// TLS oder STARTTLS beim Lesen. Steht im Portfeld noch der übliche
-    /// Port der anderen Art (993 / 143), wird er mitgetauscht — einen
-    /// eigenen Port lässt die Wahl stehen.
-    fn verschluesselung_waehlen(
-        &mut self,
-        verschluesselung: TlsMode,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(einstellungen) = self.einstellungen.as_mut() else {
+    /// TLS or STARTTLS when reading. If the port field still holds the usual
+    /// port of the other kind (993 / 143), it is swapped too — the choice
+    /// leaves a custom port as it is.
+    fn choose_tls_mode(&mut self, tls_mode: TlsMode, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(settings) = self.settings.as_mut() else {
             return;
         };
-        einstellungen.verschluesselung = verschluesselung;
-        einstellungen.pruefung = None;
-        let port = self.felder.port.read(cx).value().trim().to_owned();
+        settings.tls_mode = tls_mode;
+        settings.check = None;
+        let port = self.fields.port.read(cx).value().trim().to_owned();
         if port.is_empty() || port == "993" || port == "143" {
-            let neu = match verschluesselung {
+            let new = match tls_mode {
                 TlsMode::Tls => "993",
                 TlsMode::Starttls => "143",
             };
-            self.felder
+            self.fields
                 .port
-                .update(cx, |feld, cx| feld.set_value(neu, window, cx));
+                .update(cx, |field, cx| field.set_value(new, window, cx));
         }
         cx.notify();
     }
 
-    fn einstellungen_entwurf(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> Option<(NewAccount, Option<String>)> {
-        let einstellungen = self.einstellungen.as_mut()?;
-        if einstellungen.laedt {
+    fn settings_draft(&mut self, cx: &mut Context<Self>) -> Option<(NewAccount, Option<String>)> {
+        let settings = self.settings.as_mut()?;
+        if settings.loading {
             return None;
         }
         match self
-            .felder
-            .lesen(einstellungen.protokoll, einstellungen.verschluesselung, cx)
-            .zu_entwurf(einstellungen.anmeldeart)
+            .fields
+            .read(settings.protocol, settings.tls_mode, cx)
+            .to_draft(settings.auth_method)
         {
-            Ok(mut entwurf) => {
-                entwurf.connection.provider = einstellungen.anbieter;
-                Some((entwurf, einstellungen.konto_id.clone()))
+            Ok(mut draft) => {
+                draft.connection.provider = settings.provider;
+                Some((draft, settings.account_id.clone()))
             }
-            Err(grund) => {
-                einstellungen.hinweis = Some(grund);
+            Err(reason) => {
+                settings.hint = Some(reason);
                 cx.notify();
                 None
             }
         }
     }
 
-    /// Prüft, was im Formular steht — vor dem Speichern. Bei einem
-    /// bestehenden Konto gilt ein leeres Passwortfeld als „das gespeicherte".
-    fn einstellungen_pruefen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(kern) = self.kern.clone() else {
+    /// Checks what the form holds — before saving. For an existing account
+    /// an empty password field counts as "the saved one".
+    fn check_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(core) = self.core.clone() else {
             return;
         };
-        let Some((entwurf, konto_id)) = self.einstellungen_entwurf(cx) else {
+        let Some((draft, account_id)) = self.settings_draft(cx) else {
             return;
         };
-        if let Some(einstellungen) = self.einstellungen.as_mut() {
-            einstellungen.pruefung_laeuft = true;
-            einstellungen.pruefung = None;
-            einstellungen.hinweis = None;
+        if let Some(settings) = self.settings.as_mut() {
+            settings.check_running = true;
+            settings.check = None;
+            settings.hint = None;
         }
         cx.notify();
-        self.im_kern(
+        self.in_core(
             window,
             cx,
             async move {
-                kern.check_draft(entwurf, konto_id)
+                core.check_draft(draft, account_id)
                     .await
-                    .map_err(|fehler| fehler.to_string())
+                    .map_err(|error| error.to_string())
             },
-            |dies, ergebnis, _window, _cx| {
-                let Some(einstellungen) = dies.einstellungen.as_mut() else {
+            |this, result, _window, _cx| {
+                let Some(settings) = this.settings.as_mut() else {
                     return;
                 };
-                einstellungen.pruefung_laeuft = false;
-                match ergebnis {
-                    Ok(gesundheit) => einstellungen.pruefung = Some(gesundheit),
-                    Err(grund) => einstellungen.hinweis = Some(grund),
+                settings.check_running = false;
+                match result {
+                    Ok(health) => settings.check = Some(health),
+                    Err(reason) => settings.hint = Some(reason),
                 }
             },
         );
     }
 
-    fn einstellungen_speichern(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(kern) = self.kern.clone() else {
+    fn save_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(core) = self.core.clone() else {
             return;
         };
-        let Some((entwurf, konto_id)) = self.einstellungen_entwurf(cx) else {
+        let Some((draft, account_id)) = self.settings_draft(cx) else {
             return;
         };
-        if konto_id.is_none() && entwurf.secret.is_empty() {
-            if let Some(einstellungen) = self.einstellungen.as_mut() {
-                einstellungen.hinweis = Some("Ohne Passwort geht es nicht.".to_owned());
+        if account_id.is_none() && draft.secret.is_empty() {
+            if let Some(settings) = self.settings.as_mut() {
+                settings.hint = Some("Ohne Passwort geht es nicht.".to_owned());
             }
             cx.notify();
             return;
         }
-        if let Some(einstellungen) = self.einstellungen.as_mut() {
-            einstellungen.laeuft = true;
-            einstellungen.hinweis = None;
+        if let Some(settings) = self.settings.as_mut() {
+            settings.running = true;
+            settings.hint = None;
         }
         cx.notify();
-        let signatur = self.felder.signatur.read(cx).value().to_string();
-        let signaturart = self.signaturformular.art;
-        let (signatur_dokument, signatur_bilder) = self.signaturformular.zum_speichern(cx);
-        let formatiert = self.signaturformular.formatiert;
+        let signature = self.fields.signature.read(cx).value().to_string();
+        let signature_kind = self.signature_form.kind;
+        let (signature_document, signature_images) = self.signature_form.to_save(cx);
+        let formatted = self.signature_form.formatted;
 
-        self.im_kern(
+        self.in_core(
             window,
             cx,
             async move {
-                let id = match konto_id {
-                    None => kern.create_account(entwurf).await,
-                    Some(konto_id) => {
-                        let aenderung = AccountChange {
-                            label: entwurf.label,
-                            address: entwurf.address,
-                            sender_name: entwurf.sender_name,
-                            protocol: entwurf.protocol,
-                            connection: entwurf.connection,
-                            secret: (!entwurf.secret.is_empty()).then_some(entwurf.secret),
+                let id = match account_id {
+                    None => core.create_account(draft).await,
+                    Some(account_id) => {
+                        let change = AccountChange {
+                            label: draft.label,
+                            address: draft.address,
+                            sender_name: draft.sender_name,
+                            protocol: draft.protocol,
+                            connection: draft.connection,
+                            secret: (!draft.secret.is_empty()).then_some(draft.secret),
                         };
-                        kern.edit_account(konto_id.clone(), aenderung)
+                        core.edit_account(account_id.clone(), change)
                             .await
-                            .map(|()| konto_id)
+                            .map(|()| account_id)
                     }
                 }
-                .map_err(|fehler| fehler.to_string())?;
-                kern.set_signature(id.clone(), Some(signatur))
+                .map_err(|error| error.to_string())?;
+                core.set_signature(id.clone(), Some(signature))
                     .await
-                    .map_err(|fehler| fehler.to_string())?;
-                // Die Klartext-Signatur bleibt in jedem Fall gespeichert;
-                // welche gilt, entscheidet die Art.
-                match signaturart {
-                    mail_core::SignatureKind::Html => kern
-                        .set_signature_document(id.clone(), signatur_dokument, signatur_bilder)
+                    .map_err(|error| error.to_string())?;
+                // The plain-text signature stays saved in any case; the kind
+                // decides which one applies.
+                match signature_kind {
+                    mail_core::SignatureKind::Html => core
+                        .set_signature_document(id.clone(), signature_document, signature_images)
                         .await
                         .map(drop),
-                    mail_core::SignatureKind::Text => kern
+                    mail_core::SignatureKind::Text => core
                         .set_signature_kind(id.clone(), mail_core::SignatureKind::Text)
                         .await
                         .map(drop),
                 }
-                .map_err(|fehler| fehler.to_string())?;
-                kern.set_compose_format(id.clone(), formatiert)
+                .map_err(|error| error.to_string())?;
+                core.set_compose_format(id.clone(), formatted)
                     .await
-                    .map_err(|fehler| fehler.to_string())?;
-                // Gleich prüfen und das Ergebnis merken: Sonst stünde ein
-                // eben erfolgreich geprüftes Konto als „nicht geprüft" da.
-                let gesundheit = kern
+                    .map_err(|error| error.to_string())?;
+                // Check right away and save the result: otherwise an account
+                // just checked successfully would show as "nicht geprüft".
+                let health = core
                     .check_connection(id.clone())
                     .await
-                    .map_err(|fehler| fehler.to_string())?;
-                Ok::<_, String>((id, gesundheit))
+                    .map_err(|error| error.to_string())?;
+                Ok::<_, String>((id, health))
             },
-            |dies, ergebnis, window, cx| {
-                let Some(einstellungen) = dies.einstellungen.as_mut() else {
+            |this, result, window, cx| {
+                let Some(settings) = this.settings.as_mut() else {
                     return;
                 };
-                einstellungen.laeuft = false;
-                match ergebnis {
-                    Ok((id, gesundheit)) => {
-                        einstellungen.pruefung = Some(gesundheit);
-                        let war_neu = einstellungen.konto_id.is_none();
-                        einstellungen.konto_id = Some(id.clone());
-                        einstellungen.hinweis =
-                            Some(if war_neu { "Angelegt." } else { "Gespeichert." }.to_owned());
-                        // Das Passwort liegt jetzt im Tresor und hat im Feld
-                        // nichts mehr verloren.
-                        dies.felder
-                            .passwort
-                            .update(cx, |feld, cx| feld.set_value("", window, cx));
-                        // Der Server kann ein anderer sein.
-                        dies.nebenkonten.remove(&id);
-                        dies.konten_laden(window, cx);
-                        dies.signatur_laden(id.clone(), window, cx);
-                        // Neues Konto oder das offene: Ordner neu lesen. Der
-                        // Server kann sich geändert haben.
-                        if war_neu || dies.gewaehltes_konto.as_deref() == Some(id.as_str()) {
-                            dies.gewaehltes_gespraech = None;
-                            dies.threads.clear();
-                            dies.konto_waehlen(id, window, cx);
+                settings.running = false;
+                match result {
+                    Ok((id, health)) => {
+                        settings.check = Some(health);
+                        let was_new = settings.account_id.is_none();
+                        settings.account_id = Some(id.clone());
+                        settings.hint =
+                            Some(if was_new { "Angelegt." } else { "Gespeichert." }.to_owned());
+                        // The password is now in the keyring and has no
+                        // business in the field any more.
+                        this.fields
+                            .password
+                            .update(cx, |field, cx| field.set_value("", window, cx));
+                        // The server may be a different one.
+                        this.other_accounts.remove(&id);
+                        this.load_accounts(window, cx);
+                        this.load_signature(id.clone(), window, cx);
+                        // New account or the open one: read the folders
+                        // again. The server may have changed.
+                        if was_new || this.selected_account.as_deref() == Some(id.as_str()) {
+                            this.selected_thread = None;
+                            this.threads.clear();
+                            this.choose_account(id, window, cx);
                         }
                     }
-                    Err(grund) => einstellungen.hinweis = Some(grund),
+                    Err(reason) => settings.hint = Some(reason),
                 }
             },
         );
     }
 
-    fn entfernen(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(kern) = self.kern.clone() else {
+    fn remove(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(core) = self.core.clone() else {
             return;
         };
-        self.im_kern(
+        self.in_core(
             window,
             cx,
             async move {
-                kern.remove_account(id)
+                core.remove_account(id)
                     .await
-                    .map_err(|fehler| fehler.to_string())
+                    .map_err(|error| error.to_string())
             },
-            |dies, ergebnis, window, cx| match ergebnis {
+            |this, result, window, cx| match result {
                 Ok(()) => {
-                    dies.gewaehltes_konto = None;
-                    dies.gewaehlter_ordner = None;
-                    dies.gewaehltes_gespraech = None;
-                    dies.ordner.clear();
-                    dies.threads.clear();
-                    dies.nachrichten.clear();
-                    dies.einstellungen = None;
-                    dies.hinweis = Some("Konto entfernt.".to_owned());
-                    dies.konten_laden(window, cx);
+                    this.selected_account = None;
+                    this.selected_folder = None;
+                    this.selected_thread = None;
+                    this.folder.clear();
+                    this.threads.clear();
+                    this.messages.clear();
+                    this.settings = None;
+                    this.hint = Some("Konto entfernt.".to_owned());
+                    this.load_accounts(window, cx);
                 }
-                Err(grund) => {
-                    if let Some(einstellungen) = dies.einstellungen.as_mut() {
-                        einstellungen.hinweis = Some(grund);
+                Err(reason) => {
+                    if let Some(settings) = this.settings.as_mut() {
+                        settings.hint = Some(reason);
                     }
                 }
             },
@@ -3913,106 +3853,105 @@ impl Postfach {
     }
 }
 
-impl Render for Postfach {
+impl Render for Mailbox {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.fensterbreite = f32::from(window.viewport_size().width);
-        let wurzel = self.ziehen_folgen(h_flex(), cx);
-        wurzel
-            .size_full()
-            .track_focus(&self.fokus)
-            .key_context("Postfach")
-            .on_action(
-                cx.listener(|dies, _: &SucheOeffnen, window, cx| dies.suche_oeffnen(window, cx)),
-            )
-            .on_action(cx.listener(|dies, _: &Escape, window, cx| {
-                // Zuerst schliesst Esc die Rückfrage vor einem Verweis.
-                if dies.verweis_frage.take().is_some() {
+        self.window_width = f32::from(window.viewport_size().width);
+        let root = self.follow_drag(h_flex(), cx);
+        root.size_full()
+            .track_focus(&self.focus_handle)
+            .key_context("Mailbox")
+            .on_action(cx.listener(|this, _: &OpenSearch, window, cx| this.open_search(window, cx)))
+            .on_action(cx.listener(|this, _: &Escape, window, cx| {
+                // First Esc closes the prompt before a link.
+                if this.link_question.take().is_some() {
                     cx.notify();
-                } else if !dies.ablage.auswahl.is_empty() {
-                    dies.ablage.auswahl.clear();
+                } else if !this.filing.selection.is_empty() {
+                    this.filing.selection.clear();
                     cx.notify();
-                } else if dies.suchergebnis.is_none() && dies.listenwahl.gefiltert() {
-                    dies.filtern(Default::default(), window, cx);
+                } else if this.search_result.is_none() && this.list_options.filtered() {
+                    this.filter(Default::default(), window, cx);
                 } else {
-                    dies.suche_beenden(window, cx)
+                    this.end_search(window, cx)
                 }
             }))
             .on_action(
-                cx.listener(|dies, _: &gpui_kit::base::input::Copy, window, cx| {
-                    dies.kopieren_aktion(window, cx)
+                cx.listener(|this, _: &gpui_kit::base::input::Copy, window, cx| {
+                    this.copy_action(window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &Undo, window, cx| this.undo(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &multi_select::DeleteThreads, window, cx| {
+                    this.delete_threads(window, cx)
                 }),
             )
             .on_action(
-                cx.listener(|dies, _: &Rueckgaengig, window, cx| dies.rueckgaengig(window, cx)),
+                cx.listener(|this, _: &multi_select::SelectAllThreads, _window, cx| {
+                    this.select_all_threads(cx)
+                }),
             )
-            .on_action(cx.listener(|dies, _: &multi_select::DeleteThreads, window, cx| {
-                dies.delete_threads(window, cx)
-            }))
-            .on_action(cx.listener(|dies, _: &multi_select::SelectAllThreads, _window, cx| {
-                dies.select_all_threads(cx)
-            }))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            // Die Einstellungen haben ihre eigene Navigation (#11742).
-            .when(self.einstellungen.is_none(), |zeile| {
-                zeile.child(self.spalte_konten(cx))
+            // The settings have their own navigation (#11742).
+            .when(self.settings.is_none(), |row| {
+                row.child(self.column_accounts(cx))
             })
-            .when(self.einstellungen.is_some(), |zeile| {
-                zeile.child(self.spalte_einstellungen(cx))
+            .when(self.settings.is_some(), |row| {
+                row.child(self.column_settings(cx))
             })
-            .when(self.einstellungen.is_none(), |zeile| {
-                zeile
-                    .child(self.spalte_gespraeche(cx))
-                    .child(if self.schreiben.is_some() {
-                        self.spalte_schreiben(cx).into_any_element()
-                    } else if self.gewaehltes_gespraech.is_some() {
-                        self.spalte_gespraech(window, cx).into_any_element()
+            .when(self.settings.is_none(), |row| {
+                row.child(self.column_threads(cx))
+                    .child(if self.compose.is_some() {
+                        self.column_compose(cx).into_any_element()
+                    } else if self.selected_thread.is_some() {
+                        self.column_thread(window, cx).into_any_element()
                     } else {
-                        self.spalte_leer(cx).into_any_element()
+                        self.column_empty(cx).into_any_element()
                     })
             })
     }
 }
 
-impl Postfach {
-    /// Die Seitenleiste: oben „Neue E-Mail", darunter je Konto seine
-    /// Ordner, unten die Einstellungen. Systemordner zuerst und in fester
-    /// Reihenfolge — ein Posteingang, der je nach Anbieter mal oben und mal
-    /// zwischen „Junk" und „Archiv" steht, muss man jedes Mal suchen.
-    fn spalte_konten(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let offen = self.einstellungen.is_some();
-        // Dann steht rechts kein Ordner, und keiner ist hervorgehoben.
-        let ohne_ordner = offen;
-        let mut liste = v_flex().gap_4().px_2().pb_3();
+impl Mailbox {
+    /// The sidebar: "Neue E-Mail" at the top, below it each account's
+    /// folders, the settings at the bottom. System folders first and in a
+    /// fixed order — an inbox that sits at the top with one provider and
+    /// between "Junk" and "Archiv" with another has to be searched for every
+    /// time.
+    fn column_accounts(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_open = self.settings.is_some();
+        // Then no folder is on the right, and none is highlighted.
+        let without_folders = is_open;
+        let mut list = v_flex().gap_4().px_2().pb_3();
 
-        if self.konten.is_empty() {
-            liste = liste.child(
+        if self.accounts.is_empty() {
+            list = list.child(
                 div()
                     .px_2()
-                    .child(leise("Noch kein Konto eingerichtet.", cx)),
+                    .child(quiet("Noch kein Konto eingerichtet.", cx)),
             );
         }
 
-        for (nummer, konto) in self.konten.iter().enumerate() {
-            let gewaehlt = self.gewaehltes_konto.as_deref() == Some(konto.id.as_str());
-            let id = konto.id.clone();
-            let anmelden = matches!(konto.health, Health::LoginRequired { .. });
-            let kaputt = anmelden || matches!(konto.health, Health::Broken { .. });
+        for (index, account) in self.accounts.iter().enumerate() {
+            let chosen = self.selected_account.as_deref() == Some(account.id.as_str());
+            let id = account.id.clone();
+            let log_in = matches!(account.health, Health::LoginRequired { .. });
+            let broken = log_in || matches!(account.health, Health::Broken { .. });
 
-            let aufgeklappt = self.klappen.offen(&konto.id);
-            // Sein offener Ordner ist nicht zu sehen: Dann zeigt der Kopf,
-            // in welchem Konto man ist.
-            let hier = gewaehlt && !aufgeklappt && !ohne_ordner;
-            let ungelesen = if aufgeklappt {
+            let expanded = self.sidebar_collapse.is_open(&account.id);
+            // Its open folder is not visible: then the header shows which
+            // account one is in.
+            let here = chosen && !expanded && !without_folders;
+            let unread = if expanded {
                 0
             } else {
-                self.konto_ungelesen(&konto.id)
+                self.account_unread(&account.id)
             };
-            let klappknopf = self.klappknopf(nummer, konto, cx);
+            let collapse_button = self.collapse_button(index, account, cx);
             let theme = cx.theme();
 
-            let kopf = h_flex()
-                .id(("konto", nummer))
+            let header = h_flex()
+                .id(("konto", index))
                 .h(px(26.0))
                 .pl_1()
                 .pr_2()
@@ -4020,177 +3959,179 @@ impl Postfach {
                 .items_center()
                 .rounded_md()
                 .cursor_pointer()
-                .when(hier, |kopf| kopf.bg(theme.list_active))
-                .when(!hier, |kopf| kopf.hover(|stil| stil.bg(theme.list_hover)))
-                .child(klappknopf)
+                .when(here, |header| header.bg(theme.list_active))
+                .when(!here, |header| {
+                    header.hover(|style| style.bg(theme.list_hover))
+                })
+                .child(collapse_button)
                 .child(
                     div()
                         .flex_1()
                         .truncate()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(if hier {
+                        .text_color(if here {
                             theme.foreground
                         } else {
                             theme.muted_foreground
                         })
-                        .child(konto.label.clone()),
+                        .child(account.label.clone()),
                 )
-                .when(ungelesen > 0, |kopf| {
-                    kopf.child(
+                .when(unread > 0, |header| {
+                    header.child(
                         div()
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(if hier {
+                            .text_color(if here {
                                 theme.foreground
                             } else {
-                                farbschema::zahl_ungelesen(theme)
+                                color_scheme::unread_count(theme)
                             })
-                            .child(ungelesen.to_string()),
+                            .child(unread.to_string()),
                     )
                 })
-                .when(kaputt, |kopf| {
-                    kopf.child(
+                .when(broken, |header| {
+                    header.child(
                         Icon::new(Symbol::TriangleAlert)
                             .xsmall()
                             .text_color(theme.warning),
                     )
                 })
-                .on_click(cx.listener(move |dies, _, window, cx| {
-                    if dies.einstellungen.is_some() {
-                        dies.einstellungen_oeffnen(Some(id.clone()), window, cx);
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if this.settings.is_some() {
+                        this.open_settings(Some(id.clone()), window, cx);
                     }
-                    dies.konto_klappen(&id, true, window, cx);
-                    dies.konto_waehlen(id.clone(), window, cx)
+                    this.collapse_account(&id, true, window, cx);
+                    this.choose_account(id.clone(), window, cx)
                 }));
 
-            let mut gruppe = v_flex().gap_px().child(kopf);
-            if anmelden {
-                // Das Konto steht still, bis jemand etwas tut — das gehört
-                // dorthin, wo man hinsieht, nicht nur in die Einstellungen.
-                let id = konto.id.clone();
-                gruppe = gruppe.child(
+            let mut group = v_flex().gap_px().child(header);
+            if log_in {
+                // The account stands still until someone does something —
+                // that belongs where one looks, not only in the settings.
+                let id = account.id.clone();
+                group = group.child(
                     h_flex().px_2().pb_1().child(
-                        Button::new(("neu-anmelden", nummer))
+                        Button::new(("neu-anmelden", index))
                             .outline()
                             .xsmall()
                             .label("Neu anmelden")
-                            .on_click(cx.listener(move |dies, _, window, cx| {
-                                dies.einstellungen_oeffnen(Some(id.clone()), window, cx)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.open_settings(Some(id.clone()), window, cx)
                             })),
                     ),
                 );
             }
 
-            if aufgeklappt {
-                if let Some(text) = self.ordner_ersatztext(&konto.id) {
-                    gruppe = gruppe.child(div().px_2().py_1().child(leise(text, cx)));
+            if expanded {
+                if let Some(text) = self.folder_placeholder(&account.id) {
+                    group = group.child(div().px_2().py_1().child(quiet(text, cx)));
                 }
-                let mut reihe: Vec<&FolderInfo> = self.ordner_von(&konto.id).iter().collect();
-                reihe.sort_by(|a, b| {
-                    ordner_rang(&a.role)
-                        .cmp(&ordner_rang(&b.role))
+                let mut strip: Vec<&FolderInfo> = self.folders_of(&account.id).iter().collect();
+                strip.sort_by(|a, b| {
+                    folder_rank(&a.role)
+                        .cmp(&folder_rank(&b.role))
                         .then_with(|| a.label.to_lowercase().cmp(&b.label.to_lowercase()))
                 });
                 // Under the account one small step to the right, and one
                 // more per level of subfolders (#11775, `folder_tree.rs`).
-                for (ordner, level) in folder_tree::tree(&reihe) {
-                    let ordner_offen = !ohne_ordner
-                        && self.gewaehlter_ordner.as_deref() == Some(ordner.id.as_str());
-                    // Entwürfe zählt man, gelesen oder nicht; überall sonst
-                    // zählt, was noch keiner angesehen hat.
-                    let zahl = match ordner.role {
-                        FolderRole::Drafts => ordner.total,
+                for (folder, level) in folder_tree::tree(&strip) {
+                    let folder_open = !without_folders
+                        && self.selected_folder.as_deref() == Some(folder.id.as_str());
+                    // Drafts are counted, seen or not; everywhere else what
+                    // counts is what nobody has looked at yet.
+                    let num = match folder.role {
+                        FolderRole::Drafts => folder.total,
                         FolderRole::Sent | FolderRole::Trash => 0,
-                        _ => ordner.unread,
+                        _ => folder.unread,
                     };
-                    let (konto_id, id) = (konto.id.clone(), ordner.id.clone());
-                    let zeile = self
-                        .seitenzeile(
+                    let (account_id, id) = (account.id.clone(), folder.id.clone());
+                    let row = self
+                        .page_row(
                             ElementId::from(SharedString::from(format!("ordner-{id}"))),
-                            ordner_symbol(&ordner.role),
-                            ordner_anzeigename(ordner),
-                            zahl,
-                            ordner_offen,
+                            folder_icon(&folder.role),
+                            folder_display_name(folder),
+                            num,
+                            folder_open,
                             cx,
                         )
-                        // `seitenzeile` pads 8 px on the left; the indent goes
+                        // `page_row` pads 8 px on the left; the indent goes
                         // inside the row, so hover and selection keep the full
                         // width.
                         .pl(px(8.0 + folder_tree::INDENT_STEP * (level + 1) as f32));
-                    gruppe = gruppe.child(self.ablageort(zeile, ordner, cx).on_click(cx.listener(
-                        move |dies, _, window, cx| {
-                            dies.ordner_angeklickt(konto_id.clone(), id.clone(), window, cx)
+                    group = group.child(self.filing_place(row, folder, cx).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.folder_clicked(account_id.clone(), id.clone(), window, cx)
                         },
                     )));
                 }
             }
-            liste = liste.child(gruppe);
+            list = list.child(group);
         }
 
-        let einstellungen = self
-            .seitenzeile(
+        let settings = self
+            .page_row(
                 ElementId::from("einstellungen"),
                 Symbol::Settings,
                 "Einstellungen".to_owned(),
                 0,
-                offen,
+                is_open,
                 cx,
             )
-            .on_click(cx.listener(move |dies, _, window, cx| {
-                if offen {
-                    dies.einstellungen_schliessen(cx);
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if is_open {
+                    this.close_settings(cx);
                 } else {
-                    let konto = dies.gewaehltes_konto.clone();
-                    dies.einstellungen_oeffnen(konto, window, cx);
+                    let account = this.selected_account.clone();
+                    this.open_settings(account, window, cx);
                 }
             }));
 
-        let neu = Button::new("neue-mail")
+        let new = Button::new("neue-mail")
             .primary()
             .w_full()
             .icon(Symbol::SquarePen)
             .label("Neue E-Mail")
-            .disabled(self.gewaehltes_konto.is_none())
-            .on_click(cx.listener(|dies, _, window, cx| {
-                if dies.einstellungen.is_some() {
-                    dies.einstellungen_schliessen(cx);
+            .disabled(self.selected_account.is_none())
+            .on_click(cx.listener(|this, _, window, cx| {
+                if this.settings.is_some() {
+                    this.close_settings(cx);
                 }
-                dies.schreiben_oeffnen(ComposeKind::New, None, None, window, cx)
+                this.open_compose(ComposeKind::New, None, None, window, cx)
             }));
 
         v_flex()
-            .w(px(self.breiten().leiste))
+            .w(px(self.widths().sidebar))
             .h_full()
             .flex_shrink_0()
             .bg(cx.theme().sidebar)
             .text_color(cx.theme().sidebar_foreground)
-            .child(div().p_3().child(neu))
+            .child(div().p_3().child(new))
             .child(
                 div()
                     .id("spalte-konten")
                     .flex_1()
                     .overflow_y_scroll()
-                    .child(liste),
+                    .child(list),
             )
             .child(
                 div()
                     .p_2()
                     .border_t_1()
                     .border_color(cx.theme().sidebar_border)
-                    .child(einstellungen),
+                    .child(settings),
             )
-            .child(self.trennlinie(bereiche::Rand::Leiste, cx))
+            .child(self.divider(pane_widths::Edge::Sidebar, cx))
     }
 
-    /// Eine Zeile der Seitenleiste: Symbol, Name, rechts die Zahl.
-    fn seitenzeile(
+    /// A row of the sidebar: icon, name, the count on the right.
+    fn page_row(
         &self,
         id: ElementId,
         symbol: Symbol,
         name: String,
-        zahl: u32,
-        gewaehlt: bool,
+        num: u32,
+        chosen: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let theme = cx.theme();
@@ -4203,48 +4144,46 @@ impl Postfach {
             .rounded_md()
             .cursor_pointer()
             .text_sm()
-            .when(gewaehlt, |zeile| {
-                zeile.bg(theme.list_active).text_color(theme.foreground)
+            .when(chosen, |row| {
+                row.bg(theme.list_active).text_color(theme.foreground)
             })
-            .when(!gewaehlt, |zeile| {
-                zeile.hover(|stil| stil.bg(theme.list_hover))
-            })
-            .child(Icon::new(symbol).small().text_color(if gewaehlt {
-                farbschema::akzentschrift(theme)
+            .when(!chosen, |row| row.hover(|style| style.bg(theme.list_hover)))
+            .child(Icon::new(symbol).small().text_color(if chosen {
+                color_scheme::accent_text(theme)
             } else {
                 theme.muted_foreground
             }))
             .child(div().flex_1().truncate().child(name))
-            .when(zahl > 0, |zeile| {
-                zeile.child(
+            .when(num > 0, |row| {
+                row.child(
                     div()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(if gewaehlt {
+                        .text_color(if chosen {
                             theme.foreground
                         } else {
-                            farbschema::zahl_ungelesen(theme)
+                            color_scheme::unread_count(theme)
                         })
-                        .child(zahl.to_string()),
+                        .child(num.to_string()),
                 )
             })
     }
 
-    /// Die Gesprächsliste. Hier entscheidet sich, ob die App schnell ist: Ein
-    /// Ordner mit 40.000 Nachrichten darf keine 40.000 Zeilen bauen, sondern
-    /// nur die sichtbaren. `uniform_list` tut genau das — alle Zeilen sind
-    /// gleich hoch, also rechnet die Liste aus der Bildlaufposition aus,
-    /// welche zu bauen sind.
-    fn spalte_gespraeche(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let ordner = self
-            .gewaehlter_ordner
+    /// The conversation list. This is where it is decided whether the app is
+    /// fast: a folder with 40,000 messages must not build 40,000 rows, only
+    /// the visible ones. `uniform_list` does exactly that — all rows are the
+    /// same height, so the list works out from the scroll position which
+    /// ones to build.
+    fn column_threads(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let folder = self
+            .selected_folder
             .as_deref()
-            .and_then(|id| self.ordner.iter().find(|ordner| ordner.id == id));
-        let titel = ordner.map(ordner_anzeigename).unwrap_or_default();
-        let ungelesen = ordner.map(|ordner| ordner.unread).unwrap_or(0);
+            .and_then(|id| self.folder.iter().find(|folder| folder.id == id));
+        let title = folder.map(folder_display_name).unwrap_or_default();
+        let unread = folder.map(|folder| folder.unread).unwrap_or(0);
 
-        let kopf = h_flex()
-            .h(px(KOPFHOEHE))
+        let header = h_flex()
+            .h(px(HEADER_HEIGHT))
             .flex_shrink_0()
             .px_4()
             .gap_2()
@@ -4257,36 +4196,36 @@ impl Postfach {
                     .truncate()
                     .text_base()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(titel),
+                    .child(title),
             )
-            .when(ungelesen > 0, |kopf| {
-                kopf.child(
-                    leise(format!("{ungelesen} ungelesen"), cx)
-                        .text_color(farbschema::zahl_ungelesen(cx.theme())),
+            .when(unread > 0, |header| {
+                header.child(
+                    quiet(format!("{unread} ungelesen"), cx)
+                        .text_color(color_scheme::unread_count(cx.theme())),
                 )
             })
-            .children(self.listenmenue(cx));
+            .children(self.list_menu(cx));
 
-        let suchzeile = div()
+        let search_row = div()
             .flex_shrink_0()
             .px_3()
             .py_2()
             .border_b_1()
             .border_color(cx.theme().border)
             .child(
-                Input::new(&self.suchfeld)
+                Input::new(&self.search_field)
                     .small()
                     .prefix(Icon::new(Symbol::Search).xsmall())
                     .cleanable(true),
             );
 
-        if let Some(ergebnis) = &self.suchergebnis {
-            let anzahl = ergebnis.hits.len();
-            let liste = if anzahl == 0 {
+        if let Some(result) = &self.search_result {
+            let count = result.hits.len();
+            let list = if count == 0 {
                 div()
                     .p_4()
-                    .child(leise(
-                        if ergebnis.local_only {
+                    .child(quiet(
+                        if result.local_only {
                             "Keine Treffer in den Mails, die hier liegen."
                         } else {
                             "Keine Treffer, auch nicht auf dem Server."
@@ -4297,19 +4236,19 @@ impl Postfach {
             } else {
                 uniform_list(
                     "suchtreffer",
-                    anzahl,
-                    cx.processor(|dies, bereich: Range<usize>, _window, cx| {
-                        bereich
-                            .map(|stelle| dies.trefferzeile(stelle, cx))
+                    count,
+                    cx.processor(|this, range: Range<usize>, _window, cx| {
+                        range
+                            .map(|position| this.hit_row(position, cx))
                             .collect::<Vec<_>>()
                     }),
                 )
-                .track_scroll(&self.treffer_bildlauf)
+                .track_scroll(&self.hits_scroll)
                 .flex_1()
                 .into_any_element()
             };
-            let kopf = h_flex()
-                .h(px(KOPFHOEHE))
+            let header = h_flex()
+                .h(px(HEADER_HEIGHT))
                 .flex_shrink_0()
                 .px_4()
                 .gap_2()
@@ -4324,85 +4263,85 @@ impl Postfach {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child("Suche"),
                 )
-                .child(leise(
-                    match anzahl as u32 {
+                .child(quiet(
+                    match count as u32 {
                         0 => "keine Treffer".to_owned(),
                         1 => "1 Treffer".to_owned(),
-                        SUCHTREFFER => format!("die neuesten {SUCHTREFFER}"),
+                        SEARCH_HITS => format!("die neuesten {SEARCH_HITS}"),
                         n => format!("{n} Treffer"),
                     },
                     cx,
                 ));
             return v_flex()
-                .w(px(self.breiten().liste))
+                .w(px(self.widths().list))
                 .h_full()
                 .flex_shrink_0()
                 .bg(cx.theme().sidebar.blend(cx.theme().background.opacity(0.5)))
-                .child(kopf)
-                .child(suchzeile)
-                .child(liste)
-                .child(self.serversuche_leiste(cx))
-                .child(self.trennlinie(bereiche::Rand::Liste, cx));
+                .child(header)
+                .child(search_row)
+                .child(list)
+                .child(self.server_search_bar(cx))
+                .child(self.divider(pane_widths::Edge::List, cx));
         }
 
-        let leer = if self.gewaehlter_ordner.is_none() {
+        let empty = if self.selected_folder.is_none() {
             Some("Kein Ordner gewählt.".to_owned())
-        } else if self.laedt {
+        } else if self.loading {
             Some("lädt…".to_owned())
-        } else if self.listenlaenge() == 0 {
-            Some(listenwahl::leer_hinweis(
-                self.listenwahl.filter,
-                &ordner.map(ordner_anzeigename).unwrap_or_default(),
+        } else if self.list_length() == 0 {
+            Some(list_options::empty_hint(
+                self.list_options.filter,
+                &folder.map(folder_display_name).unwrap_or_default(),
             ))
         } else {
             None
         };
 
-        let liste = match leer {
-            Some(text) => div().p_4().child(leise(text, cx)).into_any_element(),
+        let list = match empty {
+            Some(text) => div().p_4().child(quiet(text, cx)).into_any_element(),
             None => uniform_list(
                 "gespraeche",
-                self.listenlaenge(),
-                cx.processor(|dies, bereich: Range<usize>, window, cx| {
-                    dies.ende_in_sicht(bereich.end, window, cx);
-                    bereich
-                        .map(|stelle| match dies.threads.get(stelle) {
-                            Some(_) => dies.gespraechszeile(stelle, cx),
-                            None => dies.endzeile(px(ZEILENHOEHE), cx).into_any_element(),
+                self.list_length(),
+                cx.processor(|this, range: Range<usize>, window, cx| {
+                    this.end_in_sight(range.end, window, cx);
+                    range
+                        .map(|position| match this.threads.get(position) {
+                            Some(_) => this.thread_row(position, cx),
+                            None => this.end_row(px(LINE_HEIGHT), cx).into_any_element(),
                         })
                         .collect::<Vec<_>>()
                 }),
             )
-            .track_scroll(&self.liste_bildlauf)
+            .track_scroll(&self.list_scroll)
             .flex_1()
             .into_any_element(),
         };
 
-        // Ungezogen wächst die Liste mit dem Fenster, in Grenzen
-        // (`bereiche.rs`); gezogen hat sie die Breite, die man ihr gab.
+        // Never dragged, the list grows with the window, within limits
+        // (`pane_widths.rs`); once dragged it has the width it was given.
         v_flex()
-            .w(px(self.breiten().liste))
+            .w(px(self.widths().list))
             .h_full()
             .flex_shrink_0()
             .bg(cx.theme().sidebar.blend(cx.theme().background.opacity(0.5)))
-            // Bei einer Auswahl tritt ihre Leiste an die Stelle des Kopfs —
-            // gleich hoch, damit keine Zeile unter dem Zeiger wegrutscht.
+            // With a selection, its bar takes the place of the header — the
+            // same height, so that no row slides away under the pointer.
             .child(match self.selection_bar(cx) {
-                Some(auswahl) => auswahl,
-                None => kopf.into_any_element(),
+                Some(selection) => selection,
+                None => header.into_any_element(),
             })
-            .child(suchzeile)
-            .children(self.filterleiste(cx))
-            .children(self.kalender_zeile(cx))
-            .child(liste)
-            .children(self.rueckgaengig_leiste(cx))
-            .child(self.trennlinie(bereiche::Rand::Liste, cx))
+            .child(search_row)
+            .children(self.filter_bar(cx))
+            .children(self.calendar_row(cx))
+            .child(list)
+            .children(self.undo_bar(cx))
+            .child(self.divider(pane_widths::Edge::List, cx))
     }
 
-    /// Unter den Treffern: der Knopf für die Suche beim Server, solange nur
-    /// hier gesucht ist; danach, was sie ergeben hat.
-    fn serversuche_leiste(&self, cx: &mut Context<Self>) -> AnyElement {
-        let leiste = h_flex()
+    /// Below the hits: the button for the search on the server, as long as
+    /// only the local store was searched; afterwards, what it found.
+    fn server_search_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let sidebar = h_flex()
             .flex_shrink_0()
             .px_4()
             .py_2()
@@ -4410,92 +4349,89 @@ impl Postfach {
             .items_center()
             .border_t_1()
             .border_color(cx.theme().border);
-        let Some(ergebnis) = &self.suchergebnis else {
-            return leiste.into_any_element();
+        let Some(result) = &self.search_result else {
+            return sidebar.into_any_element();
         };
-        if self.serversuche.as_deref() == Some(ergebnis.query.as_str()) {
-            return leiste
-                .child(leise("Suche auf dem Server …", cx))
+        if self.server_search.as_deref() == Some(result.query.as_str()) {
+            return sidebar
+                .child(quiet("Suche auf dem Server …", cx))
                 .into_any_element();
         }
-        if ergebnis.local_only {
-            return leiste
+        if result.local_only {
+            return sidebar
                 .child(
                     Button::new("auf-dem-server-suchen")
                         .outline()
                         .xsmall()
                         .icon(Icon::new(Symbol::Search))
                         .label("Auch auf dem Server suchen")
-                        .on_click(cx.listener(|dies, _, window, cx| {
-                            dies.auf_dem_server_suchen(window, cx)
-                        })),
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.search_on_server(window, cx)),
+                        ),
                 )
-                .child(leise("oder Enter", cx))
+                .child(quiet("oder Enter", cx))
                 .into_any_element();
         }
-        let text = if ergebnis.not_searched_folders.is_empty() {
+        let text = if result.not_searched_folders.is_empty() {
             "Auch auf dem Server gesucht.".to_owned()
         } else {
-            let namen: Vec<String> = ergebnis
+            let names: Vec<String> = result
                 .not_searched_folders
                 .iter()
                 .map(|id| {
-                    self.ordner
+                    self.folder
                         .iter()
-                        .find(|ordner| &ordner.id == id)
-                        .map(ordner_anzeigename)
+                        .find(|folder| &folder.id == id)
+                        .map(folder_display_name)
                         .unwrap_or_else(|| {
                             id.split_once('/')
-                                .map_or(id.as_str(), |(_, pfad)| pfad)
+                                .map_or(id.as_str(), |(_, path)| path)
                                 .to_owned()
                         })
                 })
                 .collect();
             format!(
                 "Auch auf dem Server gesucht — nicht in {}.",
-                namen.join(", ")
+                names.join(", ")
             )
         };
-        leiste.child(leise(text, cx)).into_any_element()
+        sidebar.child(quiet(text, cx)).into_any_element()
     }
 
-    /// Eine Zeile der Suchtreffer: Betreff mit hervorgehobenen Wörtern, der
-    /// Ordner, in dem das Gespräch liegt, und ein Ausschnitt um den ersten
-    /// Treffer im Text.
-    fn trefferzeile(&self, stelle: usize, cx: &mut Context<Self>) -> AnyElement {
-        let Some(treffer) = self
-            .suchergebnis
+    /// A row of the search hits: subject with highlighted words, the folder
+    /// the conversation is in, and a snippet around the first hit in the
+    /// text.
+    fn hit_row(&self, position: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(hits) = self
+            .search_result
             .as_ref()
-            .and_then(|ergebnis| ergebnis.hits.get(stelle))
+            .and_then(|result| result.hits.get(position))
         else {
-            return div().id(("suchtreffer", stelle)).into_any_element();
+            return div().id(("suchtreffer", position)).into_any_element();
         };
-        let thread = &treffer.row;
-        let offen = self.gewaehltes_gespraech.as_deref() == Some(thread.thread_id.as_str())
-            && self.gespraech_ordner.as_deref() == Some(treffer.folder_id.as_str());
-        let (ordner_id, thread_id) = (treffer.folder_id.clone(), thread.thread_id.clone());
-        let ordnername = self
-            .ordner
+        let thread = &hits.row;
+        let is_open = self.selected_thread.as_deref() == Some(thread.thread_id.as_str())
+            && self.thread_folder.as_deref() == Some(hits.folder_id.as_str());
+        let (folder_id, thread_id) = (hits.folder_id.clone(), thread.thread_id.clone());
+        let folder_name = self
+            .folder
             .iter()
-            .find(|ordner| ordner.id == treffer.folder_id)
-            .map(ordner_anzeigename)
-            .unwrap_or_else(|| treffer.folder_path.clone());
+            .find(|folder| folder.id == hits.folder_id)
+            .map(folder_display_name)
+            .unwrap_or_else(|| hits.folder_path.clone());
         let theme = cx.theme();
-        let hervorhebung = HighlightStyle {
+        let highlight = HighlightStyle {
             font_weight: Some(FontWeight::BOLD),
-            color: farbschema::trefferschrift(theme),
+            color: color_scheme::hit_font(theme),
             background_color: Some(theme.warning.opacity(0.28)),
             ..Default::default()
         };
 
-        let punkt = div()
-            .w(px(8.0))
-            .flex_shrink_0()
-            .when(thread.unread, |punkt| {
-                punkt.h(px(8.0)).rounded_full().bg(theme.list_active_border)
-            });
+        let dot = div().w(px(8.0)).flex_shrink_0().when(thread.unread, |dot| {
+            dot.h(px(8.0)).rounded_full().bg(theme.list_active_border)
+        });
 
-        let ausschnitt = if treffer.snippet.is_empty() {
+        let excerpt = if hits.snippet.is_empty() {
             div()
                 .truncate()
                 .child(thread.participants.join(", "))
@@ -4503,12 +4439,12 @@ impl Postfach {
         } else {
             div()
                 .truncate()
-                .child(hervorgehoben(&treffer.snippet, hervorhebung))
+                .child(highlighted(&hits.snippet, highlight))
                 .into_any_element()
         };
 
         h_flex()
-            .id(("suchtreffer", stelle))
+            .id(("suchtreffer", position))
             .w_full()
             .h(px(78.0))
             .pl_2()
@@ -4518,13 +4454,13 @@ impl Postfach {
             .overflow_hidden()
             .border_b_1()
             .border_color(theme.border.opacity(0.5))
-            .when(offen, |zeile| zeile.bg(theme.list_active))
-            .when(!offen, |zeile| {
-                zeile.hover(|stil| stil.bg(theme.list_hover))
+            .when(is_open, |row| row.bg(theme.list_active))
+            .when(!is_open, |row| {
+                row.hover(|style| style.bg(theme.list_hover))
             })
             .cursor_pointer()
-            .child(punkt)
-            .child(absenderbild::absenderkreis(
+            .child(dot)
+            .child(sender_avatar::sender_circle(
                 thread.sender_avatar.as_ref(),
                 theme,
             ))
@@ -4543,14 +4479,14 @@ impl Postfach {
                                     .truncate()
                                     .text_sm()
                                     .when(thread.unread, |text| text.font_weight(FontWeight::BOLD))
-                                    .child(hervorgehoben(&treffer.subject, hervorhebung)),
+                                    .child(highlighted(&hits.subject, highlight)),
                             )
                             .child(
                                 div()
                                     .flex_shrink_0()
                                     .text_xs()
                                     .text_color(theme.muted_foreground)
-                                    .child(zeitpunkt(thread.last_message_at)),
+                                    .child(timestamp(thread.last_message_at)),
                             ),
                     )
                     .child(
@@ -4567,7 +4503,7 @@ impl Postfach {
                                     .rounded_md()
                                     .bg(theme.secondary)
                                     .child(Icon::new(Symbol::Folder).xsmall())
-                                    .child(ordnername),
+                                    .child(folder_name),
                             )
                             .child(
                                 div()
@@ -4575,8 +4511,8 @@ impl Postfach {
                                     .truncate()
                                     .child(thread.participants.join(", ")),
                             )
-                            .when(thread.count > 1, |zeile| {
-                                zeile.child(anzahlkaestchen(thread.count, theme))
+                            .when(thread.count > 1, |row| {
+                                row.child(count_badge(thread.count, theme))
                             })
                             .child(div().flex_1()),
                     )
@@ -4585,49 +4521,45 @@ impl Postfach {
                             .text_xs()
                             .text_color(theme.muted_foreground)
                             .min_w_0()
-                            .child(ausschnitt),
+                            .child(excerpt),
                     ),
             )
             .on_click({
-                let (ordner_id, thread_id) = (ordner_id.clone(), thread_id.clone());
-                cx.listener(move |dies, _, window, cx| {
-                    dies.gespraech_oeffnen(ordner_id.clone(), thread_id.clone(), window, cx)
+                let (folder_id, thread_id) = (folder_id.clone(), thread_id.clone());
+                cx.listener(move |this, _, window, cx| {
+                    this.open_thread(folder_id.clone(), thread_id.clone(), window, cx)
                 })
             })
-            // Ein Treffer ist immer genau ein Gespräch: Die Auswahl gilt nur
-            // in der Liste.
-            .context_menu(Self::kontextmenue(
+            // A hit is always exactly one conversation: the selection only
+            // applies in the list.
+            .context_menu(Self::build_context_menu(
                 cx.entity().downgrade(),
-                rechtsklick::Ziel::einzeln(ordner_id, thread_id),
+                context_menu::Target::single(folder_id, thread_id),
             ))
             .into_any_element()
     }
 
-    fn gespraechszeile(&self, stelle: usize, cx: &mut Context<Self>) -> AnyElement {
-        let thread = &self.threads[stelle];
-        let offen = self.gewaehltes_gespraech.as_deref() == Some(thread.thread_id.as_str())
-            || self.zeile_ist_maske(&thread.thread_id);
-        let ausgewaehlt = self.ist_ausgewaehlt(&thread.thread_id);
-        let gezogen = self.gezogen_fuer(stelle);
+    fn thread_row(&self, position: usize, cx: &mut Context<Self>) -> AnyElement {
+        let thread = &self.threads[position];
+        let is_open = self.selected_thread.as_deref() == Some(thread.thread_id.as_str())
+            || self.row_is_form(&thread.thread_id);
+        let selected = self.is_selected(&thread.thread_id);
+        let dragged = self.dragged_for(position);
         // Selected: a checkmark in place of the sender circle (#11780).
-        let kreis = self.sender_or_check(stelle, thread.sender_avatar.as_ref(), ausgewaehlt, cx);
+        let circle = self.sender_or_check(position, thread.sender_avatar.as_ref(), selected, cx);
         let theme = cx.theme();
 
-        // Ungelesen zeigt ein Punkt in eigener Spalte, nicht nur Fettdruck:
-        // Fettdruck allein ist für manche Leute kein Unterschied. Die Spalte
-        // bleibt auch ohne Punkt frei, damit die Betreffs untereinander
-        // anfangen.
-        let punkt = div()
-            .w(px(8.0))
-            .flex_shrink_0()
-            .when(thread.unread, |punkt| {
-                punkt.h(px(8.0)).rounded_full().bg(theme.list_active_border)
-            });
+        // Unread is shown by a dot in a column of its own, not only by bold:
+        // bold alone is no difference for some people. The column stays free
+        // even without a dot, so that the subjects start below each other.
+        let dot = div().w(px(8.0)).flex_shrink_0().when(thread.unread, |dot| {
+            dot.h(px(8.0)).rounded_full().bg(theme.list_active_border)
+        });
 
-        let zeile = h_flex()
-            .id(("gespraech", stelle))
+        let row = h_flex()
+            .id(("gespraech", position))
             .w_full()
-            .h(px(ZEILENHOEHE))
+            .h(px(LINE_HEIGHT))
             .pl_2()
             .pr_4()
             .gap_2()
@@ -4637,13 +4569,13 @@ impl Postfach {
             .border_color(theme.border.opacity(0.5))
             // Selected rows show a checkmark (#11780); the old left border
             // shifted the text and coloured the row lines.
-            .when(offen || ausgewaehlt, |zeile| zeile.bg(theme.list_active))
-            .when(!offen && !ausgewaehlt, |zeile| {
-                zeile.hover(|stil| stil.bg(theme.list_hover))
+            .when(is_open || selected, |row| row.bg(theme.list_active))
+            .when(!is_open && !selected, |row| {
+                row.hover(|style| style.bg(theme.list_hover))
             })
             .cursor_pointer()
-            .child(punkt)
-            .child(kreis)
+            .child(dot)
+            .child(circle)
             .child(
                 v_flex()
                     .flex_1()
@@ -4662,23 +4594,23 @@ impl Postfach {
                                     .child(thread.subject.clone()),
                             )
                             .child(match thread.snoozed_until {
-                                // Was schläft, zeigt, wann es wiederkommt.
-                                Some(bis) => h_flex()
+                                // What is snoozed shows when it comes back.
+                                Some(until) => h_flex()
                                     .flex_shrink_0()
                                     .gap_1()
                                     .text_xs()
                                     .text_color(theme.warning)
                                     .child(Icon::new(Symbol::AlarmClock).xsmall())
-                                    .child(format!("bis {}", zeitpunkt(bis))),
+                                    .child(format!("bis {}", timestamp(until))),
                                 None => h_flex()
                                     .flex_shrink_0()
                                     .text_xs()
                                     .text_color(if thread.unread {
-                                        farbschema::akzentschrift(theme)
+                                        color_scheme::accent_text(theme)
                                     } else {
                                         theme.muted_foreground
                                     })
-                                    .child(zeitpunkt(thread.last_message_at)),
+                                    .child(timestamp(thread.last_message_at)),
                             }),
                     )
                     .child(
@@ -4693,15 +4625,15 @@ impl Postfach {
                                     .truncate()
                                     .child(thread.participants.join(", ")),
                             )
-                            .when(thread.count > 1, |zeile| {
-                                zeile.child(anzahlkaestchen(thread.count, theme))
+                            .when(thread.count > 1, |row| {
+                                row.child(count_badge(thread.count, theme))
                             })
                             .child(div().flex_1())
-                            .when(thread.has_attachment, |zeile| {
-                                zeile.child(Icon::new(Symbol::Paperclip).xsmall())
+                            .when(thread.has_attachment, |row| {
+                                row.child(Icon::new(Symbol::Paperclip).xsmall())
                             })
-                            .when(thread.flagged, |zeile| {
-                                zeile.child(
+                            .when(thread.flagged, |row| {
+                                row.child(
                                     Icon::new(Symbol::StarFill)
                                         .xsmall()
                                         .text_color(theme.warning),
@@ -4709,84 +4641,83 @@ impl Postfach {
                             }),
                     ),
             )
-            .when_some(gezogen, |zeile, gezogen| {
-                zeile.on_drag(gezogen, |gezogen, griff, _, cx| {
-                    cx.new(|_| ziehen::Ziehbild::von(gezogen, griff))
+            .when_some(dragged, |row, dragged| {
+                row.on_drag(dragged, |dragged, handle, _, cx| {
+                    cx.new(|_| drag::DragImage::for_drag(dragged, handle))
                 })
             })
-            .on_click(cx.listener(move |dies, ereignis: &ClickEvent, window, cx| {
-                dies.zeile_geklickt(stelle, ereignis, window, cx)
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                this.row_clicked(position, event, window, cx)
             }));
-        // Rechtsklick: Aktionen für diese Zeile (oder die Auswahl, zu der
-        // sie gehört), nicht für das offene Gespräch.
-        match self.ziel_zeile(stelle) {
-            Some(ziel) => zeile
-                .context_menu(Self::kontextmenue(cx.entity().downgrade(), ziel))
+        // Right-click: actions for this row (or the selection it belongs
+        // to), not for the open conversation.
+        match self.target_row(position) {
+            Some(target) => row
+                .context_menu(Self::build_context_menu(cx.entity().downgrade(), target))
                 .into_any_element(),
-            None => zeile.into_any_element(),
+            None => row.into_any_element(),
         }
     }
 
-    /// Die geöffnete Post: oben die Werkzeugleiste, darunter der Betreff
-    /// und die Nachrichten, älteste zuerst — ein Verlauf liest sich von oben
-    /// nach unten.
+    /// The opened mail: the toolbar at the top, below it the subject and
+    /// the messages, oldest first — a timeline reads from top to bottom.
     ///
-    /// Die Spalte füllt, was neben der Liste frei ist, und wächst mit dem
-    /// Fenster — so wie in Outlook oder Thunderbird. Eine feste Höchstbreite
-    /// liess sie auf einem breiten Schirm schmal stehen, während daneben
-    /// Platz lag (Bastian, 14.12.2026).
-    fn spalte_gespraech(&self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The column fills what is free next to the list and grows with the
+    /// window — as in Outlook or Thunderbird. A fixed maximum width left it
+    /// narrow on a wide screen while there was room next to it (Bastian,
+    /// 14.12.2026).
+    fn column_thread(&self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // With the open one in a selection, the toolbar acts on all of them
         // (#11780) and shows their state.
-        let (ist_markiert, ist_ungelesen) = match self.toolbar_target() {
-            Some(ziel) if ziel.thread_ids.len() > 1 => {
-                let stand = self.menuestand(&ziel);
-                (stand.markiert, stand.ungelesen)
+        let (is_flagged, is_unread) = match self.toolbar_target() {
+            Some(target) if target.thread_ids.len() > 1 => {
+                let state = self.menu_state(&target);
+                (state.flagged, state.unread)
             }
             _ => (
-                self.aktuelle_zeile().is_some_and(|zeile| zeile.flagged),
-                self.aktuelle_zeile().is_some_and(|zeile| zeile.unread),
+                self.current_line().is_some_and(|row| row.flagged),
+                self.current_line().is_some_and(|row| row.unread),
             ),
         };
-        let betreff = self.gespraechsbetreff().unwrap_or_default().to_owned();
+        let subject = self.thread_subject().unwrap_or_default().to_owned();
 
-        // Antworten in der Leiste meint die letzte aufgeklappte Nachricht —
-        // wer auf eine andere antworten will, nimmt die Knöpfe an ihr. Nicht
-        // einfach die letzte: Die kann gerade erst gekommen sein, und dann
-        // ginge die Antwort an jemanden, dessen Mail niemand gelesen hat.
-        let letzte = antwortziel(&self.nachrichten, &self.aufgeklappt);
-        let letzte_id = letzte.map(|nachricht| nachricht.id.clone());
-        let mehrere = letzte.is_some_and(|nachricht| nachricht.to.len() + nachricht.cc.len() > 1);
-        let antwort = |name: &'static str,
-                       symbol: Symbol,
-                       hinweis: &'static str,
-                       art: ComposeKind,
-                       cx: &mut Context<Self>| {
-            let id = letzte.map(|nachricht| nachricht.id.clone());
-            werkzeug(name, symbol, hinweis)
+        // Reply in the bar means the last expanded message — whoever wants
+        // to reply to another one uses the buttons on it. Not simply the
+        // last one: it may have only just arrived, and then the reply would
+        // go to someone whose mail nobody has read.
+        let last = reply_target(&self.messages, &self.expanded);
+        let last_id = last.map(|message| message.id.clone());
+        let several = last.is_some_and(|message| message.to.len() + message.cc.len() > 1);
+        let reply = |name: &'static str,
+                     symbol: Symbol,
+                     hint: &'static str,
+                     kind: ComposeKind,
+                     cx: &mut Context<Self>| {
+            let id = last.map(|message| message.id.clone());
+            tool(name, symbol, hint)
                 .disabled(id.is_none())
-                .on_click(cx.listener(move |dies, _, window, cx| {
-                    dies.schreiben_oeffnen(art, id.clone(), None, window, cx)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_compose(kind, id.clone(), None, window, cx)
                 }))
         };
 
-        let leiste = h_flex()
-            .h(px(KOPFHOEHE))
+        let sidebar = h_flex()
+            .h(px(HEADER_HEIGHT))
             .flex_shrink_0()
             .px_3()
             .gap_1()
             .items_center()
             .border_b_1()
             .border_color(cx.theme().border)
-            .child(antwort(
+            .child(reply(
                 "antworten",
                 Symbol::Reply,
                 "Antworten",
                 ComposeKind::Reply,
                 cx,
             ))
-            .when(mehrere, |leiste| {
-                leiste.child(antwort(
+            .when(several, |sidebar| {
+                sidebar.child(reply(
                     "allen",
                     Symbol::ReplyAll,
                     "Allen antworten",
@@ -4794,51 +4725,51 @@ impl Postfach {
                     cx,
                 ))
             })
-            .child(antwort(
+            .child(reply(
                 "weiterleiten",
                 Symbol::Forward,
                 "Weiterleiten",
                 ComposeKind::Forward,
                 cx,
             ))
-            .child(trennstrich(cx))
+            .child(separator_line(cx))
             .child(
-                werkzeug("archivieren", Symbol::Archive, "Archivieren").on_click(cx.listener(
-                    |dies, _, window, cx| {
-                        if let Some(ziel) = dies.toolbar_target() {
-                            dies.wegraeumen(FolderRole::Archive, ziel, window, cx)
+                tool("archivieren", Symbol::Archive, "Archivieren").on_click(cx.listener(
+                    |this, _, window, cx| {
+                        if let Some(target) = this.toolbar_target() {
+                            this.clear_away(FolderRole::Archive, target, window, cx)
                         }
                     },
                 )),
             )
             .child(
-                werkzeug("papierkorb", Symbol::Trash, "In den Papierkorb").on_click(cx.listener(
-                    |dies, _, window, cx| {
-                        if let Some(ziel) = dies.toolbar_target() {
-                            dies.wegraeumen(FolderRole::Trash, ziel, window, cx)
+                tool("papierkorb", Symbol::Trash, "In den Papierkorb").on_click(cx.listener(
+                    |this, _, window, cx| {
+                        if let Some(target) = this.toolbar_target() {
+                            this.clear_away(FolderRole::Trash, target, window, cx)
                         }
                     },
                 )),
             )
-            .child(self.schlummer_knopf("schlummern", false, cx))
-            .child(trennstrich(cx))
+            .child(self.snooze_button("schlummern", false, cx))
+            .child(separator_line(cx))
             .child(
-                werkzeug(
+                tool(
                     "gelesen",
-                    if ist_ungelesen {
+                    if is_unread {
                         Symbol::MailOpen
                     } else {
                         Symbol::Mail
                     },
-                    if ist_ungelesen {
+                    if is_unread {
                         "Als gelesen markieren"
                     } else {
                         "Als ungelesen markieren"
                     },
                 )
-                .on_click(cx.listener(move |dies, _, window, cx| {
-                    if let Some(ziel) = dies.toolbar_target() {
-                        dies.gelesen_setzen(ist_ungelesen, ziel, window, cx)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(target) = this.toolbar_target() {
+                        this.set_seen(is_unread, target, window, cx)
                     }
                 })),
             )
@@ -4846,69 +4777,69 @@ impl Postfach {
                 Button::new("markieren")
                     .ghost()
                     .small()
-                    .when(ist_markiert, |knopf| {
-                        knopf.icon(Icon::new(Symbol::StarFill).text_color(cx.theme().warning))
+                    .when(is_flagged, |button| {
+                        button.icon(Icon::new(Symbol::StarFill).text_color(cx.theme().warning))
                     })
-                    .when(!ist_markiert, |knopf| knopf.icon(Symbol::Star))
-                    .tooltip(if ist_markiert {
+                    .when(!is_flagged, |button| button.icon(Symbol::Star))
+                    .tooltip(if is_flagged {
                         "Markierung entfernen"
                     } else {
                         "Markieren"
                     })
-                    .on_click(cx.listener(move |dies, _, window, cx| {
-                        if let Some(ziel) = dies.toolbar_target() {
-                            dies.markieren(!ist_markiert, ziel, window, cx)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Some(target) = this.toolbar_target() {
+                            this.text_selection(!is_flagged, target, window, cx)
                         }
                     })),
             )
-            .children(self.zusammenfassen_knopf(cx))
+            .children(self.summarize_button(cx))
             .child(div().flex_1())
             .child(
-                werkzeug("schliessen", Symbol::X, "Schließen")
-                    .on_click(cx.listener(|dies, _, _window, cx| dies.zurueck(cx))),
+                tool("schliessen", Symbol::X, "Schließen")
+                    .on_click(cx.listener(|this, _, _window, cx| this.back(cx))),
             );
 
-        // Kein Innenabstand an der Spalte: Die Originalansicht einer Mail
-        // reicht bis an die Kanten (wie in Outlook und Thunderbird). Den
-        // Abstand tragen Betreff, Köpfe und Texte selbst.
+        // No padding on the column: the original view of a mail reaches to
+        // the edges (as in Outlook and Thunderbird). Subject, headers and
+        // texts carry the spacing themselves.
         // The message shown at the bottom: the newest, or with the newest
         // on top the oldest (#11775).
-        let unten_gezeigt = match self.time_order {
-            verlauf::TimeOrder::OldestFirst => self.nachrichten.last(),
-            verlauf::TimeOrder::NewestFirst => self.nachrichten.first(),
+        let shown_below = match self.time_order {
+            timeline::TimeOrder::OldestFirst => self.messages.last(),
+            timeline::TimeOrder::NewestFirst => self.messages.first(),
         };
-        let endet_im_original = self.originalansicht
-            && unten_gezeigt.is_some_and(|letzte| {
-                self.aufgeklappt.contains(&letzte.id)
-                    && matches!(letzte.body, mail_core::Body::Html { .. })
+        let ends_in_original = self.original_view
+            && shown_below.is_some_and(|last| {
+                self.expanded.contains(&last.id)
+                    && matches!(last.body, mail_core::Body::Html { .. })
             });
-        // Die Glieder sind unmittelbare Kinder der rollenden Spalte, damit
-        // `verlauf_rolle` zu einem von ihnen rollen kann. Kind 0 ist der
-        // Betreff, darunter eine Zusammenfassung (`assistent.rs`) — über der
-        // Linie, nicht als Glied auf ihr.
-        let mut inhalt: Vec<AnyElement> = vec![
+        // The items are direct children of the scrolling column, so that
+        // `timeline_scroll` can scroll to one of them. Child 0 is the
+        // subject, below it a summary (`assistant.rs`) — above the line, not
+        // as an item on it.
+        let mut content: Vec<AnyElement> = vec![
             div()
                 .px_8()
                 .pb_4()
                 .text_xl()
                 .font_weight(FontWeight::SEMIBOLD)
                 .whitespace_normal()
-                .child(betreff)
-                .children(self.zusammenfassung_karte(cx))
+                .child(subject)
+                .children(self.summary_card(cx))
                 .into_any_element(),
         ];
 
-        if self.nachrichten.is_empty() {
-            inhalt.push(
+        if self.messages.is_empty() {
+            content.push(
                 div()
                     .px_8()
-                    .child(leise(
-                        if self.gespraech_laedt {
+                    .child(quiet(
+                        if self.thread_loading {
                             "lädt…"
                         } else {
-                            // Nicht „lädt…": Ein leeres Ergebnis ist ein Befund, kein
-                            // Zwischenstand. Wer hier ewig „lädt…" zeigt, lässt den
-                            // Benutzer auf etwas warten, das nie kommt.
+                            // Not "lädt…": an empty result is a finding, not an
+                            // intermediate state. Showing "lädt…" here forever makes
+                            // the user wait for something that never comes.
                             "Keine Nachrichten in diesem Gespräch."
                         },
                         cx,
@@ -4917,206 +4848,195 @@ impl Postfach {
             );
         }
 
-        // Ein Verlauf von oben nach unten (#11760, `verlauf.rs`): eine Linie
-        // durch die Absenderkreise, eine Zeile je neuem Tag.
-        let gebuendelt = (!self.buendel_offen)
-            .then(|| buendel(&self.nachrichten, &self.aufgeklappt))
+        // A timeline from top to bottom (#11760, `timeline.rs`): a line
+        // through the sender circles, a row for each new day.
+        let bundled = (!self.bundle_open)
+            .then(|| bundle(&self.messages, &self.expanded))
             .flatten();
-        let glieder = verlauf::glieder(&self.nachrichten, gebuendelt, self.time_order);
-        if let Some(ziel) = self.bildlauf_ziel {
-            self.verlauf_rolle.scroll_to_top_of_item(ziel);
+        let items = timeline::items(&self.messages, bundled, self.time_order);
+        if let Some(target) = self.scroll_target {
+            self.timeline_scroll.scroll_to_top_of_item(target);
         }
-        let linie = cx.theme().border;
-        let zuletzt = glieder.len().saturating_sub(1);
-        for (nummer, glied) in glieder.iter().enumerate() {
-            let oben = nummer > 0;
-            let unten = nummer < zuletzt;
-            let element = match glied {
-                verlauf::Glied::Tag(am) => verlauf::schiene(
-                    verlauf::tageszeile(*am, cx).mt_2(),
-                    verlauf::TAGESZEILE_MITTE + 8.0,
-                    oben,
-                    unten,
-                    linie,
+        let line = cx.theme().border;
+        let latest = items.len().saturating_sub(1);
+        for (index, item) in items.iter().enumerate() {
+            let top = index > 0;
+            let bottom = index < latest;
+            let element = match item {
+                timeline::Item::Day(on) => timeline::rail(
+                    timeline::day_row(*on, cx).mt_2(),
+                    timeline::DAY_ROW_MIDDLE + 8.0,
+                    top,
+                    bottom,
+                    line,
                 )
                 .into_any_element(),
-                verlauf::Glied::Buendel(bereich) => verlauf::schiene(
-                    self.buendelzeile(bereich.len(), cx),
-                    0.0,
-                    false,
-                    false,
-                    linie,
-                )
-                .into_any_element(),
-                verlauf::Glied::Karte(stelle) => {
-                    let nachricht = &self.nachrichten[*stelle];
-                    if self.aufgeklappt.contains(&nachricht.id) {
+                timeline::Item::Bundle(range) => {
+                    timeline::rail(self.bundle_row(range.len(), cx), 0.0, false, false, line)
+                        .into_any_element()
+                }
+                timeline::Item::Card(position) => {
+                    let message = &self.messages[*position];
+                    if self.expanded.contains(&message.id) {
                         // Only the card at the bottom may fill the column
                         // down to its edge; newest first, that is not the
                         // reply target but whatever is shown last.
-                        let ist_letzte = match self.time_order {
-                            verlauf::TimeOrder::OldestFirst => {
-                                letzte_id.as_ref() == Some(&nachricht.id)
+                        let is_last = match self.time_order {
+                            timeline::TimeOrder::OldestFirst => {
+                                last_id.as_ref() == Some(&message.id)
                             }
-                            verlauf::TimeOrder::NewestFirst => nummer == zuletzt,
+                            timeline::TimeOrder::NewestFirst => index == latest,
                         };
-                        self.karte_offen(
-                            *stelle,
-                            nachricht,
-                            ist_letzte,
-                            (oben, unten),
-                            cx,
-                        )
-                        .into_any_element()
+                        self.card_open(*position, message, is_last, (top, bottom), cx)
+                            .into_any_element()
                     } else {
-                        verlauf::schiene(
-                            self.karte_zu(*stelle, nachricht, cx),
-                            KARTE_ZU_MITTE,
-                            oben,
-                            unten,
-                            linie,
+                        timeline::rail(
+                            self.card_closed(*position, message, cx),
+                            CARD_CLOSED_MIDDLE,
+                            top,
+                            bottom,
+                            line,
                         )
                         .into_any_element()
                     }
                 }
             };
-            inhalt.push(element);
+            content.push(element);
         }
 
-        if let Some(hinweis) = &self.hinweis {
-            inhalt.push(
+        if let Some(hint) = &self.hint {
+            content.push(
                 div()
                     .px_8()
                     .pt_3()
-                    .child(leise(hinweis.clone(), cx))
+                    .child(quiet(hint.clone(), cx))
                     .into_any_element(),
             );
         }
 
-        let dies = cx.entity().downgrade();
+        let this = cx.entity().downgrade();
         v_flex()
             .relative()
             .flex_1()
             .min_w_0()
             .h_full()
-            .child(leiste)
+            .child(sidebar)
             .child(
                 v_flex()
                     .id("spalte-gespraech")
                     .flex_1()
                     .overflow_y_scroll()
-                    .track_scroll(&self.verlauf_rolle)
+                    .track_scroll(&self.timeline_scroll)
                     .pt_6()
-                    .when(!endet_im_original, |spalte| spalte.pb_10())
-                    // Ein Druck ausserhalb jeder Originalansicht beginnt
-                    // vielleicht eine Auswahl in der schlichten: Die
-                    // Markierung im Original geht dann.
-                    // Wer selbst rollt oder klickt, bestimmt, wo es steht.
-                    .on_scroll(cx.listener(|dies, _: &ScrollEvent, _window, _cx| {
-                        dies.bildlauf_ziel = None;
+                    .when(!ends_in_original, |column| column.pb_10())
+                    // A press outside every original view may start a
+                    // selection in the plain one: the selection in the
+                    // original goes away then.
+                    // Whoever scrolls or clicks decides where it stands.
+                    .on_scroll(cx.listener(|this, _: &ScrollEvent, _window, _cx| {
+                        this.scroll_target = None;
                     }))
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|dies, ereignis: &MouseDownEvent, window, cx| {
-                            dies.bildlauf_ziel = None;
-                            if !dies.in_einem_original(ereignis.position) {
-                                dies.originalauswahl_aufheben(None, window, cx);
+                        cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                            this.scroll_target = None;
+                            if !this.in_an_original(event.position) {
+                                this.clear_original_selection(None, window, cx);
                             }
                         }),
                     )
-                    .children(inhalt)
-                    .context_menu(move |menue, window, cx| {
-                        let im_original = dies
+                    .children(content)
+                    .context_menu(move |menu, window, cx| {
+                        let in_original = this
                             .upgrade()
-                            .is_some_and(|dies| dies.read(cx).auswahl_original.is_some());
-                        let markiert =
-                            im_original || gpui_kit::base::TextSelection::has_selection(window, cx);
-                        let dies = dies.clone();
-                        menue.item(PopupMenuItem::new("Kopieren").disabled(!markiert).on_click(
+                            .is_some_and(|this| this.read(cx).selection_original.is_some());
+                        let flagged =
+                            in_original || gpui_kit::base::TextSelection::has_selection(window, cx);
+                        let this = this.clone();
+                        menu.item(PopupMenuItem::new("Kopieren").disabled(!flagged).on_click(
                             move |_, window, cx| {
-                                dies.update(cx, |dies, cx| dies.kopieren(window, cx)).ok();
+                                this.update(cx, |this, cx| this.copy(window, cx)).ok();
                             },
                         ))
                     }),
             )
-            // Unter der Rückfrage stünde die Statuszeile nur im Weg.
+            // Below the prompt the status row would only be in the way.
             .when_some(
-                self.zeiger_ziel
+                self.pointer_target
                     .clone()
-                    .filter(|_| self.verweis_frage.is_none()),
-                |spalte, ziel| spalte.child(verweis::statuszeile(ziel, cx)),
+                    .filter(|_| self.link_question.is_none()),
+                |column, target| column.child(link::status_row(target, cx)),
             )
-            .when_some(self.verweis_frage.as_ref(), |spalte, frage| {
-                spalte.child(verweis::rueckfrage_zeichnen(frage, cx))
+            .when_some(self.link_question.as_ref(), |column, question| {
+                column.child(link::draw_prompt(question, cx))
             })
     }
 
-    /// „3 ältere Nachrichten“: gelesene zwischen der ersten und den letzten
-    /// beiden. Die Linie des Verlaufs setzt hier aus, drei Punkte stehen
-    /// für das, was dazwischen liegt. Ein Klick löst das Bündel für dieses
-    /// Gespräch auf.
-    fn buendelzeile(&self, anzahl: usize, cx: &mut Context<Self>) -> Div {
+    /// "3 ältere Nachrichten": read ones between the first and the last two.
+    /// The timeline's line breaks here, three dots stand for what lies in
+    /// between. A click dissolves the bundle for this conversation.
+    fn bundle_row(&self, count: usize, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme();
-        let punkt = || {
+        let dot = || {
             div()
                 .size(px(4.0))
                 .rounded_full()
                 .bg(theme.muted_foreground.opacity(0.7))
         };
-        let zeile = h_flex()
+        let row = h_flex()
             .id("buendel")
             .h(px(40.0))
             .items_center()
             .text_xs()
             .text_color(theme.muted_foreground)
-            .hover(|stil| stil.bg(theme.list_hover))
+            .hover(|style| style.bg(theme.list_hover))
             .cursor_pointer()
             .child(
                 v_flex()
                     .w(px(32.0 + AVATAR + 12.0))
                     .flex_shrink_0()
-                    .pl(px(verlauf::LINIE_X - 2.0))
+                    .pl(px(timeline::LINE_X - 2.0))
                     .gap(px(4.0))
-                    .child(punkt())
-                    .child(punkt())
-                    .child(punkt()),
+                    .child(dot())
+                    .child(dot())
+                    .child(dot()),
             )
             .child(
                 h_flex()
                     .gap_1p5()
                     .items_center()
                     .font_weight(FontWeight::MEDIUM)
-                    .child(if anzahl == 1 {
+                    .child(if count == 1 {
                         "1 ältere Nachricht".to_owned()
                     } else {
-                        format!("{anzahl} ältere Nachrichten")
+                        format!("{count} ältere Nachrichten")
                     })
                     .child(Icon::new(Symbol::ChevronDown).xsmall()),
             )
-            .on_click(cx.listener(|dies, _, _window, cx| {
-                dies.buendel_offen = true;
+            .on_click(cx.listener(|this, _, _window, cx| {
+                this.bundle_open = true;
                 cx.notify();
             }));
-        div().child(zeile)
+        div().child(row)
     }
 
-    /// Eine zugeklappte Nachricht: Absender, Anfang des Textes, Zeit.
-    fn karte_zu(&self, stelle: usize, nachricht: &MessageInfo, cx: &mut Context<Self>) -> Div {
-        let id = nachricht.id.clone();
-        let vorschau: String = nachricht
+    /// A collapsed message: sender, start of the text, time.
+    fn card_closed(&self, position: usize, message: &MessageInfo, cx: &mut Context<Self>) -> Div {
+        let id = message.id.clone();
+        let preview: String = message
             .body_text()
             .lines()
             .map(str::trim)
-            .filter(|zeile| !zeile.is_empty() && !zeile.starts_with('>'))
+            .filter(|row| !row.is_empty() && !row.starts_with('>'))
             .collect::<Vec<_>>()
             .join(" ")
             .chars()
             .take(160)
             .collect();
         let theme = cx.theme();
-        // Ungelesen wie in der Liste: ein Punkt, nicht nur Fettdruck. Er
-        // steht am Rand, damit die Absender untereinander bleiben.
-        let punkt = h_flex()
+        // Unread as in the list: a dot, not only bold. It sits at the edge,
+        // so that the senders stay below each other.
+        let dot = h_flex()
             .absolute()
             .left(px(14.0))
             .top_0()
@@ -5128,109 +5048,107 @@ impl Postfach {
                     .rounded_full()
                     .bg(theme.list_active_border),
             );
-        let zeile = h_flex()
-            .id(("zu", stelle))
+        let row = h_flex()
+            .id(("zu", position))
             .relative()
-            .when(nachricht.unread, |karte| karte.child(punkt))
+            .when(message.unread, |card| card.child(dot))
             .gap_3()
             .py_3()
             .px_8()
             .items_center()
-            .when(nachricht.from_me, |karte| karte.bg(eigener_grund(cx)))
-            .hover(|stil| stil.bg(theme.list_hover))
+            .when(message.from_me, |card| card.bg(own_reason(cx)))
+            .hover(|style| style.bg(theme.list_hover))
             .cursor_pointer()
-            .child(verlaufskreis(nachricht, cx))
+            .child(timeline_circle(message, cx))
             .child(
                 div()
                     .flex_shrink_0()
                     .text_sm()
-                    .font_weight(if nachricht.unread {
+                    .font_weight(if message.unread {
                         FontWeight::BOLD
                     } else {
                         FontWeight::SEMIBOLD
                     })
-                    .child(name_oder_adresse(&nachricht.from)),
+                    .child(name_or_address(&message.from)),
             )
-            .when(nachricht.from_me, |karte| karte.child(du_marke(cx)))
+            .when(message.from_me, |card| card.child(you_mark(cx)))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .text_sm()
                     .truncate()
-                    .when(nachricht.unread, |text| text.font_weight(FontWeight::BOLD))
-                    .when(!nachricht.unread, |text| {
+                    .when(message.unread, |text| text.font_weight(FontWeight::BOLD))
+                    .when(!message.unread, |text| {
                         text.text_color(theme.muted_foreground)
                     })
-                    .child(vorschau),
+                    .child(preview),
             )
             .children(
-                self.bezug(stelle, nachricht)
-                    .map(|name| bezugsmarke(name, cx)),
+                self.reference(position, message)
+                    .map(|name| reference_mark(name, cx)),
             )
             .child(
                 div()
                     .flex_shrink_0()
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    .child(verlauf::uhrzeit(nachricht.sent_at)),
+                    .child(timeline::time_of_day(message.sent_at)),
             )
-            .on_click(
-                cx.listener(move |dies, _, window, cx| dies.aufklappen(id.clone(), window, cx)),
-            );
-        div().child(zeile)
+            .on_click(cx.listener(move |this, _, window, cx| this.expand(id.clone(), window, cx)));
+        div().child(row)
     }
 
-    /// Eine ausgeklappte Nachricht. Ein Klick auf den Kopf klappt sie zu.
-    fn karte_offen(
+    /// An expanded message. A click on the header collapses it.
+    fn card_open(
         &self,
-        stelle: usize,
-        nachricht: &MessageInfo,
-        ist_letzte: bool,
-        (oben, unten): (bool, bool),
+        position: usize,
+        message: &MessageInfo,
+        is_last: bool,
+        (top, bottom): (bool, bool),
         cx: &mut Context<Self>,
     ) -> Div {
-        let id = nachricht.id.clone();
-        let zitate_zeigen = self.zitate_offen.contains(&nachricht.id);
+        let id = message.id.clone();
+        let show_quotes = self.quotes_open.contains(&message.id);
         let theme = cx.theme().colors;
 
-        let mut empfaenger = Vec::new();
-        if !nachricht.to.is_empty() {
-            empfaenger.push(format!("an {}", adressfeld(&nachricht.to)));
+        let mut recipients = Vec::new();
+        if !message.to.is_empty() {
+            recipients.push(format!("an {}", address_field(&message.to)));
         }
-        if !nachricht.cc.is_empty() {
-            empfaenger.push(format!("Kopie {}", adressfeld(&nachricht.cc)));
+        if !message.cc.is_empty() {
+            recipients.push(format!("Kopie {}", address_field(&message.cc)));
         }
 
-        // Textmails bleiben Text, HTML-Mails werden gezeichnet. Welche
-        // Form vorliegt, hat der Kern entschieden. Der Umschalter steht im
-        // Kopf bei Datum und Knöpfen, nicht über der Mail.
-        let ist_html = matches!(nachricht.body, mail_core::Body::Html { .. });
-        let im_original = ist_html && self.originalansicht;
-        let ansichtsknopf = Button::new(("ansicht", stelle))
+        // Text mails stay text, HTML mails are drawn. Which form it is, the
+        // core has decided. The toggle sits in the header with date and
+        // buttons, not above the mail.
+        let is_html = matches!(message.body, mail_core::Body::Html { .. });
+        let in_original = is_html && self.original_view;
+        let view_button = Button::new(("ansicht", position))
             .ghost()
             .xsmall()
-            .label(if self.originalansicht {
+            .label(if self.original_view {
                 "Schlichte Ansicht"
             } else {
                 "Originalansicht"
             })
-            .on_click(cx.listener(|dies, _, _window, cx| {
-                dies.originalansicht = !dies.originalansicht;
+            .on_click(cx.listener(|this, _, _window, cx| {
+                this.original_view = !this.original_view;
                 cx.notify();
             }));
 
-        // Wird die Spalte zu schmal für Name, Datum und Knöpfe nebeneinander,
-        // rutschen Datum und Knöpfe in eine eigene Zeile, statt den Namen auf
-        // nichts zu drücken.
-        let kopf = h_flex()
+        // If the column gets too narrow for name, date and buttons side by
+        // side, date and buttons slip into a row of their own instead of
+        // squeezing the name to nothing.
+        let header = h_flex()
             .flex_wrap()
             .gap_3()
             .items_start()
-            .child(verlaufskreis(nachricht, cx))
+            .child(timeline_circle(message, cx))
             .child(
                 v_flex()
-                    .id(("kopf", stelle))
+                    .id(("kopf", position))
                     .flex_1()
                     .min_w(px(120.0))
                     .gap_0p5()
@@ -5239,45 +5157,45 @@ impl Postfach {
                         h_flex()
                             .gap_2()
                             .items_baseline()
-                            // Kürzen statt überlaufen: In einer schmalen
-                            // Spalte schöbe sich der Name sonst unter Datum
-                            // und Knöpfe.
+                            // Truncate instead of overflowing: in a narrow
+                            // column the name would otherwise slide under
+                            // date and buttons.
                             .child(
                                 div()
                                     .min_w_0()
                                     .truncate()
                                     .text_sm()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child(name_oder_adresse(&nachricht.from)),
+                                    .child(name_or_address(&message.from)),
                             )
-                            .when(nachricht.from.name.is_some(), |zeile| {
-                                zeile.child(
+                            .when(message.from.name.is_some(), |row| {
+                                row.child(
                                     div()
                                         .min_w_0()
                                         .truncate()
                                         .text_xs()
                                         .text_color(theme.muted_foreground)
-                                        .child(format!("<{}>", nachricht.from.address)),
+                                        .child(format!("<{}>", message.from.address)),
                                 )
                             })
-                            .when(nachricht.from_me, |zeile| zeile.child(du_marke(cx)))
+                            .when(message.from_me, |row| row.child(you_mark(cx)))
                             .children(
-                                self.bezug(stelle, nachricht)
-                                    .map(|name| bezugsmarke(name, cx)),
+                                self.reference(position, message)
+                                    .map(|name| reference_mark(name, cx)),
                             ),
                     )
-                    .when(!empfaenger.is_empty(), |kopf| {
-                        kopf.child(
+                    .when(!recipients.is_empty(), |header| {
+                        header.child(
                             div()
                                 .text_xs()
                                 .truncate()
                                 .text_color(theme.muted_foreground)
-                                .child(empfaenger.join(" · ")),
+                                .child(recipients.join(" · ")),
                         )
                     })
-                    .on_click(cx.listener(move |dies, _, window, cx| {
-                        dies.aufklappen(id.clone(), window, cx)
-                    })),
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.expand(id.clone(), window, cx)),
+                    ),
             )
             .child(
                 h_flex()
@@ -5285,48 +5203,48 @@ impl Postfach {
                     .ml_auto()
                     .gap_1()
                     .items_center()
-                    .when(ist_html, |gruppe| gruppe.child(ansichtsknopf))
+                    .when(is_html, |group| group.child(view_button))
                     .child(
                         div()
                             .pr_1()
                             .text_xs()
                             .text_color(theme.muted_foreground)
-                            .child(verlauf::uhrzeit(nachricht.sent_at)),
+                            .child(timeline::time_of_day(message.sent_at)),
                     )
-                    .child(self.nachrichtenknoepfe(stelle, nachricht, cx)),
+                    .child(self.message_buttons(position, message, cx)),
             );
 
-        // Aufbau wie die Leseansicht von Outlook und Thunderbird: oben der
-        // Kopf (Absender, Empfänger, Datum, Knöpfe, Anhänge) mit Abstand zum
-        // Rand, darunter die Mail. Ihre Originalansicht reicht bis an die
-        // Kanten der Spalte — kein Blatt, keine Rundung —, ihr eigener
-        // Hintergrund ist die Fläche. Text und schlichte Ansicht stehen
-        // unter dem Namen, nicht unter dem Bild: So bildet die linke Kante
-        // des Textes eine Linie über alle Nachrichten.
-        let eingerueckt = || div().px_8().pl(px(32.0 + AVATAR + 12.0));
-        let mut vorspann = v_flex().gap_3();
-        let mut vorspann_leer = true;
+        // Laid out like the reading view of Outlook and Thunderbird: at the
+        // top the header (sender, recipients, date, buttons, attachments)
+        // with spacing to the edge, below it the mail. Its original view
+        // reaches to the edges of the column — no sheet, no rounding —, its
+        // own background is the surface. Text and plain view stand below the
+        // name, not below the avatar: that way the left edge of the text
+        // forms one line across all messages.
+        let indented = || div().px_8().pl(px(32.0 + AVATAR + 12.0));
+        let mut preamble = v_flex().gap_3();
+        let mut preamble_empty = true;
 
-        // Betreff nur, wenn er sich vom Gesprächsbetreff unterscheidet —
-        // sonst steht zwölfmal dasselbe untereinander.
-        if self.gespraechsbetreff() != Some(nachricht.subject.as_str()) {
-            vorspann_leer = false;
-            vorspann = vorspann.child(
+        // Subject only if it differs from the conversation's subject —
+        // otherwise the same thing stands twelve times below each other.
+        if self.thread_subject() != Some(message.subject.as_str()) {
+            preamble_empty = false;
+            preamble = preamble.child(
                 div()
                     .text_base()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(nachricht.subject.clone()),
+                    .child(message.subject.clone()),
             );
         }
 
-        // Anhänge gehören zum Kopf (Outlook): Unter einer langen Mail sähe
-        // sie niemand.
-        if !nachricht.attachments.is_empty() {
-            let mut ablage = h_flex().gap_2().flex_wrap();
-            for (nummer, anhang) in nachricht.attachments.iter().enumerate() {
-                let zum_oeffnen = anhang.clone();
-                let zum_speichern = anhang.clone();
-                ablage = ablage.child(
+        // Attachments belong to the header (Outlook): below a long mail
+        // nobody would see them.
+        if !message.attachments.is_empty() {
+            let mut attachment_row = h_flex().gap_2().flex_wrap();
+            for (index, attachment) in message.attachments.iter().enumerate() {
+                let for_opening = attachment.clone();
+                let to_save = attachment.clone();
+                attachment_row = attachment_row.child(
                     h_flex()
                         .gap_2()
                         .pl_3()
@@ -5345,214 +5263,213 @@ impl Postfach {
                         .child(
                             v_flex()
                                 .max_w(px(240.0))
-                                .child(div().text_sm().truncate().child(anhang.file_name.clone()))
-                                .child(leise(groesse_lesbar(anhang.size), cx)),
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .truncate()
+                                        .child(attachment.file_name.clone()),
+                                )
+                                .child(quiet(size_readable(attachment.size), cx)),
                         )
                         .child(
-                            werkzeug(
-                                SharedString::from(format!("oeffnen-{stelle}-{nummer}")),
+                            tool(
+                                SharedString::from(format!("oeffnen-{position}-{index}")),
                                 Symbol::ExternalLink,
                                 "Öffnen",
                             )
                             .xsmall()
                             .on_click(cx.listener(
-                                move |dies, _, window, cx| {
-                                    dies.anhang_holen(zum_oeffnen.clone(), false, window, cx)
+                                move |this, _, window, cx| {
+                                    this.fetch_attachment(for_opening.clone(), false, window, cx)
                                 },
                             )),
                         )
                         .child(
-                            werkzeug(
-                                SharedString::from(format!("speichern-{stelle}-{nummer}")),
+                            tool(
+                                SharedString::from(format!("speichern-{position}-{index}")),
                                 Symbol::Download,
                                 "In Downloads speichern",
                             )
                             .xsmall()
                             .on_click(cx.listener(
-                                move |dies, _, window, cx| {
-                                    dies.anhang_holen(zum_speichern.clone(), true, window, cx)
+                                move |this, _, window, cx| {
+                                    this.fetch_attachment(to_save.clone(), true, window, cx)
                                 },
                             )),
                         ),
                 );
             }
-            vorspann_leer = false;
-            vorspann = vorspann.child(ablage);
+            preamble_empty = false;
+            preamble = preamble.child(attachment_row);
         }
 
-        let bilderleiste = self.bilderleiste(stelle, nachricht, cx);
-        let falte = self.faltleiste(stelle, nachricht, cx);
-        let mail = match &nachricht.body {
-            mail_core::Body::Html { .. } if im_original => v_flex()
+        let images_bar = self.images_bar(position, message, cx);
+        let fold_row = self.fold_bar(position, message, cx);
+        let mail = match &message.body {
+            mail_core::Body::Html { .. } if in_original => v_flex()
                 .w_full()
                 .border_t_1()
                 .border_color(theme.border)
-                .when(ist_letzte, |flaeche| {
-                    flaeche
+                .when(is_last, |surface| {
+                    surface
                         .flex_1()
-                        .when_some(self.grund_der_mail(&nachricht.id), |flaeche, grund| {
-                            flaeche.bg(grund)
+                        .when_some(self.reason_of_the_mail(&message.id), |surface, reason| {
+                            surface.bg(reason)
                         })
                 })
-                .child(self.original_zeichnen(stelle, &nachricht.id, cx)),
-            mail_core::Body::Text { content: inhalt } => {
-                let inhalt = self.fassung(nachricht).unwrap_or(inhalt);
-                eingerueckt().child(self.text_zeichnen(
-                    stelle,
-                    &nachricht.id,
-                    inhalt,
-                    zitate_zeigen,
-                    cx,
-                ))
+                .child(self.draw_original(position, &message.id, cx)),
+            mail_core::Body::Text { content } => {
+                let content = self.version(message).unwrap_or(content);
+                indented().child(self.draw_text(position, &message.id, content, show_quotes, cx))
             }
-            mail_core::Body::Html {
-                document: dokument, ..
-            } => {
-                let dokument = self.fassung_dokument(nachricht).unwrap_or(dokument);
-                eingerueckt().child(self.dokument_zeichnen(
-                    stelle,
-                    &nachricht.id,
-                    dokument,
-                    zitate_zeigen,
+            mail_core::Body::Html { document, .. } => {
+                let document = self.version_document(message).unwrap_or(document);
+                indented().child(self.draw_document(
+                    position,
+                    &message.id,
+                    document,
+                    show_quotes,
                     cx,
                 ))
             }
         };
 
-        let kopfteil = v_flex()
-            .child(div().px_8().pt_4().pb_3().child(kopf))
-            .when(!vorspann_leer, |karte| {
-                karte.child(eingerueckt().pb_3().child(vorspann))
+        let header_part = v_flex()
+            .child(div().px_8().pt_4().pb_3().child(header))
+            .when(!preamble_empty, |card| {
+                card.child(indented().pb_3().child(preamble))
             })
-            .children(bilderleiste)
-            // Über der Mail, wie die Bilderleiste: Dort steht sie auf dem
-            // Grund der App und nicht auf dem fremden der Mail, und bei
-            // aufgeklapptem Verlauf bleibt „ausblenden“ in Reichweite.
-            .children(falte);
-        let eigen = nachricht.from_me.then(|| eigener_grund(cx));
-        let linie = theme.border;
+            .children(images_bar)
+            // Above the mail, like the images bar: there it stands on the
+            // app's background and not on the mail's foreign one, and with
+            // the history expanded "ausblenden" stays within reach.
+            .children(fold_row);
+        let own = message.from_me.then(|| own_reason(cx));
+        let line = theme.border;
 
-        // Im Original reicht die Mail bis an die Kanten und deckt die Spalte
-        // der Linie: Die Linie läuft durch den Kopf bis an die Mail und setzt
-        // unter ihr wieder an. Text und schlichte Ansicht lassen die Spalte
-        // frei, dort läuft sie durch.
-        if !im_original {
-            return verlauf::schiene(
+        // In the original the mail reaches to the edges and covers the
+        // line's column: the line runs through the header down to the mail
+        // and starts again below it. Text and plain view leave the column
+        // free, there it runs through.
+        if !in_original {
+            return timeline::rail(
                 v_flex()
-                    .when_some(eigen, |karte, grund| karte.bg(grund))
-                    .child(kopfteil)
+                    .when_some(own, |card, reason| card.bg(reason))
+                    .child(header_part)
                     .child(mail)
                     .pb_4(),
-                KARTE_OFFEN_MITTE,
-                oben,
-                unten,
-                linie,
+                CARD_OPEN_MIDDLE,
+                top,
+                bottom,
+                line,
             );
         }
         v_flex()
-            .child(verlauf::schiene(
-                kopfteil.when_some(eigen, |kopf, grund| kopf.bg(grund)),
-                KARTE_OFFEN_MITTE,
-                oben,
+            .child(timeline::rail(
+                header_part.when_some(own, |header, reason| header.bg(reason)),
+                CARD_OPEN_MIDDLE,
+                top,
                 true,
-                linie,
+                line,
             ))
-            // Endet das Gespräch mit dieser Mail im Original, reicht ihr
-            // Grund bis an den unteren Rand der Spalte (Outlook, Thunderbird)
-            // — sonst endete eine kurze Mail als Fläche mitten in der Spalte,
-            // und die Ansicht läse wieder wie eine Karte. Antworten steht im
-            // Kopf und in der Werkzeugleiste, nicht noch einmal darunter.
-            .when(ist_letzte, |karte| karte.flex_1())
+            // If the conversation ends with this mail in the original, its
+            // background reaches to the bottom edge of the column (Outlook,
+            // Thunderbird) — otherwise a short mail would end as a surface in
+            // the middle of the column, and the view would read like a card
+            // again. Reply is in the header and the toolbar, not once more
+            // below.
+            .when(is_last, |card| card.flex_1())
             .child(mail)
-            .when(!ist_letzte, |karte| karte.pb_4())
+            .when(!is_last, |card| card.pb_4())
     }
 
-    /// Auf wen eine Nachricht antwortet — nur, wenn es nicht die direkt
-    /// darüber ist. Dort versteht es sich von selbst; ein Hinweis an jeder
-    /// Zeile wäre Lärm. Nötig ist er, wo ein Seitenstrang beginnt.
-    fn bezug(&self, stelle: usize, nachricht: &MessageInfo) -> Option<String> {
-        let bezug = nachricht.reply_to_id.as_deref()?;
-        if stelle > 0
+    /// Whom a message replies to — only if it is not the one directly above.
+    /// There it goes without saying; a hint on every row would be noise. It
+    /// is needed where a side branch begins.
+    fn reference(&self, position: usize, message: &MessageInfo) -> Option<String> {
+        let reference = message.reply_to_id.as_deref()?;
+        if position > 0
             && self
-                .nachrichten
-                .get(stelle - 1)
-                .is_some_and(|davor| davor.id == bezug)
+                .messages
+                .get(position - 1)
+                .is_some_and(|preceding| preceding.id == reference)
         {
             return None;
         }
-        let ziel = self.nachrichten.iter().find(|andere| andere.id == bezug)?;
-        Some(if ziel.from_me {
+        let target = self.messages.iter().find(|other| other.id == reference)?;
+        Some(if target.from_me {
             "auf deine Nachricht".to_owned()
         } else {
-            format!("auf {}", name_oder_adresse(&ziel.from))
+            format!("auf {}", name_or_address(&target.from))
         })
     }
 
-    /// Über einer offenen Nachricht, gebaut wie die Bilderleiste: was
-    /// ausgeblendet ist und je ein Knopf, es zu zeigen. Nur, was der Kern
-    /// als belegt gefaltet hat (`faden.rs`).
-    fn faltleiste(
+    /// Above an open message, built like the images bar: what is hidden and
+    /// a button each to show it. Only what the core has folded as found
+    /// (`thread.rs`).
+    fn fold_bar(
         &self,
-        stelle: usize,
-        nachricht: &MessageInfo,
+        position: usize,
+        message: &MessageInfo,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let faltung = nachricht.quote_fold.as_ref()?;
-        let verlauf_offen = self.verlauf_offen.contains(&nachricht.id);
-        let signatur_offen = self.signatur_offen.contains(&nachricht.id);
-        let verlauf = faltung.without_quote.is_some().then(|| {
-            let id = nachricht.id.clone();
-            let text = match (verlauf_offen, faltung.quoted_count) {
-                (true, _) => "Verlauf eingeblendet".to_owned(),
-                (false, 1) => {
-                    "1 zitierte Nachricht ausgeblendet — sie steht oben im Gespräch".to_owned()
-                }
-                (false, anzahl) => format!(
-                    "{anzahl} zitierte Nachrichten ausgeblendet — alle stehen oben im Gespräch"
-                ),
-            };
-            (
-                text,
-                Button::new(("verlauf", stelle))
-                    .outline()
-                    .xsmall()
-                    .label(if verlauf_offen {
-                        "Verlauf ausblenden"
-                    } else {
-                        "Verlauf zeigen"
-                    })
-                    .on_click(cx.listener(move |dies, _, _window, cx| {
-                        dies.verlauf_umschalten(id.clone(), cx)
-                    })),
-            )
-        });
-        // Bei offenem Verlauf steht die Mail ganz da, samt Signatur.
-        let signatur = faltung
-            .signature_line
-            .as_ref()
-            .filter(|_| faltung.without_signature.is_some() && !verlauf_offen)
-            .map(|zeile| {
-                let id = nachricht.id.clone();
+        let quote_fold = message.quote_fold.as_ref()?;
+        let history_open = self.history_open.contains(&message.id);
+        let signature_open = self.signature_open.contains(&message.id);
+        let history =
+            quote_fold.without_quote.is_some().then(|| {
+                let id = message.id.clone();
+                let text = match (history_open, quote_fold.quoted_count) {
+                    (true, _) => "Verlauf eingeblendet".to_owned(),
+                    (false, 1) => {
+                        "1 zitierte Nachricht ausgeblendet — sie steht oben im Gespräch".to_owned()
+                    }
+                    (false, count) => format!(
+                        "{count} zitierte Nachrichten ausgeblendet — alle stehen oben im Gespräch"
+                    ),
+                };
                 (
-                    format!("Signatur wie zuvor: {zeile}"),
-                    Button::new(("signatur", stelle))
+                    text,
+                    Button::new(("verlauf", position))
                         .outline()
                         .xsmall()
-                        .label(if signatur_offen {
+                        .label(if history_open {
+                            "Verlauf ausblenden"
+                        } else {
+                            "Verlauf zeigen"
+                        })
+                        .on_click(cx.listener(move |this, _, _window, cx| {
+                            this.toggle_history(id.clone(), cx)
+                        })),
+                )
+            });
+        // With the history open the mail is shown in full, signature included.
+        let signature = quote_fold
+            .signature_line
+            .as_ref()
+            .filter(|_| quote_fold.without_signature.is_some() && !history_open)
+            .map(|row| {
+                let id = message.id.clone();
+                (
+                    format!("Signatur wie zuvor: {row}"),
+                    Button::new(("signatur", position))
+                        .outline()
+                        .xsmall()
+                        .label(if signature_open {
                             "Signatur kürzen"
                         } else {
                             "Ganze Signatur"
                         })
-                        .on_click(cx.listener(move |dies, _, _window, cx| {
-                            dies.signatur_umschalten(id.clone(), cx)
+                        .on_click(cx.listener(move |this, _, _window, cx| {
+                            this.toggle_signature(id.clone(), cx)
                         })),
                 )
             });
-        if verlauf.is_none() && signatur.is_none() {
+        if history.is_none() && signature.is_none() {
             return None;
         }
         let theme = cx.theme();
-        let mut leiste = v_flex()
+        let mut sidebar = v_flex()
             .w_full()
             .gap_1()
             .px_8()
@@ -5560,132 +5477,130 @@ impl Postfach {
             .border_t_1()
             .border_color(theme.border)
             .bg(theme.secondary);
-        for (text, knopf) in signatur.into_iter().chain(verlauf) {
-            leiste = leiste.child(
+        for (text, button) in signature.into_iter().chain(history) {
+            sidebar = sidebar.child(
                 h_flex()
                     .gap_3()
                     .items_center()
-                    .child(div().flex_1().min_w_0().truncate().child(leise(text, cx)))
-                    .child(knopf),
+                    .child(div().flex_1().min_w_0().truncate().child(quiet(text, cx)))
+                    .child(button),
             );
         }
-        Some(leiste)
+        Some(sidebar)
     }
 
-    /// Ein Klappknopf für zitierte Zeilen.
-    fn zitatknopf(
+    /// A fold button for quoted lines.
+    fn quote_button(
         &self,
-        nachricht: usize,
-        gruppe: usize,
-        nachricht_id: &str,
-        zeilen: usize,
-        offen: bool,
+        message: usize,
+        group: usize,
+        message_id: &str,
+        rows: usize,
+        is_open: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let id = nachricht_id.to_owned();
-        let knopf = Button::new(SharedString::from(format!("zitat-{nachricht}-{gruppe}")))
+        let id = message_id.to_owned();
+        let button = Button::new(SharedString::from(format!("zitat-{message}-{group}")))
             .ghost()
             .xsmall()
-            .icon(if offen {
+            .icon(if is_open {
                 Symbol::ChevronUp
             } else {
                 Symbol::ChevronDown
             })
-            .label(if offen {
+            .label(if is_open {
                 "Zitat ausblenden".to_owned()
-            } else if zeilen == 1 {
+            } else if rows == 1 {
                 "Zitat einblenden (1 Zeile)".to_owned()
             } else {
-                format!("Zitat einblenden ({zeilen} Zeilen)")
+                format!("Zitat einblenden ({rows} Zeilen)")
             })
-            .on_click(
-                cx.listener(move |dies, _, _window, cx| dies.zitate_umschalten(id.clone(), cx)),
-            )
+            .on_click(cx.listener(move |this, _, _window, cx| this.toggle_quotes(id.clone(), cx)))
             .into_any_element();
-        // In einer Zeile für sich, links — sonst streckt die Spalte den
-        // Knopf und die Beschriftung steht mitten im Text.
-        h_flex().child(knopf).into_any_element()
+        // In a row of its own, on the left — otherwise the column stretches
+        // the button and the label stands in the middle of the text.
+        h_flex().child(button).into_any_element()
     }
 
-    /// Eine Textmail. Zitierte Zeilen („> …") sind eingeklappt, Adressen im
-    /// Text anklickbar.
-    fn text_zeichnen(
+    /// A text mail. Quoted lines ("> …") are collapsed, addresses in the
+    /// text are clickable.
+    fn draw_text(
         &self,
-        nachricht: usize,
-        nachricht_id: &str,
+        message: usize,
+        message_id: &str,
         text: &str,
-        zitate_zeigen: bool,
+        show_quotes: bool,
         cx: &mut Context<Self>,
     ) -> Div {
-        let mut spalte = v_flex().gap_1().text_sm();
-        for (gruppe, (zitat, zeilen)) in zeilengruppen(text).into_iter().enumerate() {
-            let id = ElementId::from(SharedString::from(format!("text-{nachricht}-{gruppe}")));
-            let inhalt = zeilen.join("\n");
-            if !zitat {
-                spalte = spalte.child(div().whitespace_normal().child(self.fliesstext(
+        let mut column = v_flex().gap_1().text_sm();
+        for (group, (quote, rows)) in line_groups(text).into_iter().enumerate() {
+            let id = ElementId::from(SharedString::from(format!("text-{message}-{group}")));
+            let content = rows.join("\n");
+            if !quote {
+                column = column.child(div().whitespace_normal().child(self.body_text(
                     id,
-                    &verweise_finden(&inhalt),
+                    &find_links(&content),
                     cx,
                 )));
                 continue;
             }
-            spalte = spalte.child(self.zitatknopf(
-                nachricht,
-                gruppe,
-                nachricht_id,
-                zeilen.len(),
-                zitate_zeigen,
+            column = column.child(self.quote_button(
+                message,
+                group,
+                message_id,
+                rows.len(),
+                show_quotes,
                 cx,
             ));
-            if zitate_zeigen {
-                spalte = spalte.child(
+            if show_quotes {
+                column = column.child(
                     div()
                         .pl_2()
                         .border_l_2()
                         .border_color(cx.theme().border)
                         .text_color(cx.theme().muted_foreground)
                         .whitespace_normal()
-                        .child(self.fliesstext(id, &verweise_finden(&inhalt), cx)),
+                        .child(self.body_text(id, &find_links(&content), cx)),
                 );
             }
         }
-        spalte
+        column
     }
 
-    /// Antworten, Allen antworten, Weiterleiten als Symbole im Kopf JEDER
-    /// Nachricht, nicht nur der letzten. Wer auf die dritte von fünf
-    /// antwortet, meint die dritte.
-    fn nachrichtenknoepfe(
+    /// Reply, reply all, forward as icons in the header of EVERY message,
+    /// not only the last one. Whoever replies to the third of five means the
+    /// third.
+    fn message_buttons(
         &self,
-        stelle: usize,
-        nachricht: &MessageInfo,
+        position: usize,
+        message: &MessageInfo,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let knopf = |name: &'static str,
-                     symbol: Symbol,
-                     hinweis: &'static str,
-                     art: ComposeKind,
-                     cx: &mut Context<Self>| {
-            let id = nachricht.id.clone();
-            werkzeug((name, stelle), symbol, hinweis)
+        let button = |name: &'static str,
+                      symbol: Symbol,
+                      hint: &'static str,
+                      kind: ComposeKind,
+                      cx: &mut Context<Self>| {
+            let id = message.id.clone();
+            tool((name, position), symbol, hint)
                 .xsmall()
-                .on_click(cx.listener(move |dies, _, window, cx| {
-                    dies.schreiben_oeffnen(art, Some(id.clone()), None, window, cx)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_compose(kind, Some(id.clone()), None, window, cx)
                 }))
         };
-        // „Allen antworten" nur, wenn es mehr als einen gibt, dem man
-        // antworten kann. Sonst ist es derselbe Knopf zweimal.
-        let mehrere = nachricht.to.len() + nachricht.cc.len() > 1;
+        // "Allen antworten" only if there is more than one person to reply
+        // to. Otherwise it is the same button twice.
+        let several = message.to.len() + message.cc.len() > 1;
         h_flex()
-            .child(knopf(
+            .child(button(
                 "antworten-an",
                 Symbol::Reply,
                 "Antworten",
                 ComposeKind::Reply,
                 cx,
             ))
-            .when(mehrere, |leiste| {
-                leiste.child(knopf(
+            .when(several, |sidebar| {
+                sidebar.child(button(
                     "allen-an",
                     Symbol::ReplyAll,
                     "Allen antworten",
@@ -5693,7 +5608,7 @@ impl Postfach {
                     cx,
                 ))
             })
-            .child(knopf(
+            .child(button(
                 "weiterleiten-an",
                 Symbol::Forward,
                 "Weiterleiten",
@@ -5702,30 +5617,30 @@ impl Postfach {
             ))
     }
 
-    /// Die Schreibmaske. Steht dort, wo sonst das Gespräch steht: Man
-    /// schreibt eine Mail nach der anderen, nicht drei nebeneinander.
-    fn spalte_schreiben(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(maske) = &self.schreiben else {
+    /// The compose form. Stands where the conversation otherwise stands: one
+    /// writes one mail after the other, not three side by side.
+    fn column_compose(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(compose_form) = &self.compose else {
             return div().into_any_element();
         };
-        let titel = match maske.art {
+        let title = match compose_form.kind {
             ComposeKind::New => "Neue E-Mail",
             ComposeKind::Reply => "Antworten",
             ComposeKind::ReplyAll => "Allen antworten",
             ComposeKind::Forward => "Weiterleiten",
         };
-        let absender = self
-            .konten
+        let sender = self
+            .accounts
             .iter()
-            .find(|konto| konto.id == maske.konto_id)
-            .map(|konto| match &konto.sender_name {
-                Some(name) => format!("{name} <{}>", konto.address),
-                None => konto.address.clone(),
+            .find(|account| account.id == compose_form.account_id)
+            .map(|account| match &account.sender_name {
+                Some(name) => format!("{name} <{}>", account.address),
+                None => account.address.clone(),
             })
             .unwrap_or_default();
 
-        let leiste = h_flex()
-            .h(px(KOPFHOEHE))
+        let sidebar = h_flex()
+            .h(px(HEADER_HEIGHT))
             .flex_shrink_0()
             .px_4()
             .gap_2()
@@ -5737,36 +5652,36 @@ impl Postfach {
                     .flex_1()
                     .text_base()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(titel),
+                    .child(title),
             )
-            .children(maske.entwurf.anzeige().map(|anzeige| {
-                // Gescheitert muss auffallen; der Grund steht unten in der Maske.
-                match anzeige {
-                    entwuerfe::Anzeige::Gespeichert => leise(
-                        match maske.entwurf.saved_at() {
-                            Some(um) => format!("Gespeichert · {um}"),
-                            None => anzeige.text().to_owned(),
+            .children(compose_form.draft.display().map(|display| {
+                // Failure must stand out; the reason is at the bottom of the form.
+                match display {
+                    drafts::Display::Stored => quiet(
+                        match compose_form.draft.saved_at() {
+                            Some(at_time) => format!("Gespeichert · {at_time}"),
+                            None => display.text().to_owned(),
                         },
                         cx,
                     )
                     .text_xs(),
-                    entwuerfe::Anzeige::NichtGesichert => leise(anzeige.text(), cx)
+                    drafts::Display::NotSaved => quiet(display.text(), cx)
                         .text_xs()
                         .text_color(cx.theme().danger),
                 }
             }))
             .child(
-                werkzeug("anhaengen", Symbol::Paperclip, "Dateien anhängen")
-                    .on_click(cx.listener(|dies, _, window, cx| dies.dateien_waehlen(window, cx))),
+                tool("anhaengen", Symbol::Paperclip, "Dateien anhängen")
+                    .on_click(cx.listener(|this, _, window, cx| this.choose_files(window, cx))),
             )
             .child(
-                werkzeug(
+                tool(
                     "maske-schliessen",
                     Symbol::X,
                     "Schließen — bleibt in „Entwürfe“",
                 )
-                .on_click(cx.listener(|dies, _, window, cx| {
-                    dies.schreiben_schliessen(window, cx);
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.close_compose(window, cx);
                 })),
             )
             .child(
@@ -5774,72 +5689,79 @@ impl Postfach {
                     .primary()
                     .small()
                     .icon(Symbol::Send)
-                    .loading(maske.laeuft)
-                    .label(if maske.laeuft { "sendet…" } else { "Senden" })
-                    .tooltip(concat!("Senden (", taste!("Enter"), ")"))
-                    .on_click(cx.listener(|dies, _, window, cx| dies.schreiben_senden(window, cx))),
+                    .loading(compose_form.running)
+                    .label(if compose_form.running {
+                        "sendet…"
+                    } else {
+                        "Senden"
+                    })
+                    .tooltip(concat!("Senden (", shortcut!("Enter"), ")"))
+                    .on_click(cx.listener(|this, _, window, cx| this.send_compose(window, cx))),
             );
 
-        let mut inhalt = v_flex()
+        let mut content = v_flex()
             .w_full()
             .children(
-                self.versand_hinweis(cx)
-                    .map(|hinweis| div().px_6().pt_4().child(hinweis)),
+                self.sending_hint(cx)
+                    .map(|hint| div().px_6().pt_4().child(hint)),
             )
-            .child(entwuerfe::kopfzeile("Von", cx).child(div().text_sm().child(absender)))
+            .child(drafts::header_row("Von", cx).child(div().text_sm().child(sender)))
             .child(
-                entwuerfe::kopfzeile("An", cx)
-                    .child(div().flex_1().child(entwuerfe::kopffeld(&maske.an)))
-                    .when(!maske.show_cc, |zeile| {
-                        zeile.child(
+                drafts::header_row("An", cx)
+                    .child(div().flex_1().child(drafts::header_field(&compose_form.to)))
+                    .when(!compose_form.show_cc, |row| {
+                        row.child(
                             Button::new("kopie-zeigen")
                                 .ghost()
                                 .xsmall()
                                 .label("Cc")
                                 .tooltip("Kopie an weitere Empfänger")
-                                .on_click(cx.listener(|dies, _, window, cx| {
-                                    dies.kopfzeile_zeigen(true, window, cx)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.show_header_row(true, window, cx)
                                 })),
                         )
                     })
-                    .when(!maske.show_bcc, |zeile| {
-                        zeile.child(
+                    .when(!compose_form.show_bcc, |row| {
+                        row.child(
                             Button::new("blindkopie-zeigen")
                                 .ghost()
                                 .xsmall()
                                 .label("Bcc")
                                 .tooltip("Blindkopie — sieht sonst niemand")
-                                .on_click(cx.listener(|dies, _, window, cx| {
-                                    dies.kopfzeile_zeigen(false, window, cx)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.show_header_row(false, window, cx)
                                 })),
                         )
                     }),
             )
-            .when(maske.show_cc, |inhalt| {
-                inhalt.child(
-                    entwuerfe::kopfzeile("Cc", cx)
-                        .child(div().flex_1().child(entwuerfe::kopffeld(&maske.kopie))),
+            .when(compose_form.show_cc, |content| {
+                content.child(
+                    drafts::header_row("Cc", cx)
+                        .child(div().flex_1().child(drafts::header_field(&compose_form.cc))),
                 )
             })
-            .when(maske.show_bcc, |inhalt| {
-                inhalt.child(
-                    entwuerfe::kopfzeile("Bcc", cx)
-                        .child(div().flex_1().child(entwuerfe::kopffeld(&maske.blindkopie))),
+            .when(compose_form.show_bcc, |content| {
+                content.child(
+                    drafts::header_row("Bcc", cx).child(
+                        div()
+                            .flex_1()
+                            .child(drafts::header_field(&compose_form.bcc)),
+                    ),
                 )
             })
             .child(
-                entwuerfe::kopfzeile("Betreff", cx).child(
+                drafts::header_row("Betreff", cx).child(
                     div()
                         .flex_1()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(entwuerfe::kopffeld(&maske.betreff)),
+                        .child(drafts::header_field(&compose_form.subject)),
                 ),
             );
 
         // Under the subject, as in Outlook and on iOS: what goes along is
         // seen before the text, not after the quote.
-        if !maske.anhaenge.is_empty() {
-            let chip = |name: String, groesse: u64, cx: &App| {
+        if !compose_form.attachments.is_empty() {
+            let chip = |name: String, size: u64, cx: &App| {
                 h_flex()
                     .gap_2()
                     .pl_3()
@@ -5856,33 +5778,33 @@ impl Postfach {
                             .text_color(cx.theme().muted_foreground),
                     )
                     .child(div().text_sm().child(name))
-                    .child(leise(groesse_lesbar(groesse), cx).text_xs())
+                    .child(quiet(size_readable(size), cx).text_xs())
             };
-            let mut ablage = h_flex()
+            let mut attachment_row = h_flex()
                 .gap_2()
                 .flex_wrap()
                 .px_6()
                 .py_2()
                 .border_b_1()
                 .border_color(cx.theme().border);
-            for (stelle, anhang) in maske.anhaenge.iter().enumerate() {
-                ablage = ablage.child(
-                    chip(anhang.file_name.clone(), anhang.size, cx).child(
-                        Button::new(("datei-weg", stelle))
+            for (position, attachment) in compose_form.attachments.iter().enumerate() {
+                attachment_row = attachment_row.child(
+                    chip(attachment.file_name.clone(), attachment.size, cx).child(
+                        Button::new(("datei-weg", position))
                             .ghost()
                             .xsmall()
                             .icon(Symbol::X)
                             .tooltip("Entfernen")
-                            .on_click(cx.listener(move |dies, _, window, cx| {
-                                dies.anhang_entfernen(stelle, window, cx)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.remove_attachment(position, window, cx)
                             })),
                     ),
                 );
             }
-            inhalt = inhalt.child(ablage);
+            content = content.child(attachment_row);
         }
 
-        let fusszeile = h_flex()
+        let footer = h_flex()
             .flex_shrink_0()
             .h(px(36.0))
             .px_6()
@@ -5890,122 +5812,120 @@ impl Postfach {
             .items_center()
             .border_t_1()
             .border_color(cx.theme().border)
-            .child(leise(concat!(taste!("Enter"), " sendet"), cx).text_xs())
+            .child(quiet(concat!(shortcut!("Enter"), " sendet"), cx).text_xs())
             .child(div().flex_1())
-            .child(self.schreibweise_knopf(maske, cx))
+            .child(self.compose_format_button(compose_form, cx))
             .child(
                 Button::new("verwerfen")
                     .ghost()
                     .xsmall()
                     .icon(Symbol::Trash)
                     .label("Verwerfen")
-                    .on_click(
-                        cx.listener(|dies, _, window, cx| dies.schreiben_verwerfen(window, cx)),
-                    ),
+                    .on_click(cx.listener(|this, _, window, cx| this.discard_compose(window, cx))),
             );
 
         v_flex()
             .flex_1()
             .min_w_0()
             .h_full()
-            .key_context(entwuerfe::KONTEXT_MASKE)
-            .on_action(cx.listener(|dies, _: &entwuerfe::SendMail, window, cx| {
-                dies.schreiben_senden(window, cx)
-            }))
-            .child(leiste)
-            .child(inhalt.flex_shrink_0())
-            .child(self.schreibfeld_in_maske(maske))
-            .children(
-                self.hinweis
-                    .clone()
-                    .map(|hinweis| div().px_6().py_1().child(leise(hinweis, cx))),
+            .key_context(drafts::CONTEXT_COMPOSE)
+            .on_action(
+                cx.listener(|this, _: &drafts::SendMail, window, cx| this.send_compose(window, cx)),
             )
-            .child(fusszeile)
+            .child(sidebar)
+            .child(content.flex_shrink_0())
+            .child(self.compose_field_in_form(compose_form))
+            .children(
+                self.hint
+                    .clone()
+                    .map(|hint| div().px_6().py_1().child(quiet(hint, cx))),
+            )
+            .child(footer)
             .into_any_element()
     }
 
-    /// Zeichnet ein Dokument mit den Mitteln von GPUI.
+    /// Draws a document with GPUI's means.
     ///
-    /// Die Zuordnung ist bewusst schlicht: Absatz, Überschrift, Listenpunkt,
-    /// Zitat, Trennlinie, Bild, Tabellenzeile. Mehr kennt das Dokumentmodell
-    /// nicht, und mehr braucht eine Mail nicht. Was ein Newsletter an
-    /// Spaltenlayout mitbringt, wird zu einer Folge von Blöcken — lesbar,
-    /// wenn auch nicht pixelgleich. Das ist der bewusste Preis dafür, keinen
-    /// Browser im Fenster zu haben.
-    /// Die Originalansicht: gerasterte Kacheln untereinander, darüber eine
-    /// unsichtbare Messfläche. Ändert sich die Breite der Spalte, fordert
-    /// die Messung neu an; bis das neue Bild da ist, steht das alte.
-    /// Die Farbe, mit der die gezeichnete Mail unten endet — ihr Grund.
-    fn grund_der_mail(&self, nachricht_id: &str) -> Option<Rgba> {
-        self.originale
-            .get(nachricht_id)?
-            .gezeichnet
+    /// The mapping is deliberately plain: paragraph, heading, list item,
+    /// quote, divider, image, table row. The document model knows no more,
+    /// and a mail needs no more. Whatever column layout a newsletter brings
+    /// becomes a sequence of blocks — readable, if not pixel-identical. That
+    /// is the deliberate price for not having a browser in the window.
+    /// The original view: rasterized tiles below each other, above them an
+    /// invisible measuring surface. If the column's width changes, the
+    /// measurement requests anew; until the new image is there, the old one
+    /// stays.
+    /// The color the drawn mail ends with at the bottom — its background.
+    fn reason_of_the_mail(&self, message_id: &str) -> Option<Rgba> {
+        self.originals
+            .get(message_id)?
+            .drawn
             .as_ref()?
-            .grund
+            .reason
             .map(gpui_kit::rgb)
     }
 
-    fn original_zeichnen(
+    fn draw_original(
         &self,
-        stelle: usize,
-        nachricht_id: &str,
+        position: usize,
+        message_id: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let original = self.originale.get(nachricht_id);
-        let angefordert = original.map(|original| original.angefordert);
-        let flaeche = original
-            .map(|original| original.flaeche.clone())
+        let original = self.originals.get(message_id);
+        let requested = original.map(|original| original.requested);
+        let surface = original
+            .map(|original| original.surface.clone())
             .unwrap_or_default();
-        let gezeichnet = original.and_then(|original| original.gezeichnet.as_ref());
-        let bilder = self
-            .bilder
+        let drawn = original.and_then(|original| original.drawn.as_ref());
+        let images = self
+            .images
             .keys()
-            .filter(|(id, _)| id == nachricht_id)
+            .filter(|(id, _)| id == message_id)
             .count();
 
-        let dies = cx.entity().downgrade();
-        let maus = dies.clone();
-        let maus_id = nachricht_id.to_owned();
-        let id = nachricht_id.to_owned();
-        let messung = canvas(
-            move |grenzen, window, app| {
-                flaeche.set(grenzen);
-                let breite = f32::from(grenzen.size.width).floor();
-                let skala = window.scale_factor();
-                // Nach einem Wechsel Hell/Dunkel neu zeichnen: Eine Mail mit
-                // eigener dunkler Fassung sieht dann anders aus.
-                let dunkel = app.theme().is_dark();
-                if breite >= 1.0 && angefordert != Some((breite, skala, bilder, dunkel)) {
+        let this = cx.entity().downgrade();
+        let mouse = this.clone();
+        let mouse_id = message_id.to_owned();
+        let id = message_id.to_owned();
+        let measurement = canvas(
+            move |bounds, window, app| {
+                surface.set(bounds);
+                let width = f32::from(bounds.size.width).floor();
+                let scale = window.scale_factor();
+                // Redraw after a light/dark switch: a mail with its own dark
+                // version looks different then.
+                let dark = app.theme().is_dark();
+                if width >= 1.0 && requested != Some((width, scale, images, dark)) {
                     window.defer(app, move |window, app| {
-                        dies.update(app, |dies, cx| {
-                            dies.original_anfordern(id, breite, skala, window, cx)
+                        this.update(app, |this, cx| {
+                            this.request_original(id, width, scale, window, cx)
                         })
                         .ok();
                     });
                 }
             },
             {
-                // Bewegung und Loslassen im ganzen Fenster: Wer markiert,
-                // zieht oft über den Rand der Mail hinaus.
-                let dies = maus.clone();
-                let id = maus_id.clone();
+                // Movement and release in the whole window: whoever selects
+                // often drags beyond the edge of the mail.
+                let this = mouse.clone();
+                let id = mouse_id.clone();
                 move |_, _, window, _app| {
                     window.on_mouse_event({
-                        let dies = dies.clone();
+                        let this = this.clone();
                         let id = id.clone();
-                        move |ereignis: &MouseMoveEvent, phase, window, app| {
+                        move |event: &MouseMoveEvent, phase, window, app| {
                             if phase.bubble() {
-                                dies.update(app, |dies, cx| {
-                                    dies.original_maus_bewegt(id.clone(), ereignis, window, cx)
+                                this.update(app, |this, cx| {
+                                    this.original_mouse_moved(id.clone(), event, window, cx)
                                 })
                                 .ok();
                             }
                         }
                     });
-                    window.on_mouse_event(move |ereignis: &MouseUpEvent, phase, window, app| {
-                        if phase.bubble() && ereignis.button == MouseButton::Left {
-                            dies.update(app, |dies, cx| {
-                                dies.original_maus_hoch(id.clone(), ereignis, window, cx)
+                    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, app| {
+                        if phase.bubble() && event.button == MouseButton::Left {
+                            this.update(app, |this, cx| {
+                                this.original_mouse_up(id.clone(), event, window, cx)
                             })
                             .ok();
                         }
@@ -6018,171 +5938,167 @@ impl Postfach {
         .left_0()
         .size_full();
 
-        let id = nachricht_id.to_owned();
-        let zeiger = original.map(|original| &original.zeiger);
-        let mut flaeche = div()
-            .id(("original", stelle))
+        let id = message_id.to_owned();
+        let pointer = original.map(|original| &original.pointer);
+        let mut surface = div()
+            .id(("original", position))
             .relative()
             .w_full()
             .overflow_hidden()
-            .child(messung)
-            // Hand über Verweisen, Schreibmarke über Text (#734).
-            .when(zeiger.is_some_and(|ort| ort.link.is_some()), |f| {
+            .child(measurement)
+            // Hand over links, text cursor over text (#734).
+            .when(pointer.is_some_and(|place| place.link.is_some()), |f| {
                 f.cursor_pointer()
             })
             .when(
-                zeiger.is_some_and(|ort| ort.link.is_none() && ort.text),
+                pointer.is_some_and(|place| place.link.is_none() && place.text),
                 |f| f.cursor_text(),
             )
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |dies, ereignis: &MouseDownEvent, window, cx| {
-                    dies.original_maus_runter(id.clone(), ereignis, window, cx)
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.original_mouse_down(id.clone(), event, window, cx)
                 }),
             );
-        // Die Mail füllt die Spalte bis an die Kanten, auf ihrem eigenen
-        // Hintergrund (#11523, früher ein abgerundetes Blatt mit Rand: „lenkt
-        // ab“). Im Dunkeln steht eine helle Mail damit als helle Fläche unter
-        // dem dunklen Kopf — wie in Outlook und Thunderbird.
-        flaeche = match gezeichnet {
-            Some(gezeichnet) => {
-                let kacheln = gezeichnet
-                    .kacheln
-                    .iter()
-                    .map(|(oben, breite, hoehe, bild)| {
-                        img(ImageSource::Render(bild.clone()))
-                            .absolute()
-                            .top(px(*oben))
-                            .left_0()
-                            .w(px(*breite))
-                            .h(px(*hoehe))
-                    });
-                match original.filter(|original| original.zu_breit()) {
-                    // Breiter als die Spalte (feste 600 Punkte, schmales
-                    // Fenster): waagerecht rollen wie Thunderbird, statt
-                    // abzuschneiden. Das Mausrad bleibt bei der Spalte; die
-                    // Mail rollt mit der Leiste, waagerechtem Wischen oder
-                    // Umschalt+Rad.
-                    Some(original) => flaeche
-                        .h(px(gezeichnet.hoehe + ROLLLEISTE))
+        // The mail fills the column to the edges, on its own background
+        // (#11523, formerly a rounded sheet with a border: "lenkt ab"). In
+        // the dark a light mail thus stands as a light surface below the dark
+        // header — as in Outlook and Thunderbird.
+        surface = match drawn {
+            Some(drawn) => {
+                let tiles = drawn.tiles.iter().map(|(top, width, height, image)| {
+                    img(ImageSource::Render(image.clone()))
+                        .absolute()
+                        .top(px(*top))
+                        .left_0()
+                        .w(px(*width))
+                        .h(px(*height))
+                });
+                match original.filter(|original| original.too_wide()) {
+                    // Wider than the column (fixed 600 points, narrow
+                    // window): scroll horizontally like Thunderbird instead
+                    // of cutting off. The mouse wheel stays with the column;
+                    // the mail scrolls with the bar, horizontal swiping or
+                    // Shift+wheel.
+                    Some(original) => surface
+                        .h(px(drawn.height + SCROLLBAR))
                         .child(
                             div()
-                                .id(("original-rolle", stelle))
+                                .id(("original-rolle", position))
                                 .absolute()
                                 .top_0()
                                 .left_0()
                                 .size_full()
                                 .overflow_x_scroll()
                                 .restrict_scroll_to_axis()
-                                .track_scroll(&original.rolle)
+                                .track_scroll(&original.role)
                                 .child(
                                     div()
                                         .relative()
                                         .flex_none()
-                                        .w(px(gezeichnet.breite))
-                                        .h(px(gezeichnet.hoehe))
-                                        .children(kacheln),
+                                        .w(px(drawn.width))
+                                        .h(px(drawn.height))
+                                        .children(tiles),
                                 ),
                         )
-                        .horizontal_scrollbar(&original.rolle),
-                    None => flaeche.h(px(gezeichnet.hoehe)).children(kacheln),
+                        .horizontal_scrollbar(&original.role),
+                    None => surface.h(px(drawn.height)).children(tiles),
                 }
             }
-            None => flaeche
+            None => surface
                 .h(px(120.0))
                 .px_8()
                 .py_3()
-                .child(leise("Wird gezeichnet …".to_owned(), cx)),
+                .child(quiet("Wird gezeichnet …".to_owned(), cx)),
         };
-        flaeche.into_any_element()
+        surface.into_any_element()
     }
 
-    fn dokument_zeichnen(
+    fn draw_document(
         &self,
-        nachricht: usize,
-        nachricht_id: &str,
-        dokument: &MailDocument,
-        zitate_zeigen: bool,
+        message: usize,
+        message_id: &str,
+        document: &MailDocument,
+        show_quotes: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let mut spalte = v_flex().gap_1p5().text_sm();
-        // Wie viele Blöcke in Folge zitiert sind — für die Beschriftung des
-        // Klappknopfs, der an Stelle des ersten steht.
-        let mut zitat_seit: Option<usize> = None;
+        let mut column = v_flex().gap_1p5().text_sm();
+        // How many blocks in a row are quoted — for the label of the fold
+        // button that stands in place of the first one.
+        let mut quote_since: Option<usize> = None;
 
-        for (stelle, block) in dokument.blocks.iter().enumerate() {
-            let zitiert = matches!(block, Block::Paragraph { quote_level: zitatebene, .. } if *zitatebene > 0);
-            if zitiert && zitat_seit.is_none() {
-                zitat_seit = Some(stelle);
-                let laenge = dokument.blocks[stelle..]
+        for (position, block) in document.blocks.iter().enumerate() {
+            let quoted = matches!(block, Block::Paragraph { quote_level, .. } if *quote_level > 0);
+            if quoted && quote_since.is_none() {
+                quote_since = Some(position);
+                let length = document.blocks[position..]
                     .iter()
-                    .take_while(|block| matches!(block, Block::Paragraph { quote_level: zitatebene, .. } if *zitatebene > 0))
+                    .take_while(|block| matches!(block, Block::Paragraph { quote_level, .. } if *quote_level > 0))
                     .count();
-                spalte = spalte.child(self.zitatknopf(
-                    nachricht,
-                    stelle,
-                    nachricht_id,
-                    laenge,
-                    zitate_zeigen,
+                column = column.child(self.quote_button(
+                    message,
+                    position,
+                    message_id,
+                    length,
+                    show_quotes,
                     cx,
                 ));
-            } else if !zitiert {
-                zitat_seit = None;
+            } else if !quoted {
+                quote_since = None;
             }
-            if zitiert && !zitate_zeigen {
+            if quoted && !show_quotes {
                 continue;
             }
 
-            let id = ElementId::from(SharedString::from(format!("block-{nachricht}-{stelle}")));
+            let id = ElementId::from(SharedString::from(format!("block-{message}-{position}")));
             let element: AnyElement = match block {
                 Block::Paragraph {
-                    sections: abschnitte,
-                    quote_level: zitatebene,
+                    sections,
+                    quote_level,
                 } => {
-                    let absatz = self.fliesstext(id, abschnitte, cx);
-                    if *zitatebene > 0 {
-                        // Zitate werden eingerückt UND mit einem Strich
-                        // versehen: Einrückung allein geht beim Überfliegen
-                        // unter, und bei vierfach gestapelten Verläufen
-                        // bleibt sonst kein Platz mehr.
+                    let paragraph = self.body_text(id, sections, cx);
+                    if *quote_level > 0 {
+                        // Quotes are indented AND given a bar: indentation
+                        // alone gets lost when skimming, and with fourfold
+                        // stacked histories there is otherwise no room left.
                         div()
-                            .ml(px(10.0 * (*zitatebene as f32)))
+                            .ml(px(10.0 * (*quote_level as f32)))
                             .pl_2()
                             .border_l_2()
                             .border_color(cx.theme().border)
                             .text_color(cx.theme().muted_foreground)
-                            .child(absatz)
+                            .child(paragraph)
                             .into_any_element()
                     } else {
-                        absatz.into_any_element()
+                        paragraph.into_any_element()
                     }
                 }
                 Block::Heading {
-                    level: stufe,
-                    sections: abschnitte,
+                    level: step,
+                    sections,
                 } => {
-                    let groesse = match stufe {
+                    let size = match step {
                         1 => px(20.0),
                         2 => px(17.0),
                         3 => px(15.0),
                         _ => px(14.0),
                     };
                     div()
-                        .text_size(groesse)
+                        .text_size(size)
                         .font_weight(FontWeight::BOLD)
-                        .child(self.fliesstext(id, abschnitte, cx))
+                        .child(self.body_text(id, sections, cx))
                         .into_any_element()
                 }
                 Block::ListItem {
-                    sections: abschnitte,
-                    depth: ebene,
-                    number: nummer,
+                    sections,
+                    depth: level,
+                    number: index,
                 } => {
-                    let zeichen = match nummer {
-                        Some(nummer) => format!("{nummer}."),
+                    let chars = match index {
+                        Some(index) => format!("{index}."),
                         None => "•".to_owned(),
                     };
-                    listenzeile(zeichen, *ebene as f32, self.fliesstext(id, abschnitte, cx))
+                    list_row(chars, *level as f32, self.body_text(id, sections, cx))
                         .into_any_element()
                 }
                 Block::Divider => div()
@@ -6192,90 +6108,89 @@ impl Postfach {
                     .bg(cx.theme().border)
                     .into_any_element(),
                 Block::ComposeImage {
-                    source: quelle,
-                    old: alt,
+                    source,
+                    old: old_result,
                 } => {
-                    // `cid:`-Bilder kommen aus der Mail selbst und sind
-                    // gleich da. Externe nur, wenn sie für diese Nachricht
-                    // erlaubt wurden — sonst bleibt der Platzhalter.
-                    match self.bilder.get(&(nachricht_id.to_owned(), quelle.clone())) {
-                        Some(bild) => img(ImageSource::Image(bild.clone()))
+                    // `cid:` images come from the mail itself and are there
+                    // right away. Remote ones only if they were allowed for
+                    // this message — otherwise the placeholder stays.
+                    match self.images.get(&(message_id.to_owned(), source.clone())) {
+                        Some(image) => img(ImageSource::Image(image.clone()))
                             .max_w(px(640.0))
                             .object_fit(ObjectFit::ScaleDown)
                             .into_any_element(),
                         None => {
-                            let beschriftung = if alt.trim().is_empty() {
-                                format!("[Bild: {}]", kurz(quelle))
+                            let label = if old_result.trim().is_empty() {
+                                format!("[Bild: {}]", short(source))
                             } else {
-                                format!("[Bild: {alt}]")
+                                format!("[Bild: {old_result}]")
                             };
-                            leise(beschriftung, cx).into_any_element()
+                            quiet(label, cx).into_any_element()
                         }
                     }
                 }
                 Block::TableRow {
-                    cells: zellen,
-                    header_line: kopfzeile,
-                } => tabellenzeile(zellen, *kopfzeile).into_any_element(),
+                    cells,
+                    header_line: header_row,
+                } => table_row(cells, *header_row).into_any_element(),
             };
 
-            spalte = spalte.child(element);
+            column = column.child(element);
         }
 
-        spalte
+        column
     }
 
-    /// Ein Absatz mit fett, kursiv und Verweisen. GPUI zeichnet ihn als
-    /// EINEN Text mit Hervorhebungen über Bereiche — das hält Zeilenumbruch
-    /// und Auswahl über die Abschnittsgrenzen hinweg richtig.
-    fn fliesstext(
+    /// A paragraph with bold, italic and links. GPUI draws it as ONE text
+    /// with highlights over ranges — that keeps line wrapping and selection
+    /// right across the section boundaries.
+    fn body_text(
         &self,
         id: ElementId,
-        abschnitte: &[TextSection],
+        sections: &[TextSection],
         cx: &mut Context<Self>,
-    ) -> lesetext::Lesetext {
-        let (text, hervorhebungen, verweise) = zusammensetzen(abschnitte, cx.theme().link);
-        let (bereiche, ziele): (Vec<_>, Vec<_>) = verweise
+    ) -> selectable_text::SelectableText {
+        let (text, highlights, links) = compose_parts(sections, cx.theme().link);
+        let (ranges, targets): (Vec<_>, Vec<_>) = links
             .into_iter()
-            .map(|(bereich, ziel)| {
-                let sichtbar = text.get(bereich.clone()).unwrap_or_default().to_owned();
-                (bereich, (ziel, sichtbar))
+            .map(|(range, target)| {
+                let visible = text.get(range.clone()).unwrap_or_default().to_owned();
+                (range, (target, visible))
             })
             .unzip();
-        let ziele = std::rc::Rc::new(ziele);
-        let reihenfolge = lesetext::reihenfolge_aus(&id);
-        let dies = cx.entity().downgrade();
-        let ueber = dies.clone();
-        let ueber_ziele = ziele.clone();
-        lesetext::Lesetext::new(id, text, hervorhebungen, cx.theme().selection)
-            .reihenfolge(reihenfolge)
-            .verweise(
-                bereiche,
-                move |nummer, window, cx| {
-                    if let Some((ziel, sichtbar)) = ziele.get(nummer).cloned() {
-                        dies.update(cx, |dies, cx| {
-                            dies.verweis_geklickt(ziel, Some(sichtbar), window, cx)
+        let targets = std::rc::Rc::new(targets);
+        let order = selectable_text::order_from(&id);
+        let this = cx.entity().downgrade();
+        let over = this.clone();
+        let over_targets = targets.clone();
+        selectable_text::SelectableText::new(id, text, highlights, cx.theme().selection)
+            .order(order)
+            .links(
+                ranges,
+                move |index, window, cx| {
+                    if let Some((target, visible)) = targets.get(index).cloned() {
+                        this.update(cx, |this, cx| {
+                            this.link_clicked(target, Some(visible), window, cx)
                         })
                         .ok();
                     }
                 },
-                move |nummer, _window, cx| {
-                    let ziel =
-                        nummer.and_then(|nummer| ueber_ziele.get(nummer).map(|z| z.0.clone()));
-                    ueber
-                        .update(cx, |dies, cx| {
-                            if dies.zeiger_ziel != ziel {
-                                dies.zeiger_ziel = ziel;
-                                cx.notify();
-                            }
-                        })
-                        .ok();
+                move |index, _window, cx| {
+                    let target =
+                        index.and_then(|index| over_targets.get(index).map(|z| z.0.clone()));
+                    over.update(cx, |this, cx| {
+                        if this.pointer_target != target {
+                            this.pointer_target = target;
+                            cx.notify();
+                        }
+                    })
+                    .ok();
                 },
             )
     }
 
-    /// Rechts, wenn nichts geöffnet ist.
-    fn spalte_leer(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// On the right, when nothing is open.
+    fn column_empty(&self, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
             .id("spalte-leer")
             .flex_1()
@@ -6294,84 +6209,82 @@ impl Postfach {
                     .text_color(cx.theme().muted_foreground)
                     .child("Kein Gespräch ausgewählt"),
             )
-            .when_some(self.hinweis.clone(), |spalte, hinweis| {
-                spalte.child(div().max_w(px(480.0)).text_sm().child(hinweis))
+            .when_some(self.hint.clone(), |column, hint| {
+                column.child(div().max_w(px(480.0)).text_sm().child(hint))
             })
     }
 }
 
-/// Ein Absatz als ein Text: der Text selbst, seine Hervorhebungen und die
-/// Bereiche, die auf etwas verweisen.
-type Zusammengesetzt = (
+/// A paragraph as one text: the text itself, its highlights and the ranges
+/// that link to something.
+type Composed = (
     String,
     Vec<(Range<usize>, HighlightStyle)>,
     Vec<(Range<usize>, String)>,
 );
 
-/// Fügt die Abschnitte eines Absatzes zu einem Text zusammen und merkt sich,
-/// welcher Bereich wie hervorgehoben ist und wohin er verweist.
+/// Joins the sections of a paragraph into one text and records which range
+/// is highlighted how and where it links to.
 ///
-/// Die Bereiche zählen in BYTES, nicht in Zeichen — so rechnet GPUI. Mit
-/// Umlauten im Text liegt eine Zählung in Zeichen sonst mitten in einem
-/// Zeichen, und der Text lässt sich nicht mehr zeichnen.
-fn zusammensetzen(abschnitte: &[TextSection], verweisfarbe: Hsla) -> Zusammengesetzt {
+/// The ranges count in BYTES, not in characters — that is how GPUI counts.
+/// With umlauts in the text, a count in characters would otherwise land in
+/// the middle of a character, and the text can no longer be drawn.
+fn compose_parts(sections: &[TextSection], link_color: Hsla) -> Composed {
     let mut text = String::new();
-    let mut hervorhebungen = Vec::new();
-    let mut verweise = Vec::new();
+    let mut highlights = Vec::new();
+    let mut links = Vec::new();
 
-    for abschnitt in abschnitte {
-        let anfang = text.len();
-        text.push_str(&abschnitt.text);
-        let bereich = anfang..text.len();
-        if bereich.is_empty() {
+    for section in sections {
+        let begin = text.len();
+        text.push_str(&section.text);
+        let range = begin..text.len();
+        if range.is_empty() {
             continue;
         }
 
-        let mut stil = HighlightStyle::default();
-        if abschnitt.bold {
-            stil.font_weight = Some(FontWeight::BOLD);
+        let mut style = HighlightStyle::default();
+        if section.bold {
+            style.font_weight = Some(FontWeight::BOLD);
         }
-        if abschnitt.italic {
-            stil.font_style = Some(FontStyle::Italic);
+        if section.italic {
+            style.font_style = Some(FontStyle::Italic);
         }
-        if let Some(ziel) = &abschnitt.link {
-            stil.color = Some(verweisfarbe);
-            stil.underline = Some(UnderlineStyle {
+        if let Some(target) = &section.link {
+            style.color = Some(link_color);
+            style.underline = Some(UnderlineStyle {
                 thickness: px(1.0),
-                color: Some(verweisfarbe),
+                color: Some(link_color),
                 wavy: false,
             });
-            verweise.push((bereich.clone(), ziel.clone()));
+            links.push((range.clone(), target.clone()));
         }
-        if stil != HighlightStyle::default() {
-            hervorhebungen.push((bereich, stil));
+        if style != HighlightStyle::default() {
+            highlights.push((range, style));
         }
     }
 
-    (text, hervorhebungen, verweise)
+    (text, highlights, links)
 }
 
-/// Alle Bildquellen einer HTML-Nachricht.
-/// Ein fremdes Bild, das sich aus dem Netz holen liesse. Nur das zählt als
-/// „externes Bild nicht geladen": Outlook mobil schickt etwa
-/// `blob:outlook-mobile-compose:///…` — ein Verweis in den Speicher des
-/// Telefons, das die Mail geschrieben hat. Den lädt kein Programm, und
-/// „Bilder laden" würde etwas versprechen, das nicht kommt (#11546).
-fn aus_dem_netz(quelle: &str) -> bool {
-    let klein = quelle.trim_start().to_ascii_lowercase();
-    klein.starts_with("https://") || klein.starts_with("http://")
+/// All image sources of an HTML message.
+/// A remote image that could be fetched from the network. Only that counts
+/// as "external image not loaded": Outlook mobile, for example, sends
+/// `blob:outlook-mobile-compose:///…` — a link into the memory of the phone
+/// that wrote the mail. No program loads that, and "Bilder laden" would
+/// promise something that does not come (#11546).
+fn from_the_network(source: &str) -> bool {
+    let small = source.trim_start().to_ascii_lowercase();
+    small.starts_with("https://") || small.starts_with("http://")
 }
 
-fn bildquellen(nachricht: &MessageInfo) -> Vec<String> {
-    match &nachricht.body {
-        mail_core::Body::Html {
-            document: dokument, ..
-        } => dokument
+fn image_sources(message: &MessageInfo) -> Vec<String> {
+    match &message.body {
+        mail_core::Body::Html { document, .. } => document
             .blocks
             .iter()
             .filter_map(|block| match block {
-                Block::ComposeImage { source: quelle, .. } if !quelle.trim().is_empty() => {
-                    Some(quelle.clone())
+                Block::ComposeImage { source, .. } if !source.trim().is_empty() => {
+                    Some(source.clone())
                 }
                 _ => None,
             })
@@ -6380,33 +6293,30 @@ fn bildquellen(nachricht: &MessageInfo) -> Vec<String> {
     }
 }
 
-/// Eine Kachel aus der Originalansicht als Bild für GPUI. GPUI will BGRA,
-/// vello liefert RGBA — also die Kanäle tauschen. Die Pixel sind deckend,
-/// vormultipliziert oder nicht macht damit keinen Unterschied.
-fn kachelbild(kachel: &mail_html::Tile) -> Arc<RenderImage> {
-    let mut bgra = kachel.rgba.clone();
+/// A tile from the original view as an image for GPUI. GPUI wants BGRA,
+/// vello delivers RGBA — so swap the channels. The pixels are opaque, so
+/// premultiplied or not makes no difference.
+fn tile_image(tile: &mail_html::Tile) -> Arc<RenderImage> {
+    let mut bgra = tile.rgba.clone();
     for pixel in bgra.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
-    let puffer = image::RgbaImage::from_raw(kachel.width, kachel.height, bgra)
-        .unwrap_or_else(|| image::RgbaImage::new(kachel.width.max(1), kachel.height.max(1)));
-    Arc::new(RenderImage::new(vec![image::Frame::new(puffer)]))
+    let buffer = image::RgbaImage::from_raw(tile.width, tile.height, bgra)
+        .unwrap_or_else(|| image::RgbaImage::new(tile.width.max(1), tile.height.max(1)));
+    Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]))
 }
 
-/// Die Bilder einer alten Darstellung aus dem Grafikspeicher nehmen. GPUI
-/// hält jedes `RenderImage` im Atlas, bis man es ausdrücklich freigibt —
-/// sonst wächst er bei jedem Ziehen am Fenster um eine ganze Mail.
-fn bilder_freigeben(gezeichnet: Option<Gezeichnet>, window: &mut Window, cx: &mut App) {
-    for (_, _, _, bild) in gezeichnet
-        .into_iter()
-        .flat_map(|gezeichnet| gezeichnet.kacheln)
-    {
-        cx.drop_image(bild, Some(window));
+/// Take the images of an old rendering out of graphics memory. GPUI keeps
+/// every `RenderImage` in the atlas until it is released explicitly —
+/// otherwise the atlas grows by a whole mail with every drag on the window.
+fn allow_images(drawn: Option<Drawn>, window: &mut Window, cx: &mut App) {
+    for (_, _, _, image) in drawn.into_iter().flat_map(|drawn| drawn.tiles) {
+        cx.drop_image(image, Some(window));
     }
 }
 
-fn bildformat(medientyp: &str) -> Option<ImageFormat> {
-    Some(match medientyp.to_ascii_lowercase().as_str() {
+fn image_format(media_type: &str) -> Option<ImageFormat> {
+    Some(match media_type.to_ascii_lowercase().as_str() {
         "image/png" => ImageFormat::Png,
         "image/jpeg" | "image/jpg" | "image/pjpeg" => ImageFormat::Jpeg,
         "image/webp" => ImageFormat::Webp,
@@ -6418,297 +6328,295 @@ fn bildformat(medientyp: &str) -> Option<ImageFormat> {
     })
 }
 
-/// Text in Gruppen zerlegen: zusammenhängende zitierte Zeilen („> …") und
-/// alles dazwischen. Leere Zeilen am Rand einer Gruppe fallen weg.
-fn zeilengruppen(text: &str) -> Vec<(bool, Vec<&str>)> {
-    let mut gruppen: Vec<(bool, Vec<&str>)> = Vec::new();
-    for zeile in text.trim_end().lines() {
-        let zitat = zeile.trim_start().starts_with('>');
-        match gruppen.last_mut() {
-            Some((art, zeilen)) if *art == zitat => zeilen.push(zeile),
-            // Eine leere Zeile mitten im Zitat beendet es nicht.
-            Some((true, zeilen)) if zeile.trim().is_empty() => zeilen.push(zeile),
-            _ => gruppen.push((zitat, vec![zeile])),
+/// Split text into groups: contiguous quoted lines ("> …") and everything
+/// in between. Empty lines at the edge of a group are dropped.
+fn line_groups(text: &str) -> Vec<(bool, Vec<&str>)> {
+    let mut groups: Vec<(bool, Vec<&str>)> = Vec::new();
+    for row in text.trim_end().lines() {
+        let quote = row.trim_start().starts_with('>');
+        match groups.last_mut() {
+            Some((kind, rows)) if *kind == quote => rows.push(row),
+            // An empty line in the middle of a quote does not end it.
+            Some((true, rows)) if row.trim().is_empty() => rows.push(row),
+            _ => groups.push((quote, vec![row])),
         }
     }
-    for (_, zeilen) in &mut gruppen {
-        while zeilen.last().is_some_and(|zeile| zeile.trim().is_empty()) {
-            zeilen.pop();
+    for (_, rows) in &mut groups {
+        while rows.last().is_some_and(|row| row.trim().is_empty()) {
+            rows.pop();
         }
-        while zeilen.first().is_some_and(|zeile| zeile.trim().is_empty()) {
-            zeilen.remove(0);
+        while rows.first().is_some_and(|row| row.trim().is_empty()) {
+            rows.remove(0);
         }
     }
-    gruppen.retain(|(_, zeilen)| !zeilen.is_empty());
-    gruppen
+    groups.retain(|(_, rows)| !rows.is_empty());
+    groups
 }
 
-/// Adressen in einem Text als Verweise markieren.
-fn verweise_finden(text: &str) -> Vec<TextSection> {
-    let mut abschnitte = Vec::new();
+/// Mark addresses in a text as links.
+fn find_links(text: &str) -> Vec<TextSection> {
+    let mut sections = Vec::new();
     let mut rest = text;
-    while let Some(anfang) = ["https://", "http://", "mailto:"]
+    while let Some(begin) = ["https://", "http://", "mailto:"]
         .iter()
-        .filter_map(|praefix| rest.find(praefix))
+        .filter_map(|prefix| rest.find(prefix))
         .min()
     {
-        if anfang > 0 {
-            abschnitte.push(TextSection {
-                text: rest[..anfang].to_owned(),
+        if begin > 0 {
+            sections.push(TextSection {
+                text: rest[..begin].to_owned(),
                 bold: false,
                 italic: false,
                 link: None,
             });
         }
-        let ab = &rest[anfang..];
-        let mut laenge = ab
-            .find(|zeichen: char| zeichen.is_whitespace() || matches!(zeichen, '<' | '>' | '"'))
-            .unwrap_or(ab.len());
-        // Satzzeichen am Ende gehören zum Satz, nicht zur Adresse.
-        while laenge > 0 && ab[..laenge].ends_with(['.', ',', ';', ':', ')', '!', '?']) {
-            laenge -= 1;
+        let tail = &rest[begin..];
+        let mut length = tail
+            .find(|chars: char| chars.is_whitespace() || matches!(chars, '<' | '>' | '"'))
+            .unwrap_or(tail.len());
+        // Punctuation at the end belongs to the sentence, not the address.
+        while length > 0 && tail[..length].ends_with(['.', ',', ';', ':', ')', '!', '?']) {
+            length -= 1;
         }
-        let adresse = &ab[..laenge];
-        abschnitte.push(TextSection {
-            text: adresse.to_owned(),
+        let address = &tail[..length];
+        sections.push(TextSection {
+            text: address.to_owned(),
             bold: false,
             italic: false,
-            link: Some(adresse.to_owned()),
+            link: Some(address.to_owned()),
         });
-        rest = &ab[laenge..];
-        if laenge == 0 {
-            abschnitte.push(TextSection {
+        rest = &tail[length..];
+        if length == 0 {
+            sections.push(TextSection {
                 text: rest.to_owned(),
                 bold: false,
                 italic: false,
                 link: None,
             });
-            return abschnitte;
+            return sections;
         }
     }
     if !rest.is_empty() {
-        abschnitte.push(TextSection {
+        sections.push(TextSection {
             text: rest.to_owned(),
             bold: false,
             italic: false,
             link: None,
         });
     }
-    abschnitte
+    sections
 }
 
-/// Zieht ein offenes Gespräch auf den Stand des Kerns nach und nennt die
-/// Nachrichten, die dazukamen.
+/// Catches an open conversation up to the core's state and names the
+/// messages that were added.
 ///
-/// Neue kommen ans Ende, auch wenn ihr Datum älter ist: Dazwischen
-/// geschoben würden sie den Text, der gerade gelesen wird, verrücken. Beim
-/// nächsten Öffnen stehen sie nach Datum. Von vorhandenen ändert sich nur
-/// die Flagge — der Körper einer Mail ändert sich nicht.
+/// New ones go to the end, even if their date is older: pushed in between,
+/// they would shift the text being read. On the next opening they are in
+/// date order. Of existing ones only the flag changes — the body of a mail
+/// does not change.
 ///
-/// Ist von dem, was dasteht, nichts mehr im Ordner (anderswo archiviert
-/// oder gelöscht), bleibt es stehen: Niemandem wird der Text weggezogen,
-/// den er gerade liest.
-/// Welche zugeklappten Nachrichten als „N ältere“ zusammengefasst stehen:
-/// in einer Strecke zugeklappter Nachrichten nach der ersten alle bis auf
-/// die letzten beiden — und nur, wenn es mindestens zwei sind. Die erste
-/// bleibt sichtbar (wie fing es an?), die letzten beiden vor dem Offenen
-/// auch (worauf antwortet das?).
-fn buendel(
-    nachrichten: &[MessageInfo],
-    aufgeklappt: &HashSet<String>,
-) -> Option<std::ops::Range<usize>> {
+/// If nothing of what is shown is in the folder any more (archived or
+/// deleted elsewhere), it stays: nobody has the text they are reading
+/// pulled away.
+/// Which collapsed messages are grouped as "N ältere": in a run of
+/// collapsed messages after the first, all but the last two — and only if
+/// there are at least two. The first stays visible (how did it start?), the
+/// last two before the open one too (what does it reply to?).
+fn bundle(messages: &[MessageInfo], expanded: &HashSet<String>) -> Option<std::ops::Range<usize>> {
     let mut start = None;
-    for (stelle, nachricht) in nachrichten.iter().enumerate().skip(1) {
-        let zu = !aufgeklappt.contains(&nachricht.id);
-        match (zu, start) {
-            (true, None) => start = Some(stelle),
-            (false, Some(anfang)) => {
-                if stelle - anfang >= 4 {
-                    return Some(anfang..stelle - 2);
+    for (position, message) in messages.iter().enumerate().skip(1) {
+        let closed = !expanded.contains(&message.id);
+        match (closed, start) {
+            (true, None) => start = Some(position),
+            (false, Some(begin)) => {
+                if position - begin >= 4 {
+                    return Some(begin..position - 2);
                 }
                 start = None;
             }
             _ => {}
         }
     }
-    let anfang = start?;
-    (nachrichten.len() - anfang >= 4).then(|| anfang..nachrichten.len() - 2)
+    let begin = start?;
+    (messages.len() - begin >= 4).then(|| begin..messages.len() - 2)
 }
 
-/// Die gefalteten Fassungen einer HTML-Mail als Dokument (schlichte
-/// Ansicht): ohne Verlauf, ohne Verlauf und Signatur.
-fn gefaltete_dokumente(
-    nachrichten: &[MessageInfo],
+/// The folded versions of an HTML mail as a document (plain view): without
+/// history, without history and signature.
+fn folded_documents(
+    messages: &[MessageInfo],
 ) -> HashMap<String, (Option<MailDocument>, Option<MailDocument>)> {
-    nachrichten
+    messages
         .iter()
-        .filter(|nachricht| matches!(nachricht.body, mail_core::Body::Html { .. }))
-        .filter_map(|nachricht| {
-            let faltung = nachricht.quote_fold.as_ref()?;
-            let zerlegt =
+        .filter(|message| matches!(message.body, mail_core::Body::Html { .. }))
+        .filter_map(|message| {
+            let quote_fold = message.quote_fold.as_ref()?;
+            let parsed =
                 |html: &Option<String>| html.as_deref().map(mail_core::document::from_html);
             Some((
-                nachricht.id.clone(),
+                message.id.clone(),
                 (
-                    zerlegt(&faltung.without_quote),
-                    zerlegt(&faltung.without_signature),
+                    parsed(&quote_fold.without_quote),
+                    parsed(&quote_fold.without_signature),
                 ),
             ))
         })
         .collect()
 }
 
-fn nachrichten_nachziehen(offen: &mut Vec<MessageInfo>, frisch: Vec<MessageInfo>) -> Vec<String> {
-    let bleibt = |id: &str| frisch.iter().any(|nachricht| nachricht.id == id);
-    if !offen.is_empty() && !offen.iter().any(|nachricht| bleibt(&nachricht.id)) {
+fn catch_up_messages(is_open: &mut Vec<MessageInfo>, fresh: Vec<MessageInfo>) -> Vec<String> {
+    let stays = |id: &str| fresh.iter().any(|message| message.id == id);
+    if !is_open.is_empty() && !is_open.iter().any(|message| stays(&message.id)) {
         return Vec::new();
     }
-    offen.retain(|nachricht| bleibt(&nachricht.id));
-    let mut neue = Vec::new();
-    for nachricht in frisch {
-        match offen.iter_mut().find(|alte| alte.id == nachricht.id) {
-            Some(alte) => {
-                alte.unread = nachricht.unread;
-                // Eine neue Nachricht kann belegen, was vorher nicht belegt
-                // war; die Faltung rechnet der Kern über das ganze Gespräch.
-                alte.quote_fold = nachricht.quote_fold;
-                alte.reply_to_id = nachricht.reply_to_id;
+    is_open.retain(|message| stays(&message.id));
+    let mut new_items = Vec::new();
+    for message in fresh {
+        match is_open
+            .iter_mut()
+            .find(|old_ones| old_ones.id == message.id)
+        {
+            Some(old_ones) => {
+                old_ones.unread = message.unread;
+                // A new message can prove what was not proven before; the
+                // core computes the fold over the whole conversation.
+                old_ones.quote_fold = message.quote_fold;
+                old_ones.reply_to_id = message.reply_to_id;
             }
             None => {
-                neue.push(nachricht.id.clone());
-                offen.push(nachricht);
+                new_items.push(message.id.clone());
+                is_open.push(message);
             }
         }
     }
-    // Eigene Antworten aus „Gesendet“ kommen oft erst nach, sind aber älter
-    // als die letzte Nachricht. Stabil: Gleiche Zeiten behalten ihre Folge.
-    offen.sort_by_key(|nachricht| nachricht.sent_at);
-    neue
+    // Own replies from "Gesendet" often arrive later, but are older than the
+    // last message. Stable: equal times keep their order.
+    is_open.sort_by_key(|message| message.sent_at);
+    new_items
 }
 
-/// Worauf „Antworten“ sich bezieht: die letzte aufgeklappte Nachricht; sind
-/// alle zu, die letzte.
-fn antwortziel<'a>(
-    nachrichten: &'a [MessageInfo],
-    aufgeklappt: &HashSet<String>,
+/// What "Antworten" refers to: the last expanded message; if all are
+/// collapsed, the last one.
+fn reply_target<'a>(
+    messages: &'a [MessageInfo],
+    expanded: &HashSet<String>,
 ) -> Option<&'a MessageInfo> {
-    nachrichten
+    messages
         .iter()
         .rev()
-        .find(|nachricht| aufgeklappt.contains(&nachricht.id))
-        .or_else(|| nachrichten.last())
+        .find(|message| expanded.contains(&message.id))
+        .or_else(|| messages.last())
 }
 
-/// Derselbe Treffer: dasselbe Gespräch im selben Ordner.
-fn selber_treffer(a: &SearchHit, b: &SearchHit) -> bool {
+/// The same hit: the same conversation in the same folder.
+fn same_hit(a: &SearchHit, b: &SearchHit) -> bool {
     a.folder_id == b.folder_id && a.row.thread_id == b.row.thread_id
 }
 
-/// Führt eine offene Trefferliste mit einer neuen Suche zusammen: Inhalt
-/// aus der neuen, Reihenfolge der schon gezeigten aus der alten. Neue
-/// Treffer kommen nach Datum dazu — frische Post also oben.
-fn treffer_zusammenfuehren(alt: &[SearchHit], neu: Vec<SearchHit>) -> Vec<SearchHit> {
-    let (mut bekannte, dazu): (Vec<_>, Vec<_>) = neu
+/// Merges an open hit list with a new search: content from the new one, the
+/// order of those already shown from the old one. New hits are added by
+/// date — so fresh mail at the top.
+fn merge_hits(old_result: &[SearchHit], new: Vec<SearchHit>) -> Vec<SearchHit> {
+    let (mut known, also): (Vec<_>, Vec<_>) = new
         .into_iter()
-        .partition(|treffer| alt.iter().any(|alter| selber_treffer(alter, treffer)));
+        .partition(|hits| old_result.iter().any(|old_hit| same_hit(old_hit, hits)));
 
-    // Das Datum, unter dem ein Treffer dort steht, wo er steht. Kam in sein
-    // Gespräch gerade Post, ist sein eigenes jünger als sein Platz.
-    let mut liste: Vec<(i64, SearchHit)> = Vec::with_capacity(bekannte.len() + dazu.len());
-    for alter in alt {
-        if let Some(stelle) = bekannte.iter().position(|t| selber_treffer(alter, t)) {
-            liste.push((alter.row.last_message_at, bekannte.swap_remove(stelle)));
+    // The date under which a hit stands where it stands. If mail just came
+    // into its conversation, its own date is newer than its place.
+    let mut list: Vec<(i64, SearchHit)> = Vec::with_capacity(known.len() + also.len());
+    for old_hit in old_result {
+        if let Some(position) = known.iter().position(|t| same_hit(old_hit, t)) {
+            list.push((old_hit.row.last_message_at, known.swap_remove(position)));
         }
     }
-    for treffer in dazu {
-        let datum = treffer.row.last_message_at;
-        let stelle = liste
+    for hits in also {
+        let date = hits.row.last_message_at;
+        let position = list
             .iter()
-            .position(|(platz, _)| *platz < datum)
-            .unwrap_or(liste.len());
-        liste.insert(stelle, (datum, treffer));
+            .position(|(room, _)| *room < date)
+            .unwrap_or(list.len());
+        list.insert(position, (date, hits));
     }
-    liste.into_iter().map(|(_, treffer)| treffer).collect()
+    list.into_iter().map(|(_, hits)| hits).collect()
 }
 
-/// Um wie viele Zeilen der Treffer an der Stelle `oberster` gewandert ist.
-/// Gibt es ihn nicht mehr, zählt der nächste darunter, der noch da ist.
-fn zeilen_verschoben(alt: &[SearchHit], neu: &[SearchHit], oberster: usize) -> isize {
-    (oberster..alt.len())
-        .find_map(|stelle| {
-            neu.iter()
-                .position(|treffer| selber_treffer(treffer, &alt[stelle]))
-                // Der nächste rückt an die Stelle des verschwundenen.
-                .map(|jetzt| jetzt as isize - oberster as isize)
+/// By how many rows the hit at position `topmost` has moved. If it no
+/// longer exists, the next one below that is still there counts.
+fn rows_moved(old_result: &[SearchHit], new: &[SearchHit], topmost: usize) -> isize {
+    (topmost..old_result.len())
+        .find_map(|position| {
+            new.iter()
+                .position(|hits| same_hit(hits, &old_result[position]))
+                // The next one moves into the place of the vanished one.
+                .map(|now| now as isize - topmost as isize)
         })
         .unwrap_or(0)
 }
 
-fn name_oder_adresse(adresse: &Address) -> String {
-    adresse
+fn name_or_address(address: &Address) -> String {
+    address
         .name
         .clone()
         .filter(|name| !name.trim().is_empty())
-        .unwrap_or_else(|| adresse.address.clone())
+        .unwrap_or_else(|| address.address.clone())
 }
 
-/// Das volle Datum für den Kopf einer geöffneten Nachricht.
-fn zeitpunkt_lang(millisekunden: i64) -> String {
+/// The full date for the header of an opened message.
+fn timestamp_long(milliseconds: i64) -> String {
     use chrono::{Local, TimeZone};
     Local
-        .timestamp_millis_opt(millisekunden)
+        .timestamp_millis_opt(milliseconds)
         .single()
-        .map(|zeit| zeit.format("%d.%m.%Y, %H:%M").to_string())
+        .map(|time| time.format("%d.%m.%Y, %H:%M").to_string())
         .unwrap_or_default()
 }
 
-/// Der Download-Ordner aus `user-dirs.dirs`, sonst `~/Downloads`.
-fn downloadordner() -> PathBuf {
-    let heim = PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".to_owned()));
-    let konfiguration = std::env::var("XDG_CONFIG_HOME")
+/// The download folder from `user-dirs.dirs`, otherwise `~/Downloads`.
+fn download_dir() -> PathBuf {
+    let home = PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".to_owned()));
+    let config = std::env::var("XDG_CONFIG_HOME")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| heim.join(".config"))
+        .unwrap_or_else(|_| home.join(".config"))
         .join("user-dirs.dirs");
-    if let Ok(inhalt) = std::fs::read_to_string(konfiguration) {
-        for zeile in inhalt.lines() {
-            if let Some(wert) = zeile.trim().strip_prefix("XDG_DOWNLOAD_DIR=") {
-                let wert = wert.trim().trim_matches('"');
-                let pfad = match wert.strip_prefix("$HOME") {
-                    Some(rest) => heim.join(rest.trim_start_matches('/')),
-                    None => PathBuf::from(wert),
+    if let Ok(content) = std::fs::read_to_string(config) {
+        for row in content.lines() {
+            if let Some(value) = row.trim().strip_prefix("XDG_DOWNLOAD_DIR=") {
+                let value = value.trim().trim_matches('"');
+                let path = match value.strip_prefix("$HOME") {
+                    Some(rest) => home.join(rest.trim_start_matches('/')),
+                    None => PathBuf::from(value),
                 };
-                if pfad.is_absolute() {
-                    return pfad;
+                if path.is_absolute() {
+                    return path;
                 }
             }
         }
     }
-    heim.join("Downloads")
+    home.join("Downloads")
 }
 
-/// Geöffnete Anhänge. Auf dem Mac unter `~/Library/Caches`, wo das System
-/// selbst aufräumen darf.
-fn zwischenspeicher() -> PathBuf {
+/// Opened attachments. On the Mac under `~/Library/Caches`, where the
+/// system may clean up by itself.
+fn cache() -> PathBuf {
     std::env::var("XDG_CACHE_HOME")
         .map(|basis| PathBuf::from(basis).join("rustymail"))
         .unwrap_or_else(|_| {
-            let heim = PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".to_owned()));
+            let home = PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".to_owned()));
             if cfg!(target_os = "macos") {
-                heim.join("Library/Caches/RustyMail")
+                home.join("Library/Caches/RustyMail")
             } else {
-                heim.join(".cache/rustymail")
+                home.join(".cache/rustymail")
             }
         })
         .join("anhaenge")
 }
 
-/// Ein Ordnername aus einer Kennung, die Schrägstriche enthält.
-fn ordnername(kennung: &str) -> String {
-    kennung
-        .chars()
-        .map(|zeichen| {
-            if zeichen.is_ascii_alphanumeric() || zeichen == '-' {
-                zeichen
+/// A folder name from an id that contains slashes.
+fn folder_name(id: &str) -> String {
+    id.chars()
+        .map(|chars| {
+            if chars.is_ascii_alphanumeric() || chars == '-' {
+                chars
             } else {
                 '_'
             }
@@ -6717,32 +6625,32 @@ fn ordnername(kennung: &str) -> String {
         .collect()
 }
 
-/// „datei.pdf" — oder „datei (2).pdf", wenn es die schon gibt. Nichts wird
-/// überschrieben.
-fn freier_name(ordner: &Path, dateiname: &str) -> PathBuf {
-    let erster = ordner.join(dateiname);
-    if !erster.exists() {
-        return erster;
+/// "datei.pdf" — or "datei (2).pdf" if that already exists. Nothing is
+/// overwritten.
+fn free_name(folder: &Path, file_name: &str) -> PathBuf {
+    let first_one = folder.join(file_name);
+    if !first_one.exists() {
+        return first_one;
     }
-    let (stamm, endung) = match dateiname.rsplit_once('.') {
-        Some((stamm, endung)) if !stamm.is_empty() => (stamm, format!(".{endung}")),
-        _ => (dateiname, String::new()),
+    let (base, extension) = match file_name.rsplit_once('.') {
+        Some((base, extension)) if !base.is_empty() => (base, format!(".{extension}")),
+        _ => (file_name, String::new()),
     };
     (2..)
-        .map(|nummer| ordner.join(format!("{stamm} ({nummer}){endung}")))
-        .find(|pfad| !pfad.exists())
-        .unwrap_or(erster)
+        .map(|index| folder.join(format!("{base} ({index}){extension}")))
+        .find(|path| !path.exists())
+        .unwrap_or(first_one)
 }
 
-/// Systemordner heißen bei jedem Anbieter anders („Sent Items", „Gesendete
-/// Objekte", „[Gmail]/Sent Mail"). Die App nennt sie einheitlich; nur
-/// eigene Ordner behalten ihren Namen.
-fn ordner_anzeigename(ordner: &FolderInfo) -> String {
-    mail_core::folder_display_name(ordner.role.clone(), ordner.label.clone())
+/// System folders are named differently by every provider ("Sent Items",
+/// "Gesendete Objekte", "[Gmail]/Sent Mail"). The app names them uniformly;
+/// only custom folders keep their name.
+fn folder_display_name(folder: &FolderInfo) -> String {
+    mail_core::folder_display_name(folder.role.clone(), folder.label.clone())
 }
 
-fn ordner_symbol(rolle: &FolderRole) -> Symbol {
-    match rolle {
+fn folder_icon(role: &FolderRole) -> Symbol {
+    match role {
         FolderRole::Inbox => Symbol::Inbox,
         FolderRole::Drafts => Symbol::FilePen,
         FolderRole::Sent => Symbol::Send,
@@ -6754,8 +6662,8 @@ fn ordner_symbol(rolle: &FolderRole) -> Symbol {
     }
 }
 
-fn ordner_rang(rolle: &FolderRole) -> u8 {
-    match rolle {
+fn folder_rank(role: &FolderRole) -> u8 {
+    match role {
         FolderRole::Inbox => 0,
         FolderRole::Drafts => 1,
         FolderRole::Sent => 2,
@@ -6767,77 +6675,75 @@ fn ordner_rang(rolle: &FolderRole) -> u8 {
     }
 }
 
-/// Ein Knopf nur mit Symbol, für Werkzeugleisten. Die Beschriftung steht im
-/// Hinweis, der beim Darüberfahren erscheint.
-fn werkzeug(id: impl Into<ElementId>, symbol: Symbol, hinweis: &'static str) -> Button {
-    Button::new(id)
-        .ghost()
-        .small()
-        .icon(symbol)
-        .tooltip(hinweis)
+/// A button with only an icon, for toolbars. The label is in the tooltip
+/// that appears on hover.
+fn tool(id: impl Into<ElementId>, symbol: Symbol, hint: &'static str) -> Button {
+    Button::new(id).ghost().small().icon(symbol).tooltip(hint)
 }
 
-/// Das Absenderbild: Initialen im Kreis. Die Farbe folgt aus dem Namen, damit
-/// derselbe Absender im ganzen Verlauf dieselbe hat und zwei verschiedene
-/// sich auf einen Blick unterscheiden.
-fn absenderbild(name: &str, groesse: f32, dunkel: bool) -> Div {
-    let initialen: String = name
-        .split(|zeichen: char| zeichen.is_whitespace() || zeichen == '.' || zeichen == '@')
-        .filter_map(|teil| teil.chars().find(|zeichen| zeichen.is_alphanumeric()))
+/// The sender avatar: initials in a circle. The color follows from the name,
+/// so that the same sender has the same one throughout the timeline and two
+/// different ones can be told apart at a glance.
+fn sender_avatar(name: &str, size: f32, dark: bool) -> Div {
+    let initials: String = name
+        .split(|chars: char| chars.is_whitespace() || chars == '.' || chars == '@')
+        .filter_map(|part| part.chars().find(|chars| chars.is_alphanumeric()))
         .take(2)
         .flat_map(char::to_uppercase)
         .collect();
-    let ton = name.bytes().fold(0u32, |summe, byte| {
-        summe.wrapping_mul(31).wrapping_add(byte as u32)
+    let tone = name.bytes().fold(0u32, |sum, byte| {
+        sum.wrapping_mul(31).wrapping_add(byte as u32)
     }) % 360;
-    let ton = ton as f32 / 360.0;
+    let tone = tone as f32 / 360.0;
     div()
-        .size(px(groesse))
+        .size(px(size))
         .flex_shrink_0()
         .flex()
         .items_center()
         .justify_center()
         .rounded_full()
-        // Dunkel: tiefer Kreis, helle Schrift. Hell umgekehrt — ein
-        // blasser Kreis mit kräftiger Schrift im selben Ton.
-        .when(dunkel, |bild| {
-            bild.bg(hsla(ton, 0.38, 0.30, 1.0))
-                .text_color(hsla(ton, 0.70, 0.86, 1.0))
+        // Dark: deep circle, light text. Light the other way round — a pale
+        // circle with strong text in the same hue.
+        .when(dark, |image| {
+            image
+                .bg(hsla(tone, 0.38, 0.30, 1.0))
+                .text_color(hsla(tone, 0.70, 0.86, 1.0))
         })
-        .when(!dunkel, |bild| {
-            bild.bg(hsla(ton, 0.55, 0.88, 1.0))
-                .text_color(hsla(ton, 0.60, 0.25, 1.0))
+        .when(!dark, |image| {
+            image
+                .bg(hsla(tone, 0.55, 0.88, 1.0))
+                .text_color(hsla(tone, 0.60, 0.25, 1.0))
         })
-        .text_size(px(groesse * 0.38))
+        .text_size(px(size * 0.38))
         .font_weight(FontWeight::SEMIBOLD)
-        .child(initialen)
+        .child(initials)
 }
 
-/// Ein senkrechter Strich zwischen Gruppen einer Werkzeugleiste.
-fn trennstrich(cx: &App) -> Div {
+/// A vertical bar between groups of a toolbar.
+fn separator_line(cx: &App) -> Div {
     div().mx_1().w(px(1.0)).h(px(18.0)).bg(cx.theme().border)
 }
 
-/// Textstücke aus der Suche als ein Text mit Hervorhebungen. Die Bereiche
-/// rechnet erst die Oberfläche aus — in Bytes, wie GPUI sie will; über die
-/// Grenze zum Kern gehen nur Stücke.
-fn hervorgehoben(stuecke: &[TextPiece], stil: HighlightStyle) -> StyledText {
+/// Text pieces from the search as one text with highlights. Only the UI
+/// computes the ranges — in bytes, as GPUI wants them; only pieces cross
+/// the boundary to the core.
+fn highlighted(pieces: &[TextPiece], style: HighlightStyle) -> StyledText {
     let mut text = String::new();
-    let mut bereiche = Vec::new();
-    for stueck in stuecke {
-        let anfang = text.len();
-        text.push_str(&stueck.text);
-        if stueck.highlighted {
-            bereiche.push((anfang..text.len(), stil));
+    let mut ranges = Vec::new();
+    for piece in pieces {
+        let begin = text.len();
+        text.push_str(&piece.text);
+        if piece.highlighted {
+            ranges.push((begin..text.len(), style));
         }
     }
-    StyledText::new(text).with_highlights(bereiche)
+    StyledText::new(text).with_highlights(ranges)
 }
 
-/// Wie viele Nachrichten ein Gespräch hat, gleich hinter den Namen
-/// (#11760) — samt den eigenen Antworten, so viele, wie die Leseansicht
-/// zeigt. Bei einer einzelnen steht nichts.
-fn anzahlkaestchen(anzahl: u32, theme: &Theme) -> Div {
+/// How many messages a conversation has, right after the names (#11760) —
+/// including the own replies, as many as the reading view shows. For a
+/// single one nothing is shown.
+fn count_badge(count: u32, theme: &Theme) -> Div {
     div()
         .flex_shrink_0()
         .min_w(px(18.0))
@@ -6850,37 +6756,38 @@ fn anzahlkaestchen(anzahl: u32, theme: &Theme) -> Div {
         .bg(theme.secondary)
         .text_color(theme.secondary_foreground)
         .font_weight(FontWeight::MEDIUM)
-        .child(anzahl.to_string())
+        .child(count.to_string())
 }
 
-/// Der Kreis einer Nachricht im Verlauf. Eigene tragen einen Ring in der
-/// Farbe, die in dieser App „eigen oder gewählt“ heisst.
-fn verlaufskreis(nachricht: &MessageInfo, cx: &App) -> Div {
-    let kreis = absenderbild(
-        &name_oder_adresse(&nachricht.from),
+/// The circle of a message in the timeline. Own ones carry a ring in the
+/// color that means "own or selected" in this app.
+fn timeline_circle(message: &MessageInfo, cx: &App) -> Div {
+    let circle = sender_avatar(
+        &name_or_address(&message.from),
         AVATAR,
         cx.theme().is_dark(),
     );
-    if nachricht.from_me {
-        kreis
+    if message.from_me {
+        circle
             .border_2()
             .border_color(cx.theme().primary.opacity(0.55))
     } else {
-        kreis
+        circle
     }
 }
 
-/// Der Grund eigener Nachrichten im Verlauf: ein Hauch der Farbe von „Du“.
-fn eigener_grund(cx: &App) -> Hsla {
+/// The background of own messages in the timeline: a hint of the color of
+/// "Du".
+fn own_reason(cx: &App) -> Hsla {
     let theme = cx.theme();
     theme
         .primary
         .opacity(if theme.is_dark() { 0.07 } else { 0.045 })
 }
 
-/// „Du“ an eigenen Nachrichten — in der Farbe, die in dieser App „eigen
-/// oder gewählt“ heisst.
-fn du_marke(cx: &App) -> Div {
+/// "Du" on own messages — in the color that means "own or selected" in this
+/// app.
+fn you_mark(cx: &App) -> Div {
     let theme = cx.theme();
     div()
         .flex_shrink_0()
@@ -6894,8 +6801,8 @@ fn du_marke(cx: &App) -> Div {
         .child("Du")
 }
 
-/// „↩ auf Jana Albrecht“: wo ein Seitenstrang ansetzt.
-fn bezugsmarke(text: String, cx: &App) -> Div {
+/// "↩ auf Jana Albrecht": where a side branch starts.
+fn reference_mark(text: String, cx: &App) -> Div {
     h_flex()
         .flex_shrink_0()
         .gap_1()
@@ -6906,24 +6813,24 @@ fn bezugsmarke(text: String, cx: &App) -> Div {
         .child(text)
 }
 
-fn leise(text: impl Into<SharedString>, cx: &App) -> Div {
+fn quiet(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .text_xs()
         .text_color(cx.theme().muted_foreground)
         .child(text.into())
 }
 
-/// Lange Adressen kürzen, damit eine Zeile eine Zeile bleibt.
-fn kurz(text: &str) -> String {
+/// Shorten long addresses, so that a line stays one line.
+fn short(text: &str) -> String {
     if text.chars().count() <= 48 {
         return text.to_owned();
     }
-    let anfang: String = text.chars().take(45).collect();
-    format!("{anfang}…")
+    let begin: String = text.chars().take(45).collect();
+    format!("{begin}…")
 }
 
-/// Bytes so schreiben, wie ein Mensch sie liest.
-fn groesse_lesbar(bytes: u64) -> String {
+/// Write bytes the way a human reads them.
+fn size_readable(bytes: u64) -> String {
     match bytes {
         0..=999 => format!("{bytes} B"),
         1_000..=999_999 => format!("{:.1} kB", bytes as f64 / 1_000.0),
@@ -6931,127 +6838,130 @@ fn groesse_lesbar(bytes: u64) -> String {
     }
 }
 
-/// Unix-Millisekunden als lokale Zeit. Heute nur die Uhrzeit, in diesem Jahr
-/// Tag und Monat, davor das ganze Datum — so hält eine dichte Liste mehr
-/// Zeilen, ohne Information zu verlieren.
-fn zeitpunkt(millisekunden: i64) -> String {
+/// Unix milliseconds as local time. Today only the time of day, this year
+/// day and month, before that the full date — that way a dense list holds
+/// more rows without losing information.
+fn timestamp(milliseconds: i64) -> String {
     use chrono::{Datelike, Local, TimeZone};
 
-    let Some(zeit) = Local.timestamp_millis_opt(millisekunden).single() else {
+    let Some(time) = Local.timestamp_millis_opt(milliseconds).single() else {
         return String::new();
     };
-    let heute = Local::now();
+    let today = Local::now();
 
-    if zeit.date_naive() == heute.date_naive() {
-        zeit.format("%H:%M").to_string()
-    } else if zeit.year() == heute.year() {
-        zeit.format("%d.%m. %H:%M").to_string()
+    if time.date_naive() == today.date_naive() {
+        time.format("%H:%M").to_string()
+    } else if time.year() == today.year() {
+        time.format("%d.%m. %H:%M").to_string()
     } else {
-        zeit.format("%d.%m.%Y").to_string()
+        time.format("%d.%m.%Y").to_string()
     }
 }
 
-/// Ein Listenpunkt der schlichten Ansicht: Zeichen, daneben der Text.
+/// A list item of the plain view: the marker, next to it the text.
 ///
-/// `min_w_0` ist der Punkt: Ohne es wird ein Kind einer Flex-Zeile nie
-/// schmaler als sein Text in EINER Zeile, und der läuft rechts hinaus.
-fn listenzeile(zeichen: String, ebene: f32, text: impl IntoElement) -> Div {
+/// `min_w_0` is the point: without it a child of a flex row never gets
+/// narrower than its text on ONE line, and that runs out on the right.
+fn list_row(chars: String, level: f32, text: impl IntoElement) -> Div {
     h_flex()
         .items_start()
         .gap_1p5()
-        .ml(px(12.0 * ebene))
-        .child(div().flex_shrink_0().child(zeichen))
+        .ml(px(12.0 * level))
+        .child(div().flex_shrink_0().child(chars))
         .child(div().flex_1().min_w_0().child(text))
 }
 
-/// Bis zu so vielen Zeichen behält eine Tabellenzelle ihre eigene Breite.
-const KURZE_ZELLE: usize = 24;
+/// Up to this many characters a table cell keeps its own width.
+const SHORT_CELL: usize = 24;
 
-/// Eine Tabellenzeile der schlichten Ansicht. Kurze Zellen („40 €“) bleiben,
-/// wie breit sie sind; lange teilen sich den Rest und brechen darin um. Passt
-/// auch das nicht nebeneinander, rutschen Zellen in die nächste Zeile.
-fn tabellenzeile(zellen: &[String], kopfzeile: bool) -> Div {
-    let mut zeile = h_flex().items_start().flex_wrap().gap_x_3();
-    for zelle in zellen {
-        let kurz = zelle.chars().count() <= KURZE_ZELLE;
-        zeile = zeile.child(
+/// A table row of the plain view. Short cells ("40 €") stay as wide as they
+/// are; long ones share the rest and wrap within it. If even that does not
+/// fit side by side, cells slip into the next line.
+fn table_row(cells: &[String], header_row: bool) -> Div {
+    let mut row = h_flex().items_start().flex_wrap().gap_x_3();
+    for cell in cells {
+        let short = cell.chars().count() <= SHORT_CELL;
+        row = row.child(
             div()
                 .max_w_full()
-                .map(|zelle| {
-                    if kurz {
-                        zelle.flex_shrink_0()
+                .map(|cell| {
+                    if short {
+                        cell.flex_shrink_0()
                     } else {
-                        zelle.flex_1().min_w(px(160.0))
+                        cell.flex_1().min_w(px(160.0))
                     }
                 })
-                .when(kopfzeile, |zelle| zelle.font_weight(FontWeight::BOLD))
-                .child(zelle.clone()),
+                .when(header_row, |cell| cell.font_weight(FontWeight::BOLD))
+                .child(cell.clone()),
         );
     }
-    zeile
+    row
 }
 
-/// Der Auftrag an den Zeichner für die Originalansicht einer Mail.
-fn original_auftrag(
+/// The job for the renderer for the original view of a mail.
+fn original_job(
     html: String,
-    breite: f32,
-    skala: f32,
-    bilder: HashMap<String, Arc<Vec<u8>>>,
-    dunkel: bool,
-    mailschrift: &mail_html::DefaultFont,
+    width: f32,
+    scale: f32,
+    images: HashMap<String, Arc<Vec<u8>>>,
+    dark: bool,
+    mail_font: &mail_html::DefaultFont,
 ) -> mail_html::RenderRequest {
     mail_html::RenderRequest {
         html: Arc::from(html),
-        width: breite,
-        scale: skala,
-        images: bilder,
-        dark: dunkel,
-        // Abstand zur Kante der Spalte wie im Webmailer (#11580).
+        width,
+        scale,
+        images,
+        dark,
+        // Spacing to the column's edge as in the webmailer (#11580).
         margin: mail_html::MARGIN,
-        // Die Wahl aus den Einstellungen (#11585).
-        default_font: mailschrift.clone(),
+        // The choice from the settings (#11585).
+        default_font: mail_font.clone(),
     }
 }
 
-/// Wo die lokale Datenbank liegt. Auf dem Desktop darf sich das die App
-/// aussuchen; auf Mobile weist die Plattform das Verzeichnis zu, weshalb der
-/// Kern es als Parameter nimmt und nie selbst bestimmt.
+/// Where the local database lives. On the desktop the app may choose;
+/// on mobile the platform assigns the directory, which is why the core takes
+/// it as a parameter and never determines it itself.
 ///
-/// Auf dem Mac gehört das nach `~/Library/Application Support` — dort sucht
-/// Time Machine, und dort räumt ein Nutzer auf, der eine App entfernt. Ein
-/// gesetztes `XDG_DATA_HOME` gilt auch dort, damit Prüfläufe ihr eigenes
-/// Verzeichnis bekommen.
-fn datenverzeichnis() -> String {
+/// On the Mac it belongs in `~/Library/Application Support` — Time Machine
+/// looks there, and a user who removes an app cleans up there. A set
+/// `XDG_DATA_HOME` applies there too, so that test runs get their own
+/// directory.
+fn data_dir() -> String {
     std::env::var("XDG_DATA_HOME")
         .map(|basis| format!("{basis}/rustymail"))
         .unwrap_or_else(|_| {
-            let heim = std::env::var("HOME").unwrap_or_else(|_| ".".to_owned());
+            let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_owned());
             if cfg!(target_os = "macos") {
-                format!("{heim}/Library/Application Support/RustyMail")
+                format!("{home}/Library/Application Support/RustyMail")
             } else {
-                format!("{heim}/.local/share/rustymail")
+                format!("{home}/.local/share/rustymail")
             }
         })
 }
 
 #[cfg(test)]
+mod stored_before_r4;
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    // `gpui_kit::*` bringt ein eigenes `test`-Makro mit (für Prüfungen im
-    // Fenster). Über `super::*` überdeckt es hier das gewöhnliche `#[test]`,
-    // und der Bau scheitert an einer Rekursionsgrenze statt an einer
-    // verständlichen Meldung.
+    // `gpui_kit::*` brings its own `test` macro (for tests in a window).
+    // Through `super::*` it shadows the ordinary `#[test]` here, and the
+    // build fails at a recursion limit instead of with an understandable
+    // message.
     use core::prelude::v1::test;
 
-    /// Jede Taste lässt sich binden. `KeyBinding::new` bricht bei einem
-    /// Kürzel ab, das GPUI nicht kennt — sonst erst beim Start der App, auf
-    /// dem Mac erst dort (`secondary-f`, 18.12.2026).
+    /// Every key can be bound. `KeyBinding::new` aborts on a shortcut GPUI
+    /// does not know — otherwise only at app startup, on the Mac only there
+    /// (`secondary-f`, 18.12.2026).
     #[test]
-    fn jede_taste_laesst_sich_binden() {
-        assert_eq!(postfach_tasten().len(), 6);
-        assert!(editor::tasten().len() >= 45);
+    fn every_key_can_be_bound() {
+        assert_eq!(mailbox_keys().len(), 6);
+        assert!(editor::keys().len() >= 45);
         assert_eq!(
-            strg!("f"),
+            ctrl!("f"),
             if cfg!(target_os = "macos") {
                 "cmd-f"
             } else {
@@ -7059,7 +6969,7 @@ mod tests {
             }
         );
         assert_eq!(
-            taste!("B"),
+            shortcut!("B"),
             if cfg!(target_os = "macos") {
                 "⌘B"
             } else {
@@ -7068,14 +6978,14 @@ mod tests {
         );
     }
 
-    /// Outlook mobil schickt seine Signatur als `blob:`-Verweis (#11546).
-    /// Der ist kein „externes Bild", das sich nach Zustimmung laden liesse.
+    /// Outlook mobile sends its signature as a `blob:` link (#11546). That is
+    /// not an "external image" that could be loaded after consent.
     #[test]
-    fn nur_http_bilder_gelten_als_aus_dem_netz_ladbar() {
-        for quelle in ["https://x.de/a.png", "HTTP://x.de/a.png", " http://x.de/a"] {
-            assert!(aus_dem_netz(quelle), "{quelle}");
+    fn only_http_images_count_as_loadable_from_the_network() {
+        for source in ["https://x.de/a.png", "HTTP://x.de/a.png", " http://x.de/a"] {
+            assert!(from_the_network(source), "{source}");
         }
-        for quelle in [
+        for source in [
             "blob:outlook-mobile-compose:///81a5c298",
             "cid:logo@x",
             "data:image/png;base64,iVBO",
@@ -7083,57 +6993,57 @@ mod tests {
             "Signatur-Dateien/image001.png",
             "",
         ] {
-            assert!(!aus_dem_netz(quelle), "{quelle}");
+            assert!(!from_the_network(source), "{source}");
         }
     }
 
-    /// Die Schriftwahl aus den Einstellungen geht mit jedem Auftrag an den
-    /// Zeichner (#11585).
+    /// The font choice from the settings goes with every job to the renderer
+    /// (#11585).
     #[test]
-    fn original_auftrag_traegt_die_mailschrift() {
-        let vorgabe = mail_html::DefaultFont {
+    fn original_job_carries_the_mail_font() {
+        let default = mail_html::DefaultFont {
             generic_family: mail_html::GenericFamily::Serif,
             font: Some("Noto Serif".to_owned()),
         };
-        let auftrag = original_auftrag(
+        let job = original_job(
             "<p>x</p>".to_owned(),
             300.0,
             1.0,
             HashMap::new(),
             false,
-            &vorgabe,
+            &default,
         );
-        assert_eq!(auftrag.default_font, vorgabe);
-        assert_eq!(auftrag.margin, mail_html::MARGIN);
+        assert_eq!(job.default_font, default);
+        assert_eq!(job.margin, mail_html::MARGIN);
     }
 
     #[test]
-    fn farbmodus_uebersteht_speichern_und_lesen() {
-        let ordner =
+    fn color_mode_survives_save_and_read() {
+        let folder =
             std::env::temp_dir().join(format!("rustymail-farbmodus-{}", std::process::id()));
-        let datei = ordner.join("tief").join("darstellung");
-        // Erster Start: nichts gespeichert.
-        assert_eq!(Farbmodus::lesen_aus(&datei), Farbmodus::System);
-        for (modus, _) in Farbmodus::ALLE {
-            modus.speichern_in(&datei).unwrap();
-            assert_eq!(Farbmodus::lesen_aus(&datei), modus);
+        let file = folder.join("tief").join("darstellung");
+        // First start: nothing saved.
+        assert_eq!(ColorMode::read_from(&file), ColorMode::System);
+        for (mode, _) in ColorMode::ALL {
+            mode.save_to(&file).unwrap();
+            assert_eq!(ColorMode::read_from(&file), mode);
         }
-        assert!(!datei.with_extension("neu").exists());
-        std::fs::write(&datei, "lila").unwrap();
-        assert_eq!(Farbmodus::lesen_aus(&datei), Farbmodus::System);
-        std::fs::remove_dir_all(&ordner).unwrap();
+        assert!(!file.with_extension("neu").exists());
+        std::fs::write(&file, "lila").unwrap();
+        assert_eq!(ColorMode::read_from(&file), ColorMode::System);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
-    fn farbmodus_folgt_dem_system_nur_wenn_gewaehlt() {
+    fn color_mode_follows_the_system_only_when_chosen() {
         use WindowAppearance::{Dark, Light};
-        assert_eq!(Farbmodus::Hell.aufgeloest(Dark), ThemeMode::Light);
-        assert_eq!(Farbmodus::Dunkel.aufgeloest(Light), ThemeMode::Dark);
-        assert_eq!(Farbmodus::System.aufgeloest(Light), ThemeMode::Light);
-        assert_eq!(Farbmodus::System.aufgeloest(Dark), ThemeMode::Dark);
+        assert_eq!(ColorMode::Light.resolved(Dark), ThemeMode::Light);
+        assert_eq!(ColorMode::Dark.resolved(Light), ThemeMode::Dark);
+        assert_eq!(ColorMode::System.resolved(Light), ThemeMode::Light);
+        assert_eq!(ColorMode::System.resolved(Dark), ThemeMode::Dark);
     }
 
-    fn nachricht(id: &str, ungelesen: bool) -> MessageInfo {
+    fn message(id: &str, unread: bool) -> MessageInfo {
         MessageInfo {
             id: id.to_owned(),
             thread_id: "t".into(),
@@ -7146,7 +7056,7 @@ mod tests {
             cc: Vec::new(),
             bcc: Vec::new(),
             sent_at: 0,
-            unread: ungelesen,
+            unread,
             body: mail_core::Body::Text {
                 content: format!("Text {id}"),
             },
@@ -7157,129 +7067,121 @@ mod tests {
         }
     }
 
-    fn kennungen(nachrichten: &[MessageInfo]) -> Vec<&str> {
-        nachrichten.iter().map(|n| n.id.as_str()).collect()
+    fn ids(messages: &[MessageInfo]) -> Vec<&str> {
+        messages.iter().map(|n| n.id.as_str()).collect()
     }
 
-    fn faden(anzahl: usize) -> Vec<MessageInfo> {
-        (1..=anzahl)
-            .map(|stelle| nachricht(&stelle.to_string(), false))
+    fn thread_with(count: usize) -> Vec<MessageInfo> {
+        (1..=count)
+            .map(|position| message(&position.to_string(), false))
             .collect()
     }
 
-    fn offen(kennungen: &[&str]) -> HashSet<String> {
-        kennungen.iter().map(|id| (*id).to_owned()).collect()
+    fn is_open(ids: &[&str]) -> HashSet<String> {
+        ids.iter().map(|id| (*id).to_owned()).collect()
     }
 
     #[test]
-    fn zwischen_der_ersten_und_den_letzten_beiden_wird_gebuendelt() {
-        // 1 zu · 2 3 4 5 gebündelt · 6 7 zu · 8 offen
-        assert_eq!(buendel(&faden(8), &offen(&["8"])), Some(1..5));
+    fn between_the_first_and_the_last_two_it_bundles() {
+        // 1 collapsed · 2 3 4 5 bundled · 6 7 collapsed · 8 open
+        assert_eq!(bundle(&thread_with(8), &is_open(&["8"])), Some(1..5));
     }
 
-    /// Gegenprobe: Zwei oder drei Zugeklappte sind schneller gelesen als
-    /// ein Bündel aufgemacht.
+    /// Counter-check: two or three collapsed ones are read faster than a
+    /// bundle is opened.
     #[test]
-    fn kurze_strecken_bleiben_einzeln() {
-        assert_eq!(buendel(&faden(4), &offen(&["4"])), None);
-        assert_eq!(buendel(&faden(5), &offen(&["5"])), None);
-        assert_eq!(buendel(&faden(6), &offen(&["6"])), Some(1..3));
+    fn short_stretches_stay_single() {
+        assert_eq!(bundle(&thread_with(4), &is_open(&["4"])), None);
+        assert_eq!(bundle(&thread_with(5), &is_open(&["5"])), None);
+        assert_eq!(bundle(&thread_with(6), &is_open(&["6"])), Some(1..3));
     }
 
-    /// Eine offene (ungelesene) Nachricht in der Mitte teilt die Strecke:
-    /// Sie bleibt sichtbar, gebündelt wird nur davor.
+    /// An open (unread) message in the middle splits the run: it stays
+    /// visible, only what comes before it is bundled.
     #[test]
-    fn eine_offene_nachricht_unterbricht_das_buendel() {
-        let nachrichten = faden(10);
-        assert_eq!(buendel(&nachrichten, &offen(&["7", "10"])), Some(1..4));
-        assert_eq!(buendel(&nachrichten, &offen(&["4", "10"])), Some(4..7));
+    fn an_open_message_breaks_the_bundle() {
+        let messages = thread_with(10);
+        assert_eq!(bundle(&messages, &is_open(&["7", "10"])), Some(1..4));
+        assert_eq!(bundle(&messages, &is_open(&["4", "10"])), Some(4..7));
     }
 
     #[test]
-    fn eine_eigene_antwort_aus_gesendet_rueckt_an_ihre_stelle() {
-        let mit_zeit = |id: &str, zeit: i64| MessageInfo {
-            sent_at: zeit,
-            ..nachricht(id, false)
+    fn an_own_reply_from_sent_moves_into_its_place() {
+        let with_time = |id: &str, time: i64| MessageInfo {
+            sent_at: time,
+            ..message(id, false)
         };
-        let mut offen = vec![mit_zeit("1", 10), mit_zeit("3", 30)];
-        let neue = nachrichten_nachziehen(
-            &mut offen,
-            vec![mit_zeit("1", 10), mit_zeit("2", 20), mit_zeit("3", 30)],
+        let mut is_open = vec![with_time("1", 10), with_time("3", 30)];
+        let new_items = catch_up_messages(
+            &mut is_open,
+            vec![with_time("1", 10), with_time("2", 20), with_time("3", 30)],
         );
-        assert_eq!(neue, ["2"]);
-        assert_eq!(kennungen(&offen), ["1", "2", "3"]);
+        assert_eq!(new_items, ["2"]);
+        assert_eq!(ids(&is_open), ["1", "2", "3"]);
     }
 
-    /// Die Faltung rechnet der Kern über das ganze Gespräch; kommt eine
-    /// Nachricht dazu, kann sich die einer alten ändern.
+    /// The core computes the fold over the whole conversation; when a
+    /// message is added, the fold of an old one can change.
     #[test]
-    fn eine_neue_faltung_ersetzt_die_alte() {
-        let mut offen = vec![nachricht("1", false)];
-        let faltung = mail_core::QuoteFold {
+    fn a_new_fold_replaces_the_old() {
+        let mut is_open = vec![message("1", false)];
+        let quote_fold = mail_core::QuoteFold {
             without_quote: Some("kurz".into()),
             quoted_count: 1,
             ..Default::default()
         };
-        let frisch = MessageInfo {
-            quote_fold: Some(faltung.clone()),
-            ..nachricht("1", false)
+        let fresh = MessageInfo {
+            quote_fold: Some(quote_fold.clone()),
+            ..message("1", false)
         };
-        nachrichten_nachziehen(&mut offen, vec![frisch]);
-        assert_eq!(offen[0].quote_fold, Some(faltung));
+        catch_up_messages(&mut is_open, vec![fresh]);
+        assert_eq!(is_open[0].quote_fold, Some(quote_fold));
     }
 
     #[test]
-    fn neue_nachricht_kommt_ungelesen_ans_ende_des_offenen_gespraechs() {
-        let mut offen = vec![nachricht("1", false), nachricht("3", false)];
-        // Der Kern sortiert nach Datum: „2“ trägt ein älteres als „3“.
-        let neue = nachrichten_nachziehen(
-            &mut offen,
-            vec![
-                nachricht("1", false),
-                nachricht("2", true),
-                nachricht("3", false),
-            ],
+    fn a_new_message_arrives_unread_at_the_end_of_the_open_thread() {
+        let mut is_open = vec![message("1", false), message("3", false)];
+        // The core sorts by date: "2" carries an older one than "3".
+        let new_items = catch_up_messages(
+            &mut is_open,
+            vec![message("1", false), message("2", true), message("3", false)],
         );
-        assert_eq!(neue, ["2"]);
-        assert_eq!(kennungen(&offen), ["1", "3", "2"]);
-        assert!(offen[2].unread);
-        assert!(!offen[0].unread && !offen[1].unread);
+        assert_eq!(new_items, ["2"]);
+        assert_eq!(ids(&is_open), ["1", "3", "2"]);
+        assert!(is_open[2].unread);
+        assert!(!is_open[0].unread && !is_open[1].unread);
 
-        // Ein zweites Mal dasselbe: nichts Neues, nichts verrückt.
-        let frisch = offen.clone();
-        assert!(nachrichten_nachziehen(&mut offen, frisch).is_empty());
-        assert_eq!(kennungen(&offen), ["1", "3", "2"]);
+        // The same a second time: nothing new, nothing shifted.
+        let fresh = is_open.clone();
+        assert!(catch_up_messages(&mut is_open, fresh).is_empty());
+        assert_eq!(ids(&is_open), ["1", "3", "2"]);
     }
 
     #[test]
-    fn flaggen_ziehen_nach_und_verschwundene_fallen_raus() {
-        let mut offen = vec![nachricht("1", false), nachricht("2", true)];
-        nachrichten_nachziehen(&mut offen, vec![nachricht("2", false)]);
-        assert_eq!(kennungen(&offen), ["2"]);
-        assert!(!offen[0].unread);
+    fn flags_catch_up_and_vanished_ones_drop_out() {
+        let mut is_open = vec![message("1", false), message("2", true)];
+        catch_up_messages(&mut is_open, vec![message("2", false)]);
+        assert_eq!(ids(&is_open), ["2"]);
+        assert!(!is_open[0].unread);
 
-        // Das ganze Gespräch ist weg: Der Text unter dem Blick bleibt.
-        assert!(nachrichten_nachziehen(&mut offen, Vec::new()).is_empty());
-        assert_eq!(kennungen(&offen), ["2"]);
+        // The whole conversation is gone: the text being looked at stays.
+        assert!(catch_up_messages(&mut is_open, Vec::new()).is_empty());
+        assert_eq!(ids(&is_open), ["2"]);
     }
 
     #[test]
-    fn antworten_meint_die_letzte_aufgeklappte_nicht_die_ungesehene() {
-        let nachrichten = [
-            nachricht("1", false),
-            nachricht("2", false),
-            nachricht("3", true),
-        ];
-        let ziel = |offen: &[&str]| {
-            let offen: HashSet<String> = offen.iter().map(|id| id.to_string()).collect();
-            antwortziel(&nachrichten, &offen).map(|n| n.id.clone())
+    fn reply_means_the_last_expanded_not_the_unseen() {
+        let messages = [message("1", false), message("2", false), message("3", true)];
+        let target = |is_open: &[&str]| {
+            let is_open: HashSet<String> = is_open.iter().map(|id| id.to_string()).collect();
+            reply_target(&messages, &is_open).map(|n| n.id.clone())
         };
-        assert_eq!(ziel(&["1", "2"]).as_deref(), Some("2"));
-        assert_eq!(ziel(&["2", "3"]).as_deref(), Some("3"));
-        assert_eq!(ziel(&[]).as_deref(), Some("3"));
+        assert_eq!(target(&["1", "2"]).as_deref(), Some("2"));
+        assert_eq!(target(&["2", "3"]).as_deref(), Some("3"));
+        assert_eq!(target(&[]).as_deref(), Some("3"));
     }
 
-    fn treffer(thread: &str, datum: i64) -> SearchHit {
+    fn hits(thread: &str, date: i64) -> SearchHit {
         SearchHit {
             folder_id: "k/INBOX".into(),
             folder_path: "INBOX".into(),
@@ -7289,7 +7191,7 @@ mod tests {
                 subject: String::new(),
                 participants: Vec::new(),
                 preview: String::new(),
-                last_message_at: datum,
+                last_message_at: date,
                 count: 1,
                 unread: false,
                 flagged: false,
@@ -7301,253 +7203,243 @@ mod tests {
         }
     }
 
-    fn gespraeche(treffer: &[SearchHit]) -> Vec<&str> {
-        treffer.iter().map(|t| t.row.thread_id.as_str()).collect()
+    fn threads(hits: &[SearchHit]) -> Vec<&str> {
+        hits.iter().map(|t| t.row.thread_id.as_str()).collect()
     }
 
     #[test]
-    fn neue_treffer_nach_datum_bestehende_bleiben_stehen() {
-        let alt = [treffer("a", 50), treffer("b", 40), treffer("c", 30)];
-        // „c“ bekam eine Antwort und stünde jetzt vorn, „neu“ ist frisch,
-        // „alt“ wurde nachträglich gefunden, „b“ ist gelöscht.
-        let liste = treffer_zusammenfuehren(
-            &alt,
+    fn new_hits_by_date_existing_ones_stay() {
+        let old_result = [hits("a", 50), hits("b", 40), hits("c", 30)];
+        // "c" got a reply and would now be in front, "neu" is fresh, "alt"
+        // was found afterwards, "b" is deleted.
+        let list = merge_hits(
+            &old_result,
             vec![
-                treffer("neu", 70),
-                treffer("c", 60),
-                treffer("a", 50),
-                treffer("alt", 35),
+                hits("neu", 70),
+                hits("c", 60),
+                hits("a", 50),
+                hits("alt", 35),
             ],
         );
-        assert_eq!(gespraeche(&liste), ["neu", "a", "alt", "c"]);
-        assert_eq!(liste[3].row.last_message_at, 60, "Inhalt ist der neue");
+        assert_eq!(threads(&list), ["neu", "a", "alt", "c"]);
+        assert_eq!(list[3].row.last_message_at, 60, "content is the new one");
     }
 
     #[test]
-    fn dasselbe_gespraech_in_zwei_ordnern_bleiben_zwei_treffer() {
-        let mut archiv = treffer("a", 50);
-        archiv.folder_id = "k/Archiv".into();
-        let liste =
-            treffer_zusammenfuehren(&[treffer("a", 50)], vec![archiv.clone(), treffer("a", 50)]);
-        assert_eq!(liste.len(), 2);
-        assert_eq!(liste[0].folder_id, "k/INBOX");
+    fn the_same_thread_in_two_folders_stays_two_hits() {
+        let mut archive = hits("a", 50);
+        archive.folder_id = "k/Archiv".into();
+        let list = merge_hits(&[hits("a", 50)], vec![archive.clone(), hits("a", 50)]);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].folder_id, "k/INBOX");
     }
 
     #[test]
-    fn bildlauf_folgt_dem_obersten_sichtbaren_treffer() {
-        let alt = [treffer("a", 50), treffer("b", 40), treffer("c", 30)];
-        let oben_dazu = [
-            treffer("n", 60),
-            treffer("a", 50),
-            treffer("b", 40),
-            treffer("c", 30),
-        ];
-        assert_eq!(zeilen_verschoben(&alt, &oben_dazu, 1), 1);
-        let a_weg = [treffer("b", 40), treffer("c", 30)];
-        assert_eq!(zeilen_verschoben(&alt, &a_weg, 1), -1);
-        // Der oberste selbst ist weg: „c“ rückt an seine Stelle.
-        let b_weg = [treffer("a", 50), treffer("c", 30)];
-        assert_eq!(zeilen_verschoben(&alt, &b_weg, 1), 0);
-        assert_eq!(zeilen_verschoben(&alt, &[], 1), 0);
+    fn scrolling_follows_the_topmost_visible_hit() {
+        let old_result = [hits("a", 50), hits("b", 40), hits("c", 30)];
+        let add_on_top = [hits("n", 60), hits("a", 50), hits("b", 40), hits("c", 30)];
+        assert_eq!(rows_moved(&old_result, &add_on_top, 1), 1);
+        let a_gone = [hits("b", 40), hits("c", 30)];
+        assert_eq!(rows_moved(&old_result, &a_gone, 1), -1);
+        // The topmost itself is gone: "c" moves into its place.
+        let b_gone = [hits("a", 50), hits("c", 30)];
+        assert_eq!(rows_moved(&old_result, &b_gone, 1), 0);
+        assert_eq!(rows_moved(&old_result, &[], 1), 0);
     }
 
-    fn abschnitt(text: &str, fett: bool, verweis: Option<&str>) -> TextSection {
+    fn section(text: &str, bold: bool, link: Option<&str>) -> TextSection {
         TextSection {
             text: text.to_owned(),
-            bold: fett,
+            bold,
             italic: false,
-            link: verweis.map(str::to_owned),
+            link: link.map(str::to_owned),
         }
     }
 
-    /// GPUI rechnet Bereiche in Bytes. Mit Umlauten vor einer Hervorhebung
-    /// liegt eine Zählung in Zeichen mitten in einem Zeichen — dann zeichnet
-    /// der Text nicht, oder die Hervorhebung sitzt verschoben.
+    /// GPUI counts ranges in bytes. With umlauts before a highlight, a count
+    /// in characters lands in the middle of a character — then the text does
+    /// not draw, or the highlight is shifted.
     #[test]
-    fn bereiche_zaehlen_in_bytes_auch_hinter_umlauten() {
-        let farbe = Hsla::default();
-        let (text, hervorhebungen, verweise) = zusammensetzen(
+    fn ranges_count_in_bytes_even_after_umlauts() {
+        let color = Hsla::default();
+        let (text, highlights, links) = compose_parts(
             &[
-                abschnitt("Grüße an ", false, None),
-                abschnitt("Jürgen", true, None),
-                abschnitt(" — hier: ", false, None),
-                abschnitt("Übersicht", false, Some("https://example.org/ü")),
+                section("Grüße an ", false, None),
+                section("Jürgen", true, None),
+                section(" — hier: ", false, None),
+                section("Übersicht", false, Some("https://example.org/ü")),
             ],
-            farbe,
+            color,
         );
 
         assert_eq!(text, "Grüße an Jürgen — hier: Übersicht");
-        assert_eq!(hervorhebungen.len(), 2, "fett und Verweis, sonst nichts");
-        assert_eq!(&text[hervorhebungen[0].0.clone()], "Jürgen");
-        assert_eq!(hervorhebungen[0].1.font_weight, Some(FontWeight::BOLD));
-        assert_eq!(verweise.len(), 1);
-        assert_eq!(&text[verweise[0].0.clone()], "Übersicht");
-        assert_eq!(verweise[0].1, "https://example.org/ü");
+        assert_eq!(highlights.len(), 2, "bold and link, nothing else");
+        assert_eq!(&text[highlights[0].0.clone()], "Jürgen");
+        assert_eq!(highlights[0].1.font_weight, Some(FontWeight::BOLD));
+        assert_eq!(links.len(), 1);
+        assert_eq!(&text[links[0].0.clone()], "Übersicht");
+        assert_eq!(links[0].1, "https://example.org/ü");
     }
 
     #[test]
-    fn leere_abschnitte_hinterlassen_keine_leeren_bereiche() {
-        let (_, hervorhebungen, verweise) = zusammensetzen(
-            &[
-                abschnitt("", true, Some("x")),
-                abschnitt("Text", false, None),
-            ],
+    fn empty_sections_leave_no_empty_ranges() {
+        let (_, highlights, links) = compose_parts(
+            &[section("", true, Some("x")), section("Text", false, None)],
             Hsla::default(),
         );
-        assert!(hervorhebungen.is_empty());
-        assert!(verweise.is_empty());
+        assert!(highlights.is_empty());
+        assert!(links.is_empty());
     }
 
-    /// Legt ein Konto gegen den lokalen GreenMail-Container an — im ECHTEN
-    /// Datenverzeichnis und im ECHTEN Schlüsselbund, damit die App beim
-    /// nächsten Start etwas zu zeigen hat.
+    /// Creates an account against the local GreenMail container — in the
+    /// REAL data directory and the REAL keyring, so that the app has
+    /// something to show at the next start.
     ///
-    /// Das ist kein Prüfpunkt, sondern ein Werkzeug: Ein Fenster lässt sich
-    /// von hier aus nicht anklicken, und ein Konto, das schon da ist, macht
-    /// den Weg ohne Klick sichtbar.
+    /// This is not a check but a tool: a window cannot be clicked from here,
+    /// and an account that is already there makes the path visible without
+    /// a click.
     ///
     /// ```sh
     /// cargo test -p rustymail-desktop --features test-support \
-    ///     -- --ignored demo_konto --nocapture
+    ///     -- --ignored create_demo_account --nocapture
     /// ```
-    fn formular(protokoll: MailProtocol) -> Formular {
-        Formular {
-            protokoll,
-            verschluesselung: TlsMode::Tls,
-            beschriftung: String::new(),
-            absendername: "  ".into(),
-            adresse: " post@beispiel.de ".into(),
+    fn form(protocol: MailProtocol) -> Form {
+        Form {
+            protocol,
+            tls_mode: TlsMode::Tls,
+            label: String::new(),
+            sender_name: "  ".into(),
+            address: " post@beispiel.de ".into(),
             host: "mail.beispiel.de".into(),
             port: String::new(),
-            benutzer: String::new(),
-            passwort: "geheim".into(),
+            username: String::new(),
+            password: "geheim".into(),
             smtp_host: "smtp.beispiel.de".into(),
             smtp_port: "465".into(),
-            jmap_sitzung: String::new(),
+            jmap_session: String::new(),
         }
     }
 
     #[test]
-    fn starttls_gilt_auch_auf_einem_eigenen_port_aber_nie_fuer_jmap() {
-        let mut imap = formular(MailProtocol::Imap);
-        imap.verschluesselung = TlsMode::Starttls;
+    fn starttls_applies_on_an_own_port_too_but_never_for_jmap() {
+        let mut imap = form(MailProtocol::Imap);
+        imap.tls_mode = TlsMode::Starttls;
         imap.port = "3143".into();
-        let entwurf = imap.zu_entwurf(AuthMethod::Password).expect("Entwurf");
-        assert_eq!(entwurf.connection.tls_mode, TlsMode::Starttls);
-        assert_eq!(entwurf.connection.port, 3143);
+        let draft = imap.to_draft(AuthMethod::Password).expect("draft");
+        assert_eq!(draft.connection.tls_mode, TlsMode::Starttls);
+        assert_eq!(draft.connection.port, 3143);
 
-        let mut jmap = formular(MailProtocol::Jmap);
-        jmap.verschluesselung = TlsMode::Starttls;
-        let entwurf = jmap.zu_entwurf(AuthMethod::Password).expect("Entwurf");
-        assert_eq!(entwurf.connection.tls_mode, TlsMode::Tls);
+        let mut jmap = form(MailProtocol::Jmap);
+        jmap.tls_mode = TlsMode::Starttls;
+        let draft = jmap.to_draft(AuthMethod::Password).expect("draft");
+        assert_eq!(draft.connection.tls_mode, TlsMode::Tls);
     }
 
     #[test]
-    fn jmap_konten_tragen_keine_smtp_angaben_und_nehmen_443() {
-        let entwurf = formular(MailProtocol::Jmap)
-            .zu_entwurf(AuthMethod::Password)
-            .expect("Entwurf");
-        assert_eq!(entwurf.connection.port, 443);
-        assert_eq!(entwurf.connection.smtp_host, None);
-        assert_eq!(entwurf.connection.smtp_port, None);
-        assert_eq!(entwurf.sender_name, None, "ein leerer Name ist keiner");
-        assert_eq!(entwurf.connection.username, "post@beispiel.de");
+    fn jmap_accounts_carry_no_smtp_values_and_take_443() {
+        let draft = form(MailProtocol::Jmap)
+            .to_draft(AuthMethod::Password)
+            .expect("draft");
+        assert_eq!(draft.connection.port, 443);
+        assert_eq!(draft.connection.smtp_host, None);
+        assert_eq!(draft.connection.smtp_port, None);
+        assert_eq!(draft.sender_name, None, "an empty name is no name");
+        assert_eq!(draft.connection.username, "post@beispiel.de");
     }
 
     #[test]
-    fn imap_konten_behalten_smtp_und_nehmen_993() {
-        let entwurf = formular(MailProtocol::Imap)
-            .zu_entwurf(AuthMethod::Password)
-            .expect("Entwurf");
-        assert_eq!(entwurf.connection.port, 993);
+    fn imap_accounts_keep_smtp_and_take_993() {
+        let draft = form(MailProtocol::Imap)
+            .to_draft(AuthMethod::Password)
+            .expect("draft");
+        assert_eq!(draft.connection.port, 993);
         assert_eq!(
-            entwurf.connection.smtp_host.as_deref(),
+            draft.connection.smtp_host.as_deref(),
             Some("smtp.beispiel.de")
         );
-        assert_eq!(entwurf.connection.smtp_port, Some(465));
+        assert_eq!(draft.connection.smtp_port, Some(465));
     }
 
     #[test]
-    fn ein_kaputter_smtp_port_wird_gemeldet_statt_verschluckt() {
-        let mut eingabe = formular(MailProtocol::Imap);
-        eingabe.smtp_port = "fünf".into();
-        assert!(eingabe.zu_entwurf(AuthMethod::Password).is_err());
+    fn a_broken_smtp_port_is_reported_not_swallowed() {
+        let mut input = form(MailProtocol::Imap);
+        input.smtp_port = "fünf".into();
+        assert!(input.to_draft(AuthMethod::Password).is_err());
     }
 
     #[test]
-    fn zitierte_zeilen_bilden_gruppen_auch_ueber_leerzeilen() {
+    fn quoted_lines_form_groups_even_across_empty_lines() {
         let text = "Danke.\n\nAm Montag schrieb A:\n> erste\n>\n> zweite\n\n> dritte\nGruss";
-        let gruppen = zeilengruppen(text);
-        let arten: Vec<bool> = gruppen.iter().map(|(zitat, _)| *zitat).collect();
-        assert_eq!(arten, [false, true, false]);
-        assert_eq!(gruppen[1].1, ["> erste", ">", "> zweite", "", "> dritte"]);
-        assert_eq!(gruppen[2].1, ["Gruss"]);
+        let groups = line_groups(text);
+        let kinds: Vec<bool> = groups.iter().map(|(quote, _)| *quote).collect();
+        assert_eq!(kinds, [false, true, false]);
+        assert_eq!(groups[1].1, ["> erste", ">", "> zweite", "", "> dritte"]);
+        assert_eq!(groups[2].1, ["Gruss"]);
     }
 
     #[test]
-    fn adressen_im_text_werden_verweise_ohne_satzzeichen() {
-        let abschnitte =
-            verweise_finden("Siehe https://beispiel.de/a?b=1. Oder mailto:x@y.de, danke");
-        let verweise: Vec<&str> = abschnitte
+    fn addresses_in_text_become_links_without_punctuation() {
+        let sections = find_links("Siehe https://beispiel.de/a?b=1. Oder mailto:x@y.de, danke");
+        let links: Vec<&str> = sections
             .iter()
-            .filter_map(|abschnitt| abschnitt.link.as_deref())
+            .filter_map(|section| section.link.as_deref())
             .collect();
-        assert_eq!(verweise, ["https://beispiel.de/a?b=1", "mailto:x@y.de"]);
-        let ganz: String = abschnitte
+        assert_eq!(links, ["https://beispiel.de/a?b=1", "mailto:x@y.de"]);
+        let whole: String = sections
             .iter()
-            .map(|abschnitt| abschnitt.text.as_str())
+            .map(|section| section.text.as_str())
             .collect();
         assert_eq!(
-            ganz,
+            whole,
             "Siehe https://beispiel.de/a?b=1. Oder mailto:x@y.de, danke"
         );
     }
 
     #[test]
-    fn speichern_ueberschreibt_nichts() {
-        let ordner = std::env::temp_dir().join(format!("rustymail-test-{}", std::process::id()));
-        std::fs::create_dir_all(&ordner).expect("ordner");
-        assert_eq!(freier_name(&ordner, "a.pdf"), ordner.join("a.pdf"));
-        std::fs::write(ordner.join("a.pdf"), b"x").expect("schreiben");
-        assert_eq!(freier_name(&ordner, "a.pdf"), ordner.join("a (2).pdf"));
-        std::fs::write(ordner.join("a (2).pdf"), b"x").expect("schreiben");
-        assert_eq!(freier_name(&ordner, "a.pdf"), ordner.join("a (3).pdf"));
-        std::fs::remove_dir_all(&ordner).ok();
+    fn saving_overwrites_nothing() {
+        let folder = std::env::temp_dir().join(format!("rustymail-test-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("folder");
+        assert_eq!(free_name(&folder, "a.pdf"), folder.join("a.pdf"));
+        std::fs::write(folder.join("a.pdf"), b"x").expect("write");
+        assert_eq!(free_name(&folder, "a.pdf"), folder.join("a (2).pdf"));
+        std::fs::write(folder.join("a (2).pdf"), b"x").expect("write");
+        assert_eq!(free_name(&folder, "a.pdf"), folder.join("a (3).pdf"));
+        std::fs::remove_dir_all(&folder).ok();
     }
 
     #[test]
-    #[ignore = "legt ein echtes Konto an — nur von Hand"]
-    fn demo_konto_gegen_greenmail_anlegen() {
-        let laufzeit = tokio::runtime::Runtime::new().expect("Laufzeit");
-        let kern = Core::new(
+    #[ignore = "creates a real account — by hand only"]
+    fn create_demo_account_against_greenmail() {
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        let core = Core::new(
             CoreConfig {
-                data_dir: datenverzeichnis(),
+                data_dir: data_dir(),
             },
-            Arc::new(Schluesselbund),
-            Arc::new(Kanalhoerer(tokio::sync::mpsc::unbounded_channel().0)),
+            Arc::new(SystemKeyring),
+            Arc::new(ChannelListener(tokio::sync::mpsc::unbounded_channel().0)),
         )
-        .expect("Kern");
+        .expect("core");
 
-        laufzeit.block_on(async {
-            // Vorhandene zuerst weg, sonst sammeln sich bei jedem Lauf neue.
-            for konto in kern.accounts().await.expect("lesen") {
-                kern.remove_account(konto.id).await.expect("entfernen");
+        runtime.block_on(async {
+            // Existing ones go first, otherwise new ones pile up with every run.
+            for account in core.accounts().await.expect("read") {
+                core.remove_account(account.id).await.expect("remove");
             }
 
-            // Jede Biene hat ihren eigenen GreenMail-Benutzer; ohne Angabe
-            // der gemeinsame `test`.
-            let benutzer =
+            // Every bee has its own GreenMail user; if none is given, the
+            // shared `test`.
+            let username =
                 std::env::var("RUSTYMAIL_DEMO_BENUTZER").unwrap_or_else(|_| "test".to_owned());
-            let id = kern
+            let id = core
                 .create_account(NewAccount {
                     label: "GreenMail (lokal)".into(),
                     sender_name: Some("Test Benutzer".into()),
-                    address: format!("{benutzer}@localhost"),
+                    address: format!("{username}@localhost"),
                     protocol: MailProtocol::Imap,
                     connection: ConnectionSettings {
                         host: "localhost".into(),
                         port: 3993,
-                        username: benutzer.clone(),
+                        username: username.clone(),
                         tls_mode: TlsMode::Tls,
                         auth_method: mail_core::AuthMethod::Password,
                         provider: None,
@@ -7558,105 +7450,102 @@ mod tests {
                     secret: "geheim".into(),
                 })
                 .await
-                .expect("anlegen");
+                .expect("create");
 
-            println!("Konto {id} angelegt");
+            println!("account {id} created");
         });
     }
 
-    /// Geht die Kette der Oberfläche gegen das ECHTE Datenverzeichnis durch:
-    /// Konten → Ordner → Abgleich → Gespräche → Gespräch öffnen.
+    /// Walks the UI's chain against the REAL data directory: accounts →
+    /// folders → sync → conversations → open a conversation.
     ///
-    /// Ein Fenster lässt sich von hier aus nicht verlässlich anklicken (der
-    /// Zeiger rechnet in einem anderen Koordinatenraum als der Compositor).
-    /// Dieser Test ersetzt den Klick, nicht die Augen: Er prüft, ob der Kern
-    /// mit DIESER Datenbank dieselben Antworten gibt wie im Testverzeichnis.
+    /// A window cannot be clicked reliably from here (the pointer counts in
+    /// a different coordinate space than the compositor). This test replaces
+    /// the click, not the eyes: it checks whether the core gives the same
+    /// answers with THIS database as in the test directory.
     #[test]
-    #[ignore = "braucht Container und angelegtes Demo-Konto"]
-    fn die_kette_der_oberflaeche_gegen_das_echte_verzeichnis() {
-        let laufzeit = tokio::runtime::Runtime::new().expect("Laufzeit");
-        let kern = Core::new(
+    #[ignore = "needs the container and a created demo account"]
+    fn the_ui_chain_against_the_real_directory() {
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        let core = Core::new(
             CoreConfig {
-                data_dir: datenverzeichnis(),
+                data_dir: data_dir(),
             },
-            Arc::new(Schluesselbund),
-            Arc::new(Kanalhoerer(tokio::sync::mpsc::unbounded_channel().0)),
+            Arc::new(SystemKeyring),
+            Arc::new(ChannelListener(tokio::sync::mpsc::unbounded_channel().0)),
         )
-        .expect("Kern");
+        .expect("core");
 
-        laufzeit.block_on(async {
-            let konten = kern.accounts().await.expect("Konten");
-            assert_eq!(konten.len(), 1, "erst `demo_konto…` laufen lassen");
+        runtime.block_on(async {
+            let accounts = core.accounts().await.expect("accounts");
+            assert_eq!(accounts.len(), 1, "run `create_demo_account…` first");
 
-            let ordner = kern.folders(konten[0].id.clone()).await.expect("Ordner");
-            let eingang = ordner
+            let folder = core.folders(accounts[0].id.clone()).await.expect("folders");
+            let inbox = folder
                 .iter()
                 .find(|o| o.role == FolderRole::Inbox)
-                .expect("Eingang");
-            println!("Ordnerkennung: {}", eingang.id);
+                .expect("inbox");
+            println!("folder id: {}", inbox.id);
 
-            kern.sync(eingang.id.clone()).await.expect("Abgleich");
+            core.sync(inbox.id.clone()).await.expect("sync");
 
-            let seite = kern
-                .threads(eingang.id.clone(), None, 100)
+            let page = core
+                .threads(inbox.id.clone(), None, 100)
                 .await
-                .expect("Gespräche");
-            println!("Gespräche: {}", seite.rows.len());
-            for zeile in &seite.rows {
-                println!(
-                    "  thread_id={:?} betreff={:?}",
-                    zeile.thread_id, zeile.subject
-                );
+                .expect("conversations");
+            println!("conversations: {}", page.rows.len());
+            for row in &page.rows {
+                println!("  thread_id={:?} subject={:?}", row.thread_id, row.subject);
             }
 
-            let strang = seite.rows.first().expect("mindestens ein Gespräch");
-            let nachrichten = kern
-                .thread(eingang.id.clone(), strang.thread_id.clone())
+            let strand = page.rows.first().expect("at least one conversation");
+            let messages = core
+                .thread(inbox.id.clone(), strand.thread_id.clone())
                 .await
-                .expect("Gespräch");
-            println!("Nachrichten im ersten Gespräch: {}", nachrichten.len());
+                .expect("conversation");
+            println!("messages in the first conversation: {}", messages.len());
 
             assert!(
-                !nachrichten.is_empty(),
-                "Das Gespräch {:?} im Ordner {:?} liefert nichts",
-                strang.thread_id,
-                eingang.id
+                !messages.is_empty(),
+                "conversation {:?} in folder {:?} returns nothing",
+                strand.thread_id,
+                inbox.id
             );
         });
     }
 
-    /// Prüft den ECHTEN Tresor des Betriebssystems, nicht eine Nachbildung.
+    /// Checks the operating system's REAL keyring, not an imitation.
     ///
-    /// `#[ignore]`, weil dafür ein Schlüsselbund-Dienst laufen muss — auf
-    /// einem Bau-Server ohne Sitzung gibt es keinen, und ein Test, der dort
-    /// rot ist, wird irgendwann abgeschaltet statt gelesen. Von Hand:
+    /// `#[ignore]`, because it needs a running keyring service — a build
+    /// server without a session has none, and a test that is red there gets
+    /// switched off at some point instead of read. By hand:
     ///
     /// ```sh
     /// cargo test -p rustymail-desktop -- --ignored --nocapture
     /// ```
     #[test]
-    #[ignore = "braucht einen laufenden Schlüsselbund-Dienst"]
-    fn der_echte_tresor_schreibt_liest_und_loescht() {
-        let tresor = Schluesselbund;
-        let kennung = "probe:rustymail:test".to_owned();
+    #[ignore = "needs a running keyring service"]
+    fn the_real_keyring_writes_reads_and_deletes() {
+        let keyring_store = SystemKeyring;
+        let id = "probe:rustymail:test".to_owned();
 
-        // Vorher sauber, auch wenn ein voriger Lauf abgebrochen ist.
-        tresor.delete(kennung.clone()).expect("vorher aufräumen");
-        assert_eq!(tresor.read(kennung.clone()).expect("lesen"), None);
+        // Clean beforehand, even if a previous run was aborted.
+        keyring_store.delete(id.clone()).expect("clean up before");
+        assert_eq!(keyring_store.read(id.clone()).expect("read"), None);
 
-        tresor
-            .write(kennung.clone(), "geheim".to_owned())
-            .expect("schreiben");
+        keyring_store
+            .write(id.clone(), "geheim".to_owned())
+            .expect("write");
         assert_eq!(
-            tresor.read(kennung.clone()).expect("lesen"),
+            keyring_store.read(id.clone()).expect("read"),
             Some("geheim".to_owned())
         );
 
-        tresor.delete(kennung.clone()).expect("löschen");
+        keyring_store.delete(id.clone()).expect("delete");
         assert_eq!(
-            tresor.read(kennung).expect("lesen"),
+            keyring_store.read(id).expect("read"),
             None,
-            "Der Eintrag ist nach dem Löschen noch da"
+            "the entry is still there after deleting"
         );
     }
 }

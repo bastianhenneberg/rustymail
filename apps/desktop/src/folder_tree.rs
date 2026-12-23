@@ -2,7 +2,7 @@
 //! step to the right of its account, and a subfolder one more step to the
 //! right of its parent, directly below it.
 //!
-//! The parent comes from the core (`OrdnerAnsicht::parent_id`): from JMAP
+//! The parent comes from the core (`FolderInfo::parent_id`): from JMAP
 //! `parentId`, for IMAP from path and delimiter, always a folder of the same
 //! list. Nothing is guessed here.
 

@@ -1,22 +1,21 @@
-//! Formatiert schreiben (#11452): der Editor für Mails und Signaturen.
+//! Formatted writing (#11452): the editor for mails and signatures.
 //!
-//! Das Dokument ist `mail_core::Schreibdokument` — dasselbe Modell, das
-//! Android und iOS bekommen. Bearbeitet wird es mit den reinen Funktionen
-//! aus `mail_core::schreibdokument::bearbeiten`; hier steht nur, was eine
-//! Oberfläche selbst wissen muss: wo die Schreibmarke steht, wie Tasten und
-//! Maus darauf wirken, was zurückgenommen werden kann, und wie das Dokument
-//! auf den Schirm kommt.
+//! The document is `mail_core::ComposeDocument` — the same model Android and
+//! iOS get. It is edited with the pure functions in
+//! `mail_core::compose_document::edit`; here is only what a UI has to know
+//! itself: where the caret is, how keys and mouse act on it, what can be
+//! undone, and how the document gets onto the screen.
 //!
-//! Gezeichnet wird mit dem Editor-Zugang von gpui-base (`editor_host`): Jeder
-//! Absatz geht als `BlockNode` mit einem eigenen Schlüssel hinein, zurück
-//! kommt je Absatz die Geometrie für Treffertest, Schreibmarke und Auswahl.
-//! Listenzeichen und Zitatbalken zeichnet der Editor selbst, damit jede
-//! Zeile genau einem Block des Dokuments entspricht.
+//! Drawing uses gpui-base's editor access (`editor_host`): every paragraph
+//! goes in as a `BlockNode` with its own key, and back comes, per paragraph,
+//! the geometry for hit testing, caret and selection. The editor draws list
+//! markers and quote bars itself, so that every line matches exactly one
+//! block of the document.
 
-mod ablage;
 mod boundary;
-mod flaeche;
-mod leiste;
+mod clipboard;
+mod surface;
+mod toolbar;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -41,11 +40,11 @@ use mail_core::{
     BlockKind, ComposeBlock, ComposeDocument, ComposeImage, FontSize, TextAlign, TextStyle,
 };
 
-pub(crate) use leiste::Ausklapp;
+pub(crate) use toolbar::Dropdown;
 
-// Symbole der Werkzeugleiste. Ausgewählt, nicht der ganze Katalog.
+// Toolbar icons. A selection, not the whole catalog.
 gpui_kit::assets::icon_assets!(
-    EditorSymbole,
+    EditorIcons,
     [
         Bold,
         Italic,
@@ -70,1106 +69,1098 @@ gpui_kit::assets::icon_assets!(
     ]
 );
 
-/// Die Symbole der Werkzeugleiste für die Bestandsquelle der App.
-pub(crate) struct Symbole;
+/// The toolbar icons for the app's asset source.
+pub(crate) struct Icons;
 
-impl AssetSource for Symbole {
-    fn load(&self, pfad: &str) -> Result<Option<std::borrow::Cow<'static, [u8]>>> {
-        EditorSymbole.load(pfad)
+impl AssetSource for Icons {
+    fn load(&self, path: &str) -> Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        EditorIcons.load(path)
     }
 
-    fn list(&self, pfad: &str) -> Result<Vec<SharedString>> {
-        EditorSymbole.list(pfad)
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        EditorIcons.list(path)
     }
 }
 
 actions!(
-    schreibfeld,
+    compose_field,
     [
-        Links,
-        Rechts,
-        Hoch,
-        Runter,
-        WortLinks,
-        WortRechts,
-        Zeilenanfang,
-        Zeilenende,
-        Anfang,
-        Ende,
-        SeiteHoch,
-        SeiteRunter,
-        AuswahlLinks,
-        AuswahlRechts,
-        AuswahlHoch,
-        AuswahlRunter,
-        AuswahlWortLinks,
-        AuswahlWortRechts,
-        AuswahlZeilenanfang,
-        AuswahlZeilenende,
-        AuswahlAnfang,
-        AuswahlEnde,
-        AllesAuswaehlen,
-        Rueckschritt,
-        Entfernen,
-        WortRueckschritt,
-        WortEntfernen,
-        Eingabe,
-        Zeilenumbruch,
-        Einruecken,
-        Ausruecken,
-        Kopieren,
-        Ausschneiden,
-        Einfuegen,
-        AlsTextEinfuegen,
-        Zuruecknehmen,
-        Wiederholen,
-        Fett,
-        Kursiv,
-        Unterstrichen,
-        Verweis,
-        Schliessen
+        Left,
+        Right,
+        Up,
+        Down,
+        WordLeft,
+        WordRight,
+        LineStart,
+        LineEnd,
+        Start,
+        End,
+        PageUp,
+        PageDown,
+        SelectLeft,
+        SelectRight,
+        SelectUp,
+        SelectDown,
+        SelectWordLeft,
+        SelectWordRight,
+        SelectToLineStart,
+        SelectToLineEnd,
+        SelectToStart,
+        SelectToEnd,
+        SelectAll,
+        Backspace,
+        Remove,
+        DeleteWordBack,
+        DeleteWord,
+        Enter,
+        LineBreak,
+        Indent,
+        Outdent,
+        Copy,
+        Cut,
+        Paste,
+        PasteAsText,
+        Undo,
+        Redo,
+        Bold,
+        Italic,
+        Underline,
+        Link,
+        Close
     ]
 );
 
-const KONTEXT: &str = "Schreibfeld";
+const CONTEXT: &str = "ComposeField";
 
-/// Die Tasten des Editors. Einmal beim Start (`main`).
-pub(crate) fn tasten_binden(cx: &mut App) {
-    cx.bind_keys(tasten());
+/// The editor's keys. Once at startup (`main`).
+pub(crate) fn bind_keys(cx: &mut App) {
+    cx.bind_keys(keys());
 }
 
-/// Die Belegung als Liste. Ohne `App`, damit ein gewöhnlicher Test jede
-/// Bindung einmal erzeugt: `KeyBinding::new` bricht bei einem Kürzel ab,
-/// das GPUI nicht kennt, und zwar erst beim Start der App.
-pub(crate) fn tasten() -> Vec<KeyBinding> {
-    let k = Some(KONTEXT);
+/// The bindings as a list. Without `App`, so that an ordinary test creates
+/// every binding once: `KeyBinding::new` aborts on a shortcut GPUI does not
+/// know, and only when the app starts.
+pub(crate) fn keys() -> Vec<KeyBinding> {
+    let k = Some(CONTEXT);
     #[allow(unused_mut)]
-    let mut tasten = vec![
-        KeyBinding::new("left", Links, k),
-        KeyBinding::new("right", Rechts, k),
-        KeyBinding::new("up", Hoch, k),
-        KeyBinding::new("down", Runter, k),
-        KeyBinding::new("ctrl-left", WortLinks, k),
-        KeyBinding::new("ctrl-right", WortRechts, k),
-        KeyBinding::new("home", Zeilenanfang, k),
-        KeyBinding::new("end", Zeilenende, k),
-        KeyBinding::new("ctrl-home", Anfang, k),
-        KeyBinding::new("ctrl-end", Ende, k),
-        KeyBinding::new("pageup", SeiteHoch, k),
-        KeyBinding::new("pagedown", SeiteRunter, k),
-        KeyBinding::new("shift-left", AuswahlLinks, k),
-        KeyBinding::new("shift-right", AuswahlRechts, k),
-        KeyBinding::new("shift-up", AuswahlHoch, k),
-        KeyBinding::new("shift-down", AuswahlRunter, k),
-        KeyBinding::new("ctrl-shift-left", AuswahlWortLinks, k),
-        KeyBinding::new("ctrl-shift-right", AuswahlWortRechts, k),
-        KeyBinding::new("shift-home", AuswahlZeilenanfang, k),
-        KeyBinding::new("shift-end", AuswahlZeilenende, k),
-        KeyBinding::new("ctrl-shift-home", AuswahlAnfang, k),
-        KeyBinding::new("ctrl-shift-end", AuswahlEnde, k),
-        KeyBinding::new(strg!("a"), AllesAuswaehlen, k),
-        KeyBinding::new("backspace", Rueckschritt, k),
-        KeyBinding::new("shift-backspace", Rueckschritt, k),
-        KeyBinding::new("delete", Entfernen, k),
-        KeyBinding::new("ctrl-backspace", WortRueckschritt, k),
-        KeyBinding::new("ctrl-delete", WortEntfernen, k),
-        KeyBinding::new("enter", Eingabe, k),
-        KeyBinding::new("shift-enter", Zeilenumbruch, k),
-        KeyBinding::new("tab", Einruecken, k),
-        KeyBinding::new("shift-tab", Ausruecken, k),
-        KeyBinding::new(strg!("c"), Kopieren, k),
-        KeyBinding::new("ctrl-insert", Kopieren, k),
-        KeyBinding::new(strg!("x"), Ausschneiden, k),
-        KeyBinding::new("shift-delete", Ausschneiden, k),
-        KeyBinding::new(strg!("v"), Einfuegen, k),
-        KeyBinding::new("shift-insert", Einfuegen, k),
-        KeyBinding::new(strg!("shift-v"), AlsTextEinfuegen, k),
-        KeyBinding::new(strg!("z"), Zuruecknehmen, k),
-        KeyBinding::new(strg!("shift-z"), Wiederholen, k),
-        KeyBinding::new(strg!("y"), Wiederholen, k),
-        KeyBinding::new(strg!("b"), Fett, k),
-        KeyBinding::new(strg!("i"), Kursiv, k),
-        KeyBinding::new(strg!("u"), Unterstrichen, k),
-        KeyBinding::new(strg!("k"), Verweis, k),
-        KeyBinding::new("escape", Schliessen, Some("Schreibrahmen && Ausklapp")),
+    let mut keys = vec![
+        KeyBinding::new("left", Left, k),
+        KeyBinding::new("right", Right, k),
+        KeyBinding::new("up", Up, k),
+        KeyBinding::new("down", Down, k),
+        KeyBinding::new("ctrl-left", WordLeft, k),
+        KeyBinding::new("ctrl-right", WordRight, k),
+        KeyBinding::new("home", LineStart, k),
+        KeyBinding::new("end", LineEnd, k),
+        KeyBinding::new("ctrl-home", Start, k),
+        KeyBinding::new("ctrl-end", End, k),
+        KeyBinding::new("pageup", PageUp, k),
+        KeyBinding::new("pagedown", PageDown, k),
+        KeyBinding::new("shift-left", SelectLeft, k),
+        KeyBinding::new("shift-right", SelectRight, k),
+        KeyBinding::new("shift-up", SelectUp, k),
+        KeyBinding::new("shift-down", SelectDown, k),
+        KeyBinding::new("ctrl-shift-left", SelectWordLeft, k),
+        KeyBinding::new("ctrl-shift-right", SelectWordRight, k),
+        KeyBinding::new("shift-home", SelectToLineStart, k),
+        KeyBinding::new("shift-end", SelectToLineEnd, k),
+        KeyBinding::new("ctrl-shift-home", SelectToStart, k),
+        KeyBinding::new("ctrl-shift-end", SelectToEnd, k),
+        KeyBinding::new(ctrl!("a"), SelectAll, k),
+        KeyBinding::new("backspace", Backspace, k),
+        KeyBinding::new("shift-backspace", Backspace, k),
+        KeyBinding::new("delete", Remove, k),
+        KeyBinding::new("ctrl-backspace", DeleteWordBack, k),
+        KeyBinding::new("ctrl-delete", DeleteWord, k),
+        KeyBinding::new("enter", Enter, k),
+        KeyBinding::new("shift-enter", LineBreak, k),
+        KeyBinding::new("tab", Indent, k),
+        KeyBinding::new("shift-tab", Outdent, k),
+        KeyBinding::new(ctrl!("c"), Copy, k),
+        KeyBinding::new("ctrl-insert", Copy, k),
+        KeyBinding::new(ctrl!("x"), Cut, k),
+        KeyBinding::new("shift-delete", Cut, k),
+        KeyBinding::new(ctrl!("v"), Paste, k),
+        KeyBinding::new("shift-insert", Paste, k),
+        KeyBinding::new(ctrl!("shift-v"), PasteAsText, k),
+        KeyBinding::new(ctrl!("z"), Undo, k),
+        KeyBinding::new(ctrl!("shift-z"), Redo, k),
+        KeyBinding::new(ctrl!("y"), Redo, k),
+        KeyBinding::new(ctrl!("b"), Bold, k),
+        KeyBinding::new(ctrl!("i"), Italic, k),
+        KeyBinding::new(ctrl!("u"), Underline, k),
+        KeyBinding::new(ctrl!("k"), Link, k),
+        KeyBinding::new("escape", Close, Some("ComposeFrame && Dropdown")),
     ];
-    // Auf dem Mac springt man mit Wahl (⌥) über Wörter und mit Befehl (⌘)
-    // an Zeilen- und Textenden. Die Strg-Tasten oben bleiben dort zusätzlich
-    // gültig; was mit `strg!` gebunden ist, ist auf dem Mac schon ⌘.
+    // On the Mac, Option (⌥) jumps over words and Command (⌘) to the ends of
+    // lines and text. The Ctrl keys above stay valid there as well; what is
+    // bound with `ctrl!` is already ⌘ on the Mac.
     #[cfg(target_os = "macos")]
-    tasten.extend([
-        KeyBinding::new("alt-left", WortLinks, k),
-        KeyBinding::new("alt-right", WortRechts, k),
-        KeyBinding::new("cmd-left", Zeilenanfang, k),
-        KeyBinding::new("cmd-right", Zeilenende, k),
-        KeyBinding::new("cmd-up", Anfang, k),
-        KeyBinding::new("cmd-down", Ende, k),
-        KeyBinding::new("alt-shift-left", AuswahlWortLinks, k),
-        KeyBinding::new("alt-shift-right", AuswahlWortRechts, k),
-        KeyBinding::new("cmd-shift-left", AuswahlZeilenanfang, k),
-        KeyBinding::new("cmd-shift-right", AuswahlZeilenende, k),
-        KeyBinding::new("cmd-shift-up", AuswahlAnfang, k),
-        KeyBinding::new("cmd-shift-down", AuswahlEnde, k),
-        KeyBinding::new("alt-backspace", WortRueckschritt, k),
-        KeyBinding::new("alt-delete", WortEntfernen, k),
+    keys.extend([
+        KeyBinding::new("alt-left", WordLeft, k),
+        KeyBinding::new("alt-right", WordRight, k),
+        KeyBinding::new("cmd-left", LineStart, k),
+        KeyBinding::new("cmd-right", LineEnd, k),
+        KeyBinding::new("cmd-up", Start, k),
+        KeyBinding::new("cmd-down", End, k),
+        KeyBinding::new("alt-shift-left", SelectWordLeft, k),
+        KeyBinding::new("alt-shift-right", SelectWordRight, k),
+        KeyBinding::new("cmd-shift-left", SelectToLineStart, k),
+        KeyBinding::new("cmd-shift-right", SelectToLineEnd, k),
+        KeyBinding::new("cmd-shift-up", SelectToStart, k),
+        KeyBinding::new("cmd-shift-down", SelectToEnd, k),
+        KeyBinding::new("alt-backspace", DeleteWordBack, k),
+        KeyBinding::new("alt-delete", DeleteWord, k),
     ]);
-    tasten
+    keys
 }
 
-/// Was der Editor nach außen meldet.
-pub(crate) enum Schreibereignis {
-    /// Das Dokument hat sich geändert (nicht die Auswahl).
-    Geaendert,
-    /// Etwas beim Einfügen ging nicht ganz auf (fremde Bilder, Skripte …).
-    Hinweis(String),
+/// What the editor reports to the outside.
+pub(crate) enum ComposeEvent {
+    /// The document has changed (not the selection).
+    Changed,
+    /// Something did not quite work out when pasting (foreign images, scripts …).
+    Hint(String),
 }
 
-impl EventEmitter<Schreibereignis> for Schreibfeld {}
+impl EventEmitter<ComposeEvent> for ComposeField {}
 
-/// Größe des Fließtexts im Editor, wie die Mail sie beim Empfänger meist
-/// bekommt. Klein und Groß haben ihre Pixel aus dem Kern.
+/// Size of the body text in the editor, as the mail mostly gets it at the
+/// recipient. Small and large get their pixels from the core.
 const NORMAL: f32 = 14.0;
-/// So weit rückt eine Listenebene ein.
-const EINZUG: f32 = 22.0;
-/// So viele Stände nimmt „Zurück" höchstens zurück.
-const VERLAUF_HOECHSTENS: usize = 200;
-/// Getipptes innerhalb dieser Zeit ist ein Schritt beim Zurücknehmen.
-const TIPPGRUPPE: Duration = Duration::from_millis(1500);
+/// How far one list level indents.
+const INDENT: f32 = 22.0;
+/// "Zurück" takes back at most this many states.
+const HISTORY_MAX: usize = 200;
+/// What is typed within this time is one step when undoing.
+const TYPING_GROUP: Duration = Duration::from_millis(1500);
 
 #[derive(Clone, PartialEq)]
-struct Stand {
-    dokument: ComposeDocument,
-    anker: Position,
-    kopf: Position,
+struct State {
+    document: ComposeDocument,
+    anchor: Position,
+    header: Position,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Gruppe {
-    Tippen,
-    Loeschen,
-    Sonst,
+enum Group {
+    Typing,
+    Delete,
+    Other,
 }
 
 #[derive(Default)]
-struct Verlauf {
-    zurueck: Vec<Stand>,
-    vor: Vec<Stand>,
-    letzte: Option<(Gruppe, Instant, Position)>,
+struct History {
+    back: Vec<State>,
+    forward: Vec<State>,
+    last: Option<(Group, Instant, Position)>,
 }
 
-impl Verlauf {
-    /// Merkt sich `vorher`, bevor sich etwas ändert — außer es setzt nur das
-    /// Tippen an derselben Stelle fort.
-    fn merken(&mut self, vorher: &Stand, gruppe: Gruppe) {
-        let jetzt = Instant::now();
-        let fortsetzung = matches!(
-            self.letzte,
-            Some((letzte, wann, wo)) if letzte == gruppe
-                && gruppe != Gruppe::Sonst
-                && jetzt.duration_since(wann) < TIPPGRUPPE
-                && wo == vorher.kopf
-                && vorher.anker == vorher.kopf
+impl History {
+    /// Saves `before`, before something changes — unless it only continues
+    /// typing at the same position.
+    fn save(&mut self, before: &State, group: Group) {
+        let now = Instant::now();
+        let continuation = matches!(
+            self.last,
+            Some((last, when, where_)) if last == group
+                && group != Group::Other
+                && now.duration_since(when) < TYPING_GROUP
+                && where_ == before.header
+                && before.anchor == before.header
         );
-        if !fortsetzung {
-            self.zurueck.push(vorher.clone());
-            if self.zurueck.len() > VERLAUF_HOECHSTENS {
-                self.zurueck.remove(0);
+        if !continuation {
+            self.back.push(before.clone());
+            if self.back.len() > HISTORY_MAX {
+                self.back.remove(0);
             }
         }
-        self.vor.clear();
-        self.letzte = Some((gruppe, jetzt, vorher.kopf));
+        self.forward.clear();
+        self.last = Some((group, now, before.header));
     }
 
-    fn nachher(&mut self, kopf: Position) {
-        if let Some((_, _, wo)) = self.letzte.as_mut() {
-            *wo = kopf;
+    fn after(&mut self, header: Position) {
+        if let Some((_, _, where_)) = self.last.as_mut() {
+            *where_ = header;
         }
     }
 
-    fn unterbrechen(&mut self) {
-        self.letzte = None;
+    fn interrupt(&mut self) {
+        self.last = None;
     }
 }
 
-/// Wo was auf dem Schirm stand, aus dem letzten Bild.
+/// Where what stood on the screen, from the last frame.
 #[derive(Default)]
-pub(super) struct Geometrie {
-    /// Je Textblock (Schlüssel: Blocknummer) die Lage seiner Zeichen.
-    blaetter: HashMap<u64, LeafGeometry>,
-    /// Je Block die Zeile, die er einnimmt.
-    zeilen: Vec<Bounds<Pixels>>,
+pub(super) struct Geometry {
+    /// Per text block (key: block number) the layout of its characters.
+    paginate: HashMap<u64, LeafGeometry>,
+    /// Per block the line it takes up.
+    lines: Vec<Bounds<Pixels>>,
 }
 
-/// Ein gerenderter Block, solange er sich nicht ändert.
-struct Knoten {
+/// A rendered block, as long as it does not change.
+struct Node {
     block: ComposeBlock,
-    knoten: BlockNode,
+    node: BlockNode,
 }
 
-/// Ein Bild im Text samt Bytes und dem, was GPUI zeichnet.
+/// An image in the text, with its bytes and what GPUI draws.
 #[derive(Clone)]
-struct Bilddaten {
-    bild: ComposeImage,
-    zeichnung: Arc<Image>,
+struct ImageData {
+    image: ComposeImage,
+    drawing: Arc<Image>,
 }
 
-pub(crate) struct Schreibfeld {
-    dokument: ComposeDocument,
-    anker: Position,
-    kopf: Position,
-    /// Auf welcher Seite eines weichen Umbruchs die Marke steht.
-    seite: CaretAffinity,
-    /// So wird als Nächstes getippt (nach Strg+B ohne Auswahl).
-    tipp: Option<TextStyle>,
-    /// Wann die letzte Eingabe kam — für die Messung „Tastendruck bis
-    /// gezeichnet“ (Protokoll `rustymail::editor`, Ebene debug).
-    pub(super) eingabe_seit: Option<Instant>,
-    /// Wann das Zeichnen nach dieser Eingabe begann.
-    pub(super) zeichnen_seit: Option<Instant>,
-    /// Was die Eingabemethode gerade zusammensetzt.
-    markiert: Option<(Position, Position)>,
-    verlauf: Verlauf,
-    bilder: HashMap<String, Bilddaten>,
-    /// Content-IDs, die der Gastgeber noch nicht abgelegt hat.
-    neu: Vec<String>,
-    /// Die Bilder als Zuordnung für den Zeichner; neu, wenn sich etwas ändert.
-    bildquelle: Arc<HashMap<String, Arc<Image>>>,
-    geometrie: Rc<RefCell<Geometrie>>,
-    knoten: RefCell<Vec<Option<Knoten>>>,
-    fokus: FocusHandle,
+pub(crate) struct ComposeField {
+    document: ComposeDocument,
+    anchor: Position,
+    header: Position,
+    /// Which side of a soft wrap the caret is on.
+    page: CaretAffinity,
+    /// How the next text is typed (after Ctrl+B without a selection).
+    tip: Option<TextStyle>,
+    /// When the last input came — for the measurement "key press to drawn"
+    /// (log `rustymail::editor`, level debug).
+    pub(super) input_since: Option<Instant>,
+    /// When drawing after this input began.
+    pub(super) draw_since: Option<Instant>,
+    /// What the input method is composing right now.
+    flagged: Option<(Position, Position)>,
+    history: History,
+    images: HashMap<String, ImageData>,
+    /// Content IDs the host has not saved yet.
+    new: Vec<String>,
+    /// The images as a map for drawing; new whenever something changes.
+    image_source: Arc<HashMap<String, Arc<Image>>>,
+    geometry: Rc<RefCell<Geometry>>,
+    node: RefCell<Vec<Option<Node>>>,
+    focus_handle: FocusHandle,
     scroll: ScrollHandle,
-    /// Senkrechte Bewegung hält die Spalte, auch über kurze Zeilen.
-    spalte: Option<Pixels>,
-    /// Beim nächsten Bild die Marke in Sicht bringen.
-    zeigen: bool,
-    /// Die Maus zieht eine Auswahl auf.
-    ziehen: bool,
-    nur_text: bool,
-    platzhalter: SharedString,
-    pub(crate) ausklapp: Option<Ausklapp>,
+    /// Vertical movement keeps the column, even across short lines.
+    column: Option<Pixels>,
+    /// Bring the caret into view with the next frame.
+    show: bool,
+    /// The mouse is dragging out a selection.
+    drag: bool,
+    plain_text: bool,
+    placeholder: SharedString,
+    pub(crate) dropdown: Option<Dropdown>,
     /// The second toolbar row ("Aa"): the formats one needs now and then.
     pub(crate) more_formats: bool,
     /// Shown at the quote boundary: the signature in the compose form.
     boundary_slot: Option<AnyView>,
     /// The quote below the boundary is folded away.
     quote_folded: bool,
-    verweisfeld: Entity<InputState>,
-    _abos: Vec<Subscription>,
+    link_field: Entity<InputState>,
+    _subscriptions: Vec<Subscription>,
 }
 
-impl Schreibfeld {
+impl ComposeField {
     pub(crate) fn new(
-        dokument: ComposeDocument,
-        bilder: Vec<ComposeImage>,
-        nur_text: bool,
+        document: ComposeDocument,
+        images: Vec<ComposeImage>,
+        plain_text: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let verweisfeld =
+        let link_field =
             cx.new(|cx| InputState::new(window, cx).placeholder("https://… oder name@…"));
-        let abos = vec![cx.subscribe_in(&verweisfeld, window, leiste::verweisfeld_ereignis)];
-        let mut feld = Self {
-            dokument: ComposeDocument::default(),
-            anker: Position::default(),
-            kopf: Position::default(),
-            seite: CaretAffinity::Downstream,
-            tipp: None,
-            eingabe_seit: None,
-            zeichnen_seit: None,
-            markiert: None,
-            verlauf: Verlauf::default(),
-            bilder: HashMap::new(),
-            neu: Vec::new(),
-            bildquelle: Arc::default(),
-            geometrie: Rc::default(),
-            knoten: RefCell::default(),
-            fokus: cx.focus_handle(),
+        let subscriptions = vec![cx.subscribe_in(&link_field, window, toolbar::link_field_event)];
+        let mut field = Self {
+            document: ComposeDocument::default(),
+            anchor: Position::default(),
+            header: Position::default(),
+            page: CaretAffinity::Downstream,
+            tip: None,
+            input_since: None,
+            draw_since: None,
+            flagged: None,
+            history: History::default(),
+            images: HashMap::new(),
+            new: Vec::new(),
+            image_source: Arc::default(),
+            geometry: Rc::default(),
+            node: RefCell::default(),
+            focus_handle: cx.focus_handle(),
             scroll: ScrollHandle::new(),
-            spalte: None,
-            zeigen: false,
-            ziehen: false,
-            nur_text,
-            platzhalter: "Nachricht".into(),
-            ausklapp: None,
+            column: None,
+            show: false,
+            drag: false,
+            plain_text,
+            placeholder: "Nachricht".into(),
+            dropdown: None,
             more_formats: false,
             boundary_slot: None,
             quote_folded: false,
-            verweisfeld,
-            _abos: abos,
+            link_field,
+            _subscriptions: subscriptions,
         };
-        feld.bilder_dazu(bilder, false);
-        feld.dokument_setzen(dokument, cx);
-        feld
+        field.images_too(images, false);
+        field.set_document(document, cx);
+        field
     }
 
-    pub(crate) fn platzhalter(mut self, text: impl Into<SharedString>) -> Self {
-        self.platzhalter = text.into();
+    pub(crate) fn placeholder(mut self, text: impl Into<SharedString>) -> Self {
+        self.placeholder = text.into();
         self
     }
 
-    pub(crate) fn dokument(&self) -> &ComposeDocument {
-        &self.dokument
+    pub(crate) fn document(&self) -> &ComposeDocument {
+        &self.document
     }
 
-    /// Ersetzt das Dokument; der Verlauf beginnt neu, die Marke steht oben.
-    pub(crate) fn dokument_setzen(
-        &mut self,
-        mut dokument: ComposeDocument,
-        cx: &mut Context<Self>,
-    ) {
-        if dokument.blocks.is_empty() {
-            dokument = ComposeDocument::default();
+    /// Replaces the document; the history starts over, the caret is at the top.
+    pub(crate) fn set_document(&mut self, mut document: ComposeDocument, cx: &mut Context<Self>) {
+        if document.blocks.is_empty() {
+            document = ComposeDocument::default();
         }
-        if self.nur_text {
-            dokument = klartext(&dokument);
+        if self.plain_text {
+            document = to_plain_text(&document);
         }
-        self.dokument = dokument;
-        self.anker = Position::default();
-        self.kopf = Position::default();
-        self.verlauf = Verlauf::default();
-        self.knoten.borrow_mut().clear();
-        self.markiert = None;
-        self.tipp = None;
+        self.document = document;
+        self.anchor = Position::default();
+        self.header = Position::default();
+        self.history = History::default();
+        self.node.borrow_mut().clear();
+        self.flagged = None;
+        self.tip = None;
         cx.notify();
     }
 
-    pub(crate) fn ist_nur_text(&self) -> bool {
-        self.nur_text
+    pub(crate) fn is_plain_text(&self) -> bool {
+        self.plain_text
     }
 
-    /// „Nur Text": Formatierung, Listen und Bilder fallen weg, „>" bleibt
-    /// als Zeichen stehen. Zurück zu „Formatiert" wird aus „>" wieder ein
-    /// Zitat. Lässt sich zurücknehmen.
-    pub(crate) fn nur_text_setzen(&mut self, nur_text: bool, cx: &mut Context<Self>) {
-        if self.nur_text == nur_text {
+    /// "Nur Text": formatting, lists and images go away, ">" stays as a
+    /// character. Back to "Formatiert", ">" becomes a quote again. Can be
+    /// undone.
+    pub(crate) fn set_plain_text(&mut self, plain_text: bool, cx: &mut Context<Self>) {
+        if self.plain_text == plain_text {
             return;
         }
-        self.verlauf.merken(&self.stand(), Gruppe::Sonst);
-        self.nur_text = nur_text;
-        self.dokument = if nur_text {
-            klartext(&self.dokument)
+        self.history.save(&self.state(), Group::Other);
+        self.plain_text = plain_text;
+        self.document = if plain_text {
+            to_plain_text(&self.document)
         } else {
-            ComposeDocument::from_text(&self.dokument.as_text())
+            ComposeDocument::from_text(&self.document.as_text())
         };
-        self.anker = Position::default();
-        self.kopf = Position::default();
-        self.ausklapp = None;
-        self.knoten.borrow_mut().clear();
-        cx.emit(Schreibereignis::Geaendert);
+        self.anchor = Position::default();
+        self.header = Position::default();
+        self.dropdown = None;
+        self.node.borrow_mut().clear();
+        cx.emit(ComposeEvent::Changed);
         cx.notify();
     }
 
-    /// Bilder, die eingefügt und noch nicht beim Entwurf oder der Signatur
-    /// abgelegt sind. Danach gelten sie als abgelegt.
-    pub(crate) fn neue_bilder_nehmen(&mut self) -> Vec<ComposeImage> {
-        std::mem::take(&mut self.neu)
+    /// Images that were inserted and are not yet saved with the draft or the
+    /// signature. After this they count as saved.
+    pub(crate) fn take_new_images(&mut self) -> Vec<ComposeImage> {
+        std::mem::take(&mut self.new)
             .into_iter()
-            .filter_map(|cid| self.bilder.get(&cid).map(|daten| daten.bild.clone()))
+            .filter_map(|cid| self.images.get(&cid).map(|data| data.image.clone()))
             .collect()
     }
 
-    /// Ablegen ging schief: beim nächsten Mal noch einmal.
-    pub(crate) fn bilder_zurueckgeben(&mut self, bilder: &[ComposeImage]) {
-        for bild in bilder {
-            if !self.neu.contains(&bild.content_id) {
-                self.neu.push(bild.content_id.clone());
+    /// Saving failed: try again next time.
+    pub(crate) fn return_images(&mut self, images: &[ComposeImage]) {
+        for image in images {
+            if !self.new.contains(&image.content_id) {
+                self.new.push(image.content_id.clone());
             }
         }
     }
 
-    pub(crate) fn fokussieren(&self, window: &mut Window, cx: &mut App) {
-        window.focus(&self.fokus, cx);
+    pub(crate) fn focus(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.focus_handle, cx);
     }
 
-    /// Lädt ein gespeichertes Dokument samt seiner Bilder — sie gelten als
-    /// schon abgelegt.
-    pub(crate) fn laden(
+    /// Loads a saved document with its images — they count as already
+    /// saved.
+    pub(crate) fn load(
         &mut self,
-        dokument: ComposeDocument,
-        bilder: Vec<ComposeImage>,
+        document: ComposeDocument,
+        images: Vec<ComposeImage>,
         cx: &mut Context<Self>,
     ) {
-        self.neu.clear();
-        self.bilder.clear();
-        self.bildquelle = Arc::default();
-        self.bilder_dazu(bilder, false);
-        self.dokument_setzen(dokument, cx);
+        self.new.clear();
+        self.images.clear();
+        self.image_source = Arc::default();
+        self.images_too(images, false);
+        self.set_document(document, cx);
     }
 
-    /// Bilder, die noch nirgends abgelegt sind (aus eingesetztem HTML).
-    pub(crate) fn bilder_als_neu(&mut self, bilder: Vec<ComposeImage>) {
-        self.bilder_dazu(bilder, true);
+    /// Images not saved anywhere yet (from inserted HTML).
+    pub(crate) fn images_as_new(&mut self, images: Vec<ComposeImage>) {
+        self.images_too(images, true);
     }
 
-    fn bilder_dazu(&mut self, bilder: Vec<ComposeImage>, neu: bool) {
-        if bilder.is_empty() {
+    fn images_too(&mut self, images: Vec<ComposeImage>, new: bool) {
+        if images.is_empty() {
             return;
         }
-        for bild in bilder {
-            let Some(format) = bildformat(&bild.media_type) else {
+        for image in images {
+            let Some(format) = image_format(&image.media_type) else {
                 continue;
             };
-            let zeichnung = Arc::new(Image::from_bytes(format, bild.content.clone()));
-            if neu && !self.neu.contains(&bild.content_id) {
-                self.neu.push(bild.content_id.clone());
+            let drawing = Arc::new(Image::from_bytes(format, image.content.clone()));
+            if new && !self.new.contains(&image.content_id) {
+                self.new.push(image.content_id.clone());
             }
-            self.bilder
-                .insert(bild.content_id.clone(), Bilddaten { bild, zeichnung });
+            self.images
+                .insert(image.content_id.clone(), ImageData { image, drawing });
         }
-        self.bildquelle = Arc::new(
-            self.bilder
+        self.image_source = Arc::new(
+            self.images
                 .iter()
-                .map(|(cid, daten)| (cid.clone(), daten.zeichnung.clone()))
+                .map(|(cid, data)| (cid.clone(), data.drawing.clone()))
                 .collect(),
         );
     }
 
-    // ----- Auswahl -------------------------------------------------------
+    // ----- Selection -----------------------------------------------------
 
-    fn stand(&self) -> Stand {
-        Stand {
-            dokument: self.dokument.clone(),
-            anker: self.anker,
-            kopf: self.kopf,
+    fn state(&self) -> State {
+        State {
+            document: self.document.clone(),
+            anchor: self.anchor,
+            header: self.header,
         }
     }
 
-    fn geordnet(&self) -> (Position, Position) {
-        if self.anker <= self.kopf {
-            (self.anker, self.kopf)
+    fn ordered(&self) -> (Position, Position) {
+        if self.anchor <= self.header {
+            (self.anchor, self.header)
         } else {
-            (self.kopf, self.anker)
+            (self.header, self.anchor)
         }
     }
 
-    fn hat_auswahl(&self) -> bool {
-        self.anker != self.kopf
+    fn has_selection(&self) -> bool {
+        self.anchor != self.header
     }
 
-    fn auswahl_setzen(&mut self, anker: Position, kopf: Position, cx: &mut Context<Self>) {
-        self.anker = clamp(&self.dokument, anker);
-        self.kopf = clamp(&self.dokument, kopf);
-        self.unfold_for(self.anker.block.max(self.kopf.block));
-        self.tipp = None;
-        self.markiert = None;
-        self.zeigen = true;
-        self.verlauf.unterbrechen();
+    fn set_selection(&mut self, anchor: Position, header: Position, cx: &mut Context<Self>) {
+        self.anchor = clamp(&self.document, anchor);
+        self.header = clamp(&self.document, header);
+        self.unfold_for(self.anchor.block.max(self.header.block));
+        self.tip = None;
+        self.flagged = None;
+        self.show = true;
+        self.history.interrupt();
         cx.notify();
     }
 
-    fn bewegen(&mut self, ziel: Position, auswaehlen: bool, cx: &mut Context<Self>) {
-        let anker = if auswaehlen { self.anker } else { ziel };
-        self.seite = CaretAffinity::Downstream;
-        self.auswahl_setzen(anker, ziel, cx);
+    fn move_cursor(&mut self, target: Position, select: bool, cx: &mut Context<Self>) {
+        let anchor = if select { self.anchor } else { target };
+        self.page = CaretAffinity::Downstream;
+        self.set_selection(anchor, target, cx);
     }
 
-    // ----- Ändern --------------------------------------------------------
+    // ----- Changing ------------------------------------------------------
 
-    /// Ändert das Dokument: merkt den Stand vorher, setzt die Marke auf das,
-    /// was `aendern` zurückgibt, und meldet die Änderung.
-    fn aendern(
+    /// Changes the document: saves the state before, puts the caret where
+    /// `change` returns, and reports the change.
+    fn change(
         &mut self,
-        gruppe: Gruppe,
+        group: Group,
         cx: &mut Context<Self>,
-        aendern: impl FnOnce(&mut ComposeDocument, Position, Position) -> Position,
+        change: impl FnOnce(&mut ComposeDocument, Position, Position) -> Position,
     ) {
-        let vorher = self.stand();
-        let (von, bis) = self.geordnet();
-        let stelle = aendern(&mut self.dokument, von, bis);
-        if self.dokument == vorher.dokument {
-            // Nichts geändert (Rückschritt am Anfang): nur die Marke.
-            self.auswahl_setzen(stelle, stelle, cx);
+        let before = self.state();
+        let (from, until) = self.ordered();
+        let position = change(&mut self.document, from, until);
+        if self.document == before.document {
+            // Nothing changed (backspace at the start): only the caret.
+            self.set_selection(position, position, cx);
             return;
         }
-        if self.dokument.blocks.is_empty() {
-            self.dokument = ComposeDocument::default();
+        if self.document.blocks.is_empty() {
+            self.document = ComposeDocument::default();
         }
-        self.verlauf.merken(&vorher, gruppe);
-        let stelle = clamp(&self.dokument, stelle);
-        self.anker = stelle;
-        self.kopf = stelle;
-        self.verlauf.nachher(stelle);
-        self.markiert = None;
-        self.spalte = None;
-        self.zeigen = true;
-        cx.emit(Schreibereignis::Geaendert);
+        self.history.save(&before, group);
+        let position = clamp(&self.document, position);
+        self.anchor = position;
+        self.header = position;
+        self.history.after(position);
+        self.flagged = None;
+        self.column = None;
+        self.show = true;
+        cx.emit(ComposeEvent::Changed);
         cx.notify();
     }
 
-    /// Ändert die Form der Auswahl (Fett, Liste …); die Auswahl bleibt.
-    fn formen(
+    /// Changes the style of the selection (bold, list …); the selection stays.
+    fn styles(
         &mut self,
         cx: &mut Context<Self>,
-        formen: impl FnOnce(&mut ComposeDocument, Position, Position),
+        styles: impl FnOnce(&mut ComposeDocument, Position, Position),
     ) {
-        if self.nur_text {
+        if self.plain_text {
             return;
         }
-        let vorher = self.stand();
-        let (von, bis) = self.geordnet();
-        formen(&mut self.dokument, von, bis);
-        if self.dokument == vorher.dokument {
+        let before = self.state();
+        let (from, until) = self.ordered();
+        styles(&mut self.document, from, until);
+        if self.document == before.document {
             return;
         }
-        self.verlauf.merken(&vorher, Gruppe::Sonst);
-        self.anker = clamp(&self.dokument, self.anker);
-        self.kopf = clamp(&self.dokument, self.kopf);
-        cx.emit(Schreibereignis::Geaendert);
+        self.history.save(&before, Group::Other);
+        self.anchor = clamp(&self.document, self.anchor);
+        self.header = clamp(&self.document, self.header);
+        cx.emit(ComposeEvent::Changed);
         cx.notify();
     }
 
-    /// Text an die Stelle der Auswahl; Zeilenumbrüche teilen den Absatz.
-    fn tippen(&mut self, text: &str, cx: &mut Context<Self>) {
-        let auszeichnung = match &self.tipp {
-            Some(tipp) => tipp.clone(),
-            None => typing_style(&self.dokument, self.geordnet().0),
+    /// Text in place of the selection; line breaks split the paragraph.
+    fn type_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        let markup = match &self.tip {
+            Some(tip) => tip.clone(),
+            None => typing_style(&self.document, self.ordered().0),
         };
-        let tipp = self.tipp.take();
+        let tip = self.tip.take();
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
-        self.aendern(Gruppe::Tippen, cx, |dokument, von, bis| {
-            let mut stelle = delete(dokument, von, bis);
-            for (nummer, zeile) in text.split('\n').enumerate() {
-                if nummer > 0 {
-                    stelle = split(dokument, stelle);
+        self.change(Group::Typing, cx, |document, from, until| {
+            let mut position = delete(document, from, until);
+            for (index, line) in text.split('\n').enumerate() {
+                if index > 0 {
+                    position = split(document, position);
                 }
-                stelle = replace(dokument, stelle, stelle, zeile, &auszeichnung);
+                position = replace(document, position, position, line, &markup);
             }
-            stelle
+            position
         });
-        // Wer nach Strg+B ohne Auswahl tippt, tippt fett weiter — bis zur
-        // nächsten Bewegung.
+        // Whoever types after Ctrl+B without a selection keeps typing bold —
+        // until the next movement.
         if text.is_empty() {
-            self.tipp = tipp;
+            self.tip = tip;
         }
     }
 
-    pub(crate) fn merkmal(&mut self, merkmal: StyleFlag, cx: &mut Context<Self>) {
-        if self.nur_text {
+    pub(crate) fn feature(&mut self, feature: StyleFlag, cx: &mut Context<Self>) {
+        if self.plain_text {
             return;
         }
-        if !self.hat_auswahl() {
-            let mut tipp = self
-                .tipp
+        if !self.has_selection() {
+            let mut tip = self
+                .tip
                 .clone()
-                .unwrap_or_else(|| typing_style(&self.dokument, self.kopf));
-            let wert = !merkmal.to(&tipp);
-            merkmal.set(&mut tipp, wert);
-            self.tipp = Some(tipp);
+                .unwrap_or_else(|| typing_style(&self.document, self.header));
+            let value = !feature.to(&tip);
+            feature.set(&mut tip, value);
+            self.tip = Some(tip);
             cx.notify();
             return;
         }
-        self.formen(cx, |dokument, von, bis| {
-            sd::toggle_style_flag(dokument, von, bis, merkmal);
+        self.styles(cx, |document, from, until| {
+            sd::toggle_style_flag(document, from, until, feature);
         });
     }
 
-    /// Ist das Merkmal an — für die Werkzeugleiste.
-    pub(crate) fn merkmal_an(&self, merkmal: StyleFlag) -> bool {
-        if !self.hat_auswahl() {
-            let tipp = self
-                .tipp
+    /// Whether the feature is on — for the toolbar.
+    pub(crate) fn feature_on(&self, feature: StyleFlag) -> bool {
+        if !self.has_selection() {
+            let tip = self
+                .tip
                 .clone()
-                .unwrap_or_else(|| typing_style(&self.dokument, self.kopf));
-            return merkmal.to(&tipp);
+                .unwrap_or_else(|| typing_style(&self.document, self.header));
+            return feature.to(&tip);
         }
-        let (von, bis) = self.geordnet();
-        sd::style_flag_everywhere(&self.dokument, von, bis, merkmal)
+        let (from, until) = self.ordered();
+        sd::style_flag_everywhere(&self.document, from, until, feature)
     }
 
-    pub(crate) fn absatzform(&self) -> Option<ParagraphFormat> {
-        let (von, bis) = self.geordnet();
-        sd::paragraph_format(&self.dokument, von, bis)
+    pub(crate) fn paragraph_style(&self) -> Option<ParagraphFormat> {
+        let (from, until) = self.ordered();
+        sd::paragraph_format(&self.document, from, until)
     }
 
-    pub(crate) fn absatzform_setzen(&mut self, form: ParagraphFormat, cx: &mut Context<Self>) {
-        self.formen(cx, |dokument, von, bis| {
-            sd::set_paragraph_format(dokument, von, bis, form)
+    pub(crate) fn set_paragraph_style(&mut self, form: ParagraphFormat, cx: &mut Context<Self>) {
+        self.styles(cx, |document, from, until| {
+            sd::set_paragraph_format(document, from, until, form)
         });
     }
 
-    pub(crate) fn einruecken(&mut self, richtung: i32, cx: &mut Context<Self>) -> bool {
-        let mut geaendert = false;
-        self.formen(cx, |dokument, von, bis| {
-            geaendert = sd::indent(dokument, von, bis, richtung);
+    pub(crate) fn indent(&mut self, direction: i32, cx: &mut Context<Self>) -> bool {
+        let mut changed = false;
+        self.styles(cx, |document, from, until| {
+            changed = sd::indent(document, from, until, direction);
         });
-        geaendert
+        changed
     }
 
-    pub(crate) fn zitat_umschalten(&mut self, cx: &mut Context<Self>) {
-        self.formen(cx, sd::toggle_quote);
+    pub(crate) fn toggle_quote(&mut self, cx: &mut Context<Self>) {
+        self.styles(cx, sd::toggle_quote);
     }
 
-    pub(crate) fn im_zitat(&self) -> bool {
-        self.dokument
+    pub(crate) fn in_quote(&self) -> bool {
+        self.document
             .blocks
-            .get(self.kopf.block)
+            .get(self.header.block)
             .is_some_and(|block| block.quote > 0)
     }
 
-    pub(crate) fn groesse(&self) -> FontSize {
-        self.dokument
+    pub(crate) fn size(&self) -> FontSize {
+        self.document
             .blocks
-            .get(self.kopf.block)
+            .get(self.header.block)
             .map_or(FontSize::Normal, |block| block.size)
     }
 
-    pub(crate) fn groesse_setzen(&mut self, groesse: FontSize, cx: &mut Context<Self>) {
-        self.formen(cx, |dokument, von, bis| {
-            sd::set_size(dokument, von, bis, groesse)
+    pub(crate) fn set_size(&mut self, size: FontSize, cx: &mut Context<Self>) {
+        self.styles(cx, |document, from, until| {
+            sd::set_size(document, from, until, size)
         });
     }
 
-    pub(crate) fn ausrichtung(&self) -> TextAlign {
-        self.dokument
+    pub(crate) fn alignment(&self) -> TextAlign {
+        self.document
             .blocks
-            .get(self.kopf.block)
+            .get(self.header.block)
             .map_or(TextAlign::Left, |block| block.align)
     }
 
-    pub(crate) fn ausrichtung_setzen(&mut self, ausrichtung: TextAlign, cx: &mut Context<Self>) {
-        self.formen(cx, |dokument, von, bis| {
-            sd::set_align(dokument, von, bis, ausrichtung)
+    pub(crate) fn set_alignment(&mut self, alignment: TextAlign, cx: &mut Context<Self>) {
+        self.styles(cx, |document, from, until| {
+            sd::set_align(document, from, until, alignment)
         });
     }
 
-    pub(crate) fn farbe_setzen(&mut self, farbe: Option<String>, cx: &mut Context<Self>) {
-        if !self.hat_auswahl() {
-            if self.nur_text {
+    pub(crate) fn set_color(&mut self, color: Option<String>, cx: &mut Context<Self>) {
+        if !self.has_selection() {
+            if self.plain_text {
                 return;
             }
-            let mut tipp = self
-                .tipp
+            let mut tip = self
+                .tip
                 .clone()
-                .unwrap_or_else(|| typing_style(&self.dokument, self.kopf));
-            tipp.color = farbe;
-            self.tipp = Some(tipp);
+                .unwrap_or_else(|| typing_style(&self.document, self.header));
+            tip.color = color;
+            self.tip = Some(tip);
             cx.notify();
             return;
         }
-        self.formen(cx, |dokument, von, bis| {
-            sd::set_color(dokument, von, bis, farbe)
+        self.styles(cx, |document, from, until| {
+            sd::set_color(document, from, until, color)
         });
     }
 
-    pub(crate) fn formatierung_entfernen(&mut self, cx: &mut Context<Self>) {
-        self.tipp = None;
-        self.formen(cx, sd::clear_formatting);
+    pub(crate) fn remove_formatting(&mut self, cx: &mut Context<Self>) {
+        self.tip = None;
+        self.styles(cx, sd::clear_formatting);
     }
 
-    pub(crate) fn kann_zuruecknehmen(&self) -> bool {
-        !self.verlauf.zurueck.is_empty()
+    pub(crate) fn can_undo(&self) -> bool {
+        !self.history.back.is_empty()
     }
 
-    pub(crate) fn kann_wiederholen(&self) -> bool {
-        !self.verlauf.vor.is_empty()
+    pub(crate) fn can_redo(&self) -> bool {
+        !self.history.forward.is_empty()
     }
 
-    pub(crate) fn zuruecknehmen(&mut self, cx: &mut Context<Self>) {
-        let Some(stand) = self.verlauf.zurueck.pop() else {
+    pub(crate) fn undo(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self.history.back.pop() else {
             return;
         };
-        self.verlauf.vor.push(self.stand());
-        self.stand_setzen(stand, cx);
+        self.history.forward.push(self.state());
+        self.set_state(state, cx);
     }
 
-    pub(crate) fn wiederholen(&mut self, cx: &mut Context<Self>) {
-        let Some(stand) = self.verlauf.vor.pop() else {
+    pub(crate) fn redo(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self.history.forward.pop() else {
             return;
         };
-        self.verlauf.zurueck.push(self.stand());
-        self.stand_setzen(stand, cx);
+        self.history.back.push(self.state());
+        self.set_state(state, cx);
     }
 
-    fn stand_setzen(&mut self, stand: Stand, cx: &mut Context<Self>) {
-        self.dokument = stand.dokument;
-        self.anker = clamp(&self.dokument, stand.anker);
-        self.kopf = clamp(&self.dokument, stand.kopf);
-        self.verlauf.unterbrechen();
-        self.markiert = None;
-        self.tipp = None;
-        self.zeigen = true;
-        cx.emit(Schreibereignis::Geaendert);
+    fn set_state(&mut self, state: State, cx: &mut Context<Self>) {
+        self.document = state.document;
+        self.anchor = clamp(&self.document, state.anchor);
+        self.header = clamp(&self.document, state.header);
+        self.history.interrupt();
+        self.flagged = None;
+        self.tip = None;
+        self.show = true;
+        cx.emit(ComposeEvent::Changed);
         cx.notify();
     }
 
-    /// Ein Bild an die Stelle der Auswahl.
-    pub(crate) fn bild_einsetzen(
-        &mut self,
-        eingebettet: sd::EmbeddedImage,
-        cx: &mut Context<Self>,
-    ) {
-        if self.nur_text {
+    /// An image in place of the selection.
+    pub(crate) fn insert_image(&mut self, embedded: sd::EmbeddedImage, cx: &mut Context<Self>) {
+        if self.plain_text {
             return;
         }
-        let inline = eingebettet.inline.clone();
-        self.bilder_dazu(vec![eingebettet.image], true);
-        self.aendern(Gruppe::Sonst, cx, |dokument, von, bis| {
-            insert_image(dokument, von, bis, inline)
+        let inline = embedded.inline.clone();
+        self.images_too(vec![embedded.image], true);
+        self.change(Group::Other, cx, |document, from, until| {
+            insert_image(document, from, until, inline)
         });
     }
 
-    /// Ein ganzes Dokument (aus der Zwischenablage) an die Stelle der Auswahl.
-    fn dokument_einsetzen(
+    /// A whole document (from the clipboard) in place of the selection.
+    fn insert_document(
         &mut self,
-        mut einfuegen: ComposeDocument,
-        bilder: Vec<ComposeImage>,
+        mut paste: ComposeDocument,
+        images: Vec<ComposeImage>,
         cx: &mut Context<Self>,
     ) {
-        if self.nur_text {
-            einfuegen = klartext(&einfuegen);
+        if self.plain_text {
+            paste = to_plain_text(&paste);
         } else {
-            self.bilder_dazu(bilder, true);
+            self.images_too(images, true);
         }
-        if einfuegen.blocks.is_empty() {
+        if paste.blocks.is_empty() {
             return;
         }
-        self.aendern(Gruppe::Sonst, cx, |dokument, von, bis| {
-            insert_document(dokument, von, bis, einfuegen)
+        self.change(Group::Other, cx, |document, from, until| {
+            insert_document(document, from, until, paste)
         });
     }
 
-    /// Der Verweis an der Marke oder um die Auswahl.
-    pub(crate) fn verweis_hier(&self) -> Option<String> {
-        let (von, bis) = self.geordnet();
-        if von == bis {
-            return sd::link_range(&self.dokument, von).map(|(_, _, ziel)| ziel);
+    /// The link at the caret or around the selection.
+    pub(crate) fn link_here(&self) -> Option<String> {
+        let (from, until) = self.ordered();
+        if from == until {
+            return sd::link_range(&self.document, from).map(|(_, _, target)| target);
         }
-        let auszeichnung = sd::style_at(&self.dokument, bis);
-        auszeichnung.link
+        let markup = sd::style_at(&self.document, until);
+        markup.link
     }
 
-    /// Setzt (oder mit `None` entfernt) den Verweis. Ohne Auswahl gilt er
-    /// für den Verweis an der Marke — oder das Ziel wird selbst eingefügt.
-    pub(crate) fn verweis_setzen(&mut self, ziel: Option<String>, cx: &mut Context<Self>) -> bool {
-        if self.nur_text {
+    /// Sets (or with `None` removes) the link. Without a selection it applies
+    /// to the link at the caret — or the target itself is inserted.
+    pub(crate) fn set_link(&mut self, target: Option<String>, cx: &mut Context<Self>) -> bool {
+        if self.plain_text {
             return false;
         }
-        let (mut von, mut bis) = self.geordnet();
-        if von == bis
-            && let Some((a, b, _)) = sd::link_range(&self.dokument, von)
+        let (mut from, mut until) = self.ordered();
+        if from == until
+            && let Some((a, b, _)) = sd::link_range(&self.document, from)
         {
-            von = a;
-            bis = b;
+            from = a;
+            until = b;
         }
-        if von == bis {
-            let Some(ziel) = ziel.as_deref().and_then(sd::complete_link) else {
-                return ziel.is_none();
+        if from == until {
+            let Some(target) = target.as_deref().and_then(sd::complete_link) else {
+                return target.is_none();
             };
-            let text = ziel.strip_prefix("mailto:").unwrap_or(&ziel).to_owned();
-            let auszeichnung = TextStyle {
-                link: Some(ziel.clone()),
-                ..typing_style(&self.dokument, von)
+            let text = target.strip_prefix("mailto:").unwrap_or(&target).to_owned();
+            let markup = TextStyle {
+                link: Some(target.clone()),
+                ..typing_style(&self.document, from)
             };
-            self.aendern(Gruppe::Sonst, cx, |dokument, a, b| {
-                replace(dokument, a, b, &text, &auszeichnung)
+            self.change(Group::Other, cx, |document, a, b| {
+                replace(document, a, b, &text, &markup)
             });
             return true;
         }
-        let mut gesetzt = true;
-        self.anker = von;
-        self.kopf = bis;
-        self.formen(cx, |dokument, von, bis| {
-            gesetzt = sd::set_link(dokument, von, bis, ziel);
+        let mut set = true;
+        self.anchor = from;
+        self.header = until;
+        self.styles(cx, |document, from, until| {
+            set = sd::set_link(document, from, until, target);
         });
-        gesetzt
+        set
     }
 
-    // ----- Bewegung ------------------------------------------------------
+    // ----- Movement ------------------------------------------------------
 
     fn block_text(&self, block: usize) -> Option<&ComposeBlock> {
-        self.dokument.blocks.get(block)
+        self.document.blocks.get(block)
     }
 
-    fn naechste(&self, stelle: Position) -> Position {
-        let Some(block) = self.block_text(stelle.block) else {
-            return stelle;
+    fn next_position(&self, position: Position) -> Position {
+        let Some(block) = self.block_text(position.block) else {
+            return position;
         };
-        let laenge = length(block);
-        if stelle.byte < laenge {
+        let block_len = length(block);
+        if position.byte < block_len {
             if block.is_preserved() {
-                return Position::new(stelle.block, 1);
+                return Position::new(position.block, 1);
             }
             let text = block.text();
-            let weiter = text[stelle.byte..]
+            let further = text[position.byte..]
                 .chars()
                 .next()
-                .map_or(laenge, |zeichen| stelle.byte + zeichen.len_utf8());
-            return Position::new(stelle.block, weiter);
+                .map_or(block_len, |chars| position.byte + chars.len_utf8());
+            return Position::new(position.block, further);
         }
-        if stelle.block + 1 < self.dokument.blocks.len() {
-            Position::new(stelle.block + 1, 0)
+        if position.block + 1 < self.document.blocks.len() {
+            Position::new(position.block + 1, 0)
         } else {
-            stelle
+            position
         }
     }
 
-    fn vorige(&self, stelle: Position) -> Position {
-        if stelle.byte > 0 {
-            let Some(block) = self.block_text(stelle.block) else {
-                return stelle;
+    fn previous(&self, position: Position) -> Position {
+        if position.byte > 0 {
+            let Some(block) = self.block_text(position.block) else {
+                return position;
             };
             if block.is_preserved() {
-                return Position::new(stelle.block, 0);
+                return Position::new(position.block, 0);
             }
             let text = block.text();
-            let zurueck = text[..stelle.byte.min(text.len())]
+            let back = text[..position.byte.min(text.len())]
                 .chars()
                 .next_back()
-                .map_or(0, |zeichen| stelle.byte - zeichen.len_utf8());
-            return Position::new(stelle.block, zurueck);
+                .map_or(0, |chars| position.byte - chars.len_utf8());
+            return Position::new(position.block, back);
         }
-        if stelle.block > 0 {
-            let block = stelle.block - 1;
-            Position::new(block, length(&self.dokument.blocks[block]))
+        if position.block > 0 {
+            let block = position.block - 1;
+            Position::new(block, length(&self.document.blocks[block]))
         } else {
-            stelle
+            position
         }
     }
 
-    fn wort_rechts(&self, stelle: Position) -> Position {
-        let Some(block) = self.block_text(stelle.block) else {
-            return stelle;
+    fn word_right(&self, position: Position) -> Position {
+        let Some(block) = self.block_text(position.block) else {
+            return position;
         };
-        if block.is_preserved() || stelle.byte >= length(block) {
-            return self.naechste(stelle);
+        if block.is_preserved() || position.byte >= length(block) {
+            return self.next_position(position);
         }
         let text = block.text();
-        let rest = &text[stelle.byte..];
-        let mut stellen = rest.char_indices().peekable();
-        // Erst über Trenner, dann über das Wort.
-        while let Some((_, zeichen)) = stellen.peek() {
-            if ist_wortzeichen(*zeichen) {
+        let rest = &text[position.byte..];
+        let mut positions = rest.char_indices().peekable();
+        // First over separators, then over the word.
+        while let Some((_, chars)) = positions.peek() {
+            if is_word_char(*chars) {
                 break;
             }
-            stellen.next();
+            positions.next();
         }
-        while let Some((_, zeichen)) = stellen.peek() {
-            if !ist_wortzeichen(*zeichen) {
+        while let Some((_, chars)) = positions.peek() {
+            if !is_word_char(*chars) {
                 break;
             }
-            stellen.next();
+            positions.next();
         }
-        let weiter = stellen.peek().map_or(rest.len(), |(i, _)| *i);
-        Position::new(stelle.block, stelle.byte + weiter)
+        let further = positions.peek().map_or(rest.len(), |(i, _)| *i);
+        Position::new(position.block, position.byte + further)
     }
 
-    fn wort_links(&self, stelle: Position) -> Position {
-        let Some(block) = self.block_text(stelle.block) else {
-            return stelle;
+    fn word_left(&self, position: Position) -> Position {
+        let Some(block) = self.block_text(position.block) else {
+            return position;
         };
-        if block.is_preserved() || stelle.byte == 0 {
-            return self.vorige(stelle);
+        if block.is_preserved() || position.byte == 0 {
+            return self.previous(position);
         }
         let text = block.text();
-        let davor = &text[..stelle.byte.min(text.len())];
-        let mut stellen = davor.char_indices().rev().peekable();
-        while let Some((_, zeichen)) = stellen.peek() {
-            if ist_wortzeichen(*zeichen) {
+        let preceding = &text[..position.byte.min(text.len())];
+        let mut positions = preceding.char_indices().rev().peekable();
+        while let Some((_, chars)) = positions.peek() {
+            if is_word_char(*chars) {
                 break;
             }
-            stellen.next();
+            positions.next();
         }
-        let mut anfang = 0;
-        while let Some((i, zeichen)) = stellen.peek() {
-            if !ist_wortzeichen(*zeichen) {
-                anfang = i + zeichen.len_utf8();
+        let mut start = 0;
+        while let Some((i, chars)) = positions.peek() {
+            if !is_word_char(*chars) {
+                start = i + chars.len_utf8();
                 break;
             }
-            anfang = *i;
-            stellen.next();
+            start = *i;
+            positions.next();
         }
-        Position::new(stelle.block, anfang)
+        Position::new(position.block, start)
     }
 
-    /// Das Wort um die Stelle (Doppelklick).
-    fn wort_um(&self, stelle: Position) -> (Position, Position) {
-        let Some(block) = self.block_text(stelle.block) else {
-            return (stelle, stelle);
+    /// The word around the position (double click).
+    fn word_at(&self, position: Position) -> (Position, Position) {
+        let Some(block) = self.block_text(position.block) else {
+            return (position, position);
         };
         if block.is_preserved() {
             return (
-                Position::new(stelle.block, 0),
-                Position::new(stelle.block, 1),
+                Position::new(position.block, 0),
+                Position::new(position.block, 1),
             );
         }
         let text = block.text();
-        let byte = stelle.byte.min(text.len());
-        let anfang = text[..byte]
+        let byte = position.byte.min(text.len());
+        let start = text[..byte]
             .char_indices()
             .rev()
-            .take_while(|(_, zeichen)| ist_wortzeichen(*zeichen))
+            .take_while(|(_, chars)| is_word_char(*chars))
             .last()
             .map_or(byte, |(i, _)| i);
-        let schluss = text[byte..]
+        let doc_end = text[byte..]
             .char_indices()
-            .take_while(|(_, zeichen)| ist_wortzeichen(*zeichen))
+            .take_while(|(_, chars)| is_word_char(*chars))
             .last()
-            .map_or(byte, |(i, zeichen)| byte + i + zeichen.len_utf8());
+            .map_or(byte, |(i, chars)| byte + i + chars.len_utf8());
         (
-            Position::new(stelle.block, anfang),
-            Position::new(stelle.block, schluss),
+            Position::new(position.block, start),
+            Position::new(position.block, doc_end),
         )
     }
 
-    /// Wo die Marke auf dem Schirm steht: oben links und Höhe.
-    fn markenort(&self, stelle: Position) -> Option<(Point<Pixels>, Pixels)> {
-        let geometrie = self.geometrie.borrow();
-        let block = self.dokument.blocks.get(stelle.block)?;
+    /// Where the caret is on the screen: top left and height.
+    fn mark_place(&self, position: Position) -> Option<(Point<Pixels>, Pixels)> {
+        let geometry = self.geometry.borrow();
+        let block = self.document.blocks.get(position.block)?;
         if block.is_preserved() {
-            let zeile = *geometrie.zeilen.get(stelle.block)?;
-            let x = if stelle.byte == 0 {
-                zeile.left()
+            let line = *geometry.lines.get(position.block)?;
+            let x = if position.byte == 0 {
+                line.left()
             } else {
-                zeile.right()
+                line.right()
             };
-            return Some((point(x, zeile.top()), zeile.size.height));
+            return Some((point(x, line.top()), line.size.height));
         }
-        match geometrie.blaetter.get(&(stelle.block as u64)) {
-            Some(blatt) => {
+        match geometry.paginate.get(&(position.block as u64)) {
+            Some(sheet) => {
                 let caret = Caret {
-                    index: stelle.byte.min(blatt.len()),
-                    affinity: self.seite,
+                    index: position.byte.min(sheet.len()),
+                    affinity: self.page,
                 };
-                // Die Schrift steht in der Zeile mittig; ist die Zeile höher
-                // (ein Bild darin), stünde die Marke sonst über dem Text.
-                let hoehe = blatt.caret_height();
-                let ort = blatt.position_for_caret(caret);
-                let luft = ((blatt.line_height() - hoehe) / 2.0).max(px(0.0));
-                Some((point(ort.x, ort.y + luft), hoehe))
+                // The font sits in the middle of the line; if the line is taller
+                // (an image in it), the caret would otherwise float above the text.
+                let height = sheet.caret_height();
+                let place = sheet.position_for_caret(caret);
+                let gap = ((sheet.line_height() - height) / 2.0).max(px(0.0));
+                Some((point(place.x, place.y + gap), height))
             }
             None => {
-                let zeile = *geometrie.zeilen.get(stelle.block)?;
-                Some((zeile.origin, px(NORMAL * 1.2)))
+                let line = *geometry.lines.get(position.block)?;
+                Some((line.origin, px(NORMAL * 1.2)))
             }
         }
     }
 
-    /// Die Stelle unter einem Punkt im Fenster.
-    fn stelle_bei(&self, punkt: Point<Pixels>) -> Position {
-        let geometrie = self.geometrie.borrow();
-        let anzahl = self.dokument.blocks.len().min(geometrie.zeilen.len());
-        if anzahl == 0 {
+    /// The position under a point in the window.
+    fn position_at(&self, dot: Point<Pixels>) -> Position {
+        let geometry = self.geometry.borrow();
+        let count = self.document.blocks.len().min(geometry.lines.len());
+        if count == 0 {
             return Position::default();
         }
-        let block = geometrie.zeilen[..anzahl]
+        let block = geometry.lines[..count]
             .iter()
-            .position(|zeile| punkt.y < zeile.bottom())
-            .unwrap_or(anzahl - 1);
-        let b = &self.dokument.blocks[block];
+            .position(|line| dot.y < line.bottom())
+            .unwrap_or(count - 1);
+        let b = &self.document.blocks[block];
         if b.is_preserved() {
-            let zeile = geometrie.zeilen[block];
-            return Position::new(block, usize::from(punkt.x >= zeile.center().x));
+            let line = geometry.lines[block];
+            return Position::new(block, usize::from(dot.x >= line.center().x));
         }
-        match geometrie.blaetter.get(&(block as u64)) {
-            Some(blatt) => Position::new(block, blatt.index_for_position(punkt).min(length(b))),
+        match geometry.paginate.get(&(block as u64)) {
+            Some(sheet) => Position::new(block, sheet.index_for_position(dot).min(length(b))),
             None => Position::new(block, 0),
         }
     }
 
-    /// Eine Zeile höher oder tiefer, in derselben Spalte.
-    fn senkrecht(&mut self, richtung: f32, zeilen: f32) -> Position {
-        let Some((ort, hoehe)) = self.markenort(self.kopf) else {
-            return self.kopf;
+    /// One line up or down, in the same column.
+    fn vertical(&mut self, direction: f32, lines: f32) -> Position {
+        let Some((place, height)) = self.mark_place(self.header) else {
+            return self.header;
         };
-        let x = *self.spalte.get_or_insert(ort.x);
-        // Eine halbe Zeile über die Marke hinaus trifft die Zeile darüber
-        // bzw. darunter, auch über Absatzabstände hinweg.
-        let zeile = hoehe.max(px(10.0)) * 1.3;
-        let weiter = zeile * (zeilen - 1.0).max(0.0) + zeile * 0.6;
-        let ziel_y = if richtung < 0.0 {
-            ort.y - weiter
+        let x = *self.column.get_or_insert(place.x);
+        // Half a line beyond the caret hits the line above or below, even
+        // across paragraph spacing.
+        let line = height.max(px(10.0)) * 1.3;
+        let further = line * (lines - 1.0).max(0.0) + line * 0.6;
+        let target_y = if direction < 0.0 {
+            place.y - further
         } else {
-            ort.y + hoehe + weiter
+            place.y + height + further
         };
-        let ziel = self.stelle_bei(point(x, ziel_y));
-        // Ganz oben oder unten: an den Anfang bzw. das Ende.
-        if ziel == self.kopf {
-            return if richtung < 0.0 {
-                if self.kopf.block == 0 {
+        let target = self.position_at(point(x, target_y));
+        // At the very top or bottom: to the start or the end.
+        if target == self.header {
+            return if direction < 0.0 {
+                if self.header.block == 0 {
                     Position::default()
                 } else {
-                    self.kopf
+                    self.header
                 }
-            } else if self.kopf.block + 1 >= self.dokument.blocks.len() {
-                end(&self.dokument)
+            } else if self.header.block + 1 >= self.document.blocks.len() {
+                end(&self.document)
             } else {
-                self.kopf
+                self.header
             };
         }
-        ziel
+        target
     }
 
-    /// Anfang oder Ende der sichtbaren Zeile, in der die Marke steht.
-    fn zeilenrand(&self, zum_ende: bool) -> Position {
-        let stelle = self.kopf;
-        let Some(block) = self.block_text(stelle.block) else {
-            return stelle;
+    /// Start or end of the visible line the caret is on.
+    fn line_margin(&self, to_end: bool) -> Position {
+        let position = self.header;
+        let Some(block) = self.block_text(position.block) else {
+            return position;
         };
         if block.is_preserved() {
-            return Position::new(stelle.block, usize::from(zum_ende));
+            return Position::new(position.block, usize::from(to_end));
         }
-        let geometrie = self.geometrie.borrow();
-        let Some(blatt) = geometrie.blaetter.get(&(stelle.block as u64)) else {
-            return Position::new(stelle.block, if zum_ende { length(block) } else { 0 });
+        let geometry = self.geometry.borrow();
+        let Some(sheet) = geometry.paginate.get(&(position.block as u64)) else {
+            return Position::new(position.block, if to_end { length(block) } else { 0 });
         };
         let caret = Caret {
-            index: stelle.byte.min(blatt.len()),
-            affinity: self.seite,
+            index: position.byte.min(sheet.len()),
+            affinity: self.page,
         };
-        let ort = blatt.position_for_caret(caret);
-        let mitte = ort.y + blatt.caret_height() * 0.5;
-        let rand = blatt.bounds();
-        let x = if zum_ende {
-            rand.right() + px(1000.0)
+        let place = sheet.position_for_caret(caret);
+        let middle = place.y + sheet.caret_height() * 0.5;
+        let margin = sheet.bounds();
+        let x = if to_end {
+            margin.right() + px(1000.0)
         } else {
-            rand.left() - px(1000.0)
+            margin.left() - px(1000.0)
         };
-        let index = blatt.caret_for_position(point(x, mitte)).index;
-        Position::new(stelle.block, index.min(length(block)))
+        let index = sheet.caret_for_position(point(x, middle)).index;
+        Position::new(position.block, index.min(length(block)))
     }
 
-    // ----- Aktionen ------------------------------------------------------
+    // ----- Actions -------------------------------------------------------
 
-    fn links(&mut self, _: &Links, _: &mut Window, cx: &mut Context<Self>) {
-        let ziel = if self.hat_auswahl() {
-            self.geordnet().0
+    fn left(&mut self, _: &Left, _: &mut Window, cx: &mut Context<Self>) {
+        let target = if self.has_selection() {
+            self.ordered().0
         } else {
-            self.vorige(self.kopf)
+            self.previous(self.header)
         };
-        self.spalte = None;
-        self.bewegen(ziel, false, cx);
+        self.column = None;
+        self.move_cursor(target, false, cx);
     }
 
-    fn rechts(&mut self, _: &Rechts, _: &mut Window, cx: &mut Context<Self>) {
-        let ziel = if self.hat_auswahl() {
-            self.geordnet().1
+    fn right(&mut self, _: &Right, _: &mut Window, cx: &mut Context<Self>) {
+        let target = if self.has_selection() {
+            self.ordered().1
         } else {
-            self.naechste(self.kopf)
+            self.next_position(self.header)
         };
-        self.spalte = None;
-        self.bewegen(ziel, false, cx);
+        self.column = None;
+        self.move_cursor(target, false, cx);
     }
 
-    fn hoch(&mut self, _: &Hoch, _: &mut Window, cx: &mut Context<Self>) {
-        let ziel = self.senkrecht(-1.0, 1.0);
-        self.bewegen_senkrecht(ziel, false, cx);
+    fn up(&mut self, _: &Up, _: &mut Window, cx: &mut Context<Self>) {
+        let target = self.vertical(-1.0, 1.0);
+        self.move_vertically(target, false, cx);
     }
 
-    fn runter(&mut self, _: &Runter, _: &mut Window, cx: &mut Context<Self>) {
-        let ziel = self.senkrecht(1.0, 1.0);
-        self.bewegen_senkrecht(ziel, false, cx);
+    fn down(&mut self, _: &Down, _: &mut Window, cx: &mut Context<Self>) {
+        let target = self.vertical(1.0, 1.0);
+        self.move_vertically(target, false, cx);
     }
 
-    fn seite_hoch(&mut self, _: &SeiteHoch, _: &mut Window, cx: &mut Context<Self>) {
-        let zeilen = self.seitenzeilen();
-        let ziel = self.senkrecht(-1.0, zeilen);
-        self.bewegen_senkrecht(ziel, false, cx);
+    fn page_up(&mut self, _: &PageUp, _: &mut Window, cx: &mut Context<Self>) {
+        let lines = self.page_rows();
+        let target = self.vertical(-1.0, lines);
+        self.move_vertically(target, false, cx);
     }
 
-    fn seite_runter(&mut self, _: &SeiteRunter, _: &mut Window, cx: &mut Context<Self>) {
-        let zeilen = self.seitenzeilen();
-        let ziel = self.senkrecht(1.0, zeilen);
-        self.bewegen_senkrecht(ziel, false, cx);
+    fn page_down(&mut self, _: &PageDown, _: &mut Window, cx: &mut Context<Self>) {
+        let lines = self.page_rows();
+        let target = self.vertical(1.0, lines);
+        self.move_vertically(target, false, cx);
     }
 
     /// A wheel or touchpad scroll over the text stays here when the text has
@@ -1185,389 +1176,374 @@ impl Schreibfeld {
         }
     }
 
-    fn seitenzeilen(&self) -> f32 {
-        let hoehe = self.scroll.bounds().size.height;
-        (hoehe / px(NORMAL * 1.5)).max(1.0) - 1.0
+    fn page_rows(&self) -> f32 {
+        let height = self.scroll.bounds().size.height;
+        (height / px(NORMAL * 1.5)).max(1.0) - 1.0
     }
 
-    fn bewegen_senkrecht(&mut self, ziel: Position, auswaehlen: bool, cx: &mut Context<Self>) {
-        let spalte = self.spalte;
-        self.bewegen(ziel, auswaehlen, cx);
-        self.spalte = spalte;
+    fn move_vertically(&mut self, target: Position, select: bool, cx: &mut Context<Self>) {
+        let column = self.column;
+        self.move_cursor(target, select, cx);
+        self.column = column;
     }
 
-    fn wort_links_(&mut self, _: &WortLinks, _: &mut Window, cx: &mut Context<Self>) {
-        let ziel = self.wort_links(self.kopf);
-        self.spalte = None;
-        self.bewegen(ziel, false, cx);
+    fn word_left_(&mut self, _: &WordLeft, _: &mut Window, cx: &mut Context<Self>) {
+        let target = self.word_left(self.header);
+        self.column = None;
+        self.move_cursor(target, false, cx);
     }
 
-    fn wort_rechts_(&mut self, _: &WortRechts, _: &mut Window, cx: &mut Context<Self>) {
-        let ziel = self.wort_rechts(self.kopf);
-        self.spalte = None;
-        self.bewegen(ziel, false, cx);
+    fn word_right_(&mut self, _: &WordRight, _: &mut Window, cx: &mut Context<Self>) {
+        let target = self.word_right(self.header);
+        self.column = None;
+        self.move_cursor(target, false, cx);
     }
 
-    fn zeilenanfang(&mut self, _: &Zeilenanfang, _: &mut Window, cx: &mut Context<Self>) {
-        let ziel = self.zeilenrand(false);
-        self.spalte = None;
-        self.bewegen(ziel, false, cx);
+    fn line_start(&mut self, _: &LineStart, _: &mut Window, cx: &mut Context<Self>) {
+        let target = self.line_margin(false);
+        self.column = None;
+        self.move_cursor(target, false, cx);
     }
 
-    fn zeilenende(&mut self, _: &Zeilenende, _: &mut Window, cx: &mut Context<Self>) {
-        let ziel = self.zeilenrand(true);
-        self.spalte = None;
-        self.bewegen(ziel, false, cx);
-        self.seite = CaretAffinity::Upstream;
+    fn line_end(&mut self, _: &LineEnd, _: &mut Window, cx: &mut Context<Self>) {
+        let target = self.line_margin(true);
+        self.column = None;
+        self.move_cursor(target, false, cx);
+        self.page = CaretAffinity::Upstream;
     }
 
-    fn anfang(&mut self, _: &Anfang, _: &mut Window, cx: &mut Context<Self>) {
-        self.spalte = None;
-        self.bewegen(Position::default(), false, cx);
+    fn start(&mut self, _: &Start, _: &mut Window, cx: &mut Context<Self>) {
+        self.column = None;
+        self.move_cursor(Position::default(), false, cx);
     }
 
-    fn ende_(&mut self, _: &Ende, _: &mut Window, cx: &mut Context<Self>) {
-        self.spalte = None;
-        let ziel = end(&self.dokument);
-        self.bewegen(ziel, false, cx);
+    fn end_(&mut self, _: &End, _: &mut Window, cx: &mut Context<Self>) {
+        self.column = None;
+        let target = end(&self.document);
+        self.move_cursor(target, false, cx);
     }
 
-    fn auswahl_links(&mut self, _: &AuswahlLinks, _: &mut Window, cx: &mut Context<Self>) {
-        let ziel = self.vorige(self.kopf);
-        self.spalte = None;
-        self.bewegen(ziel, true, cx);
+    fn select_left(&mut self, _: &SelectLeft, _: &mut Window, cx: &mut Context<Self>) {
+        let target = self.previous(self.header);
+        self.column = None;
+        self.move_cursor(target, true, cx);
     }
 
-    fn auswahl_rechts(&mut self, _: &AuswahlRechts, _: &mut Window, cx: &mut Context<Self>) {
-        let ziel = self.naechste(self.kopf);
-        self.spalte = None;
-        self.bewegen(ziel, true, cx);
+    fn select_right(&mut self, _: &SelectRight, _: &mut Window, cx: &mut Context<Self>) {
+        let target = self.next_position(self.header);
+        self.column = None;
+        self.move_cursor(target, true, cx);
     }
 
-    fn auswahl_hoch(&mut self, _: &AuswahlHoch, _: &mut Window, cx: &mut Context<Self>) {
-        let ziel = self.senkrecht(-1.0, 1.0);
-        self.bewegen_senkrecht(ziel, true, cx);
+    fn select_up(&mut self, _: &SelectUp, _: &mut Window, cx: &mut Context<Self>) {
+        let target = self.vertical(-1.0, 1.0);
+        self.move_vertically(target, true, cx);
     }
 
-    fn auswahl_runter(&mut self, _: &AuswahlRunter, _: &mut Window, cx: &mut Context<Self>) {
-        let ziel = self.senkrecht(1.0, 1.0);
-        self.bewegen_senkrecht(ziel, true, cx);
+    fn select_down(&mut self, _: &SelectDown, _: &mut Window, cx: &mut Context<Self>) {
+        let target = self.vertical(1.0, 1.0);
+        self.move_vertically(target, true, cx);
     }
 
-    fn auswahl_wort_links(&mut self, _: &AuswahlWortLinks, _: &mut Window, cx: &mut Context<Self>) {
-        let ziel = self.wort_links(self.kopf);
-        self.spalte = None;
-        self.bewegen(ziel, true, cx);
+    fn select_word_left(&mut self, _: &SelectWordLeft, _: &mut Window, cx: &mut Context<Self>) {
+        let target = self.word_left(self.header);
+        self.column = None;
+        self.move_cursor(target, true, cx);
     }
 
-    fn auswahl_wort_rechts(
+    fn select_word_right(&mut self, _: &SelectWordRight, _: &mut Window, cx: &mut Context<Self>) {
+        let target = self.word_right(self.header);
+        self.column = None;
+        self.move_cursor(target, true, cx);
+    }
+
+    fn select_to_line_start(
         &mut self,
-        _: &AuswahlWortRechts,
+        _: &SelectToLineStart,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let ziel = self.wort_rechts(self.kopf);
-        self.spalte = None;
-        self.bewegen(ziel, true, cx);
+        let target = self.line_margin(false);
+        self.column = None;
+        self.move_cursor(target, true, cx);
     }
 
-    fn auswahl_zeilenanfang(
-        &mut self,
-        _: &AuswahlZeilenanfang,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let ziel = self.zeilenrand(false);
-        self.spalte = None;
-        self.bewegen(ziel, true, cx);
+    fn select_to_line_end(&mut self, _: &SelectToLineEnd, _: &mut Window, cx: &mut Context<Self>) {
+        let target = self.line_margin(true);
+        self.column = None;
+        self.move_cursor(target, true, cx);
+        self.page = CaretAffinity::Upstream;
     }
 
-    fn auswahl_zeilenende(
-        &mut self,
-        _: &AuswahlZeilenende,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let ziel = self.zeilenrand(true);
-        self.spalte = None;
-        self.bewegen(ziel, true, cx);
-        self.seite = CaretAffinity::Upstream;
+    fn select_to_start(&mut self, _: &SelectToStart, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_cursor(Position::default(), true, cx);
     }
 
-    fn auswahl_anfang(&mut self, _: &AuswahlAnfang, _: &mut Window, cx: &mut Context<Self>) {
-        self.bewegen(Position::default(), true, cx);
+    fn select_to_end(&mut self, _: &SelectToEnd, _: &mut Window, cx: &mut Context<Self>) {
+        let target = end(&self.document);
+        self.move_cursor(target, true, cx);
     }
 
-    fn auswahl_ende(&mut self, _: &AuswahlEnde, _: &mut Window, cx: &mut Context<Self>) {
-        let ziel = end(&self.dokument);
-        self.bewegen(ziel, true, cx);
+    fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
+        let doc_end = end(&self.document);
+        self.set_selection(Position::default(), doc_end, cx);
+        self.show = false;
     }
 
-    fn alles_auswaehlen(&mut self, _: &AllesAuswaehlen, _: &mut Window, cx: &mut Context<Self>) {
-        let schluss = end(&self.dokument);
-        self.auswahl_setzen(Position::default(), schluss, cx);
-        self.zeigen = false;
-    }
-
-    fn rueckschritt(&mut self, _: &Rueckschritt, _: &mut Window, cx: &mut Context<Self>) {
-        if self.hat_auswahl() {
-            self.aendern(Gruppe::Loeschen, cx, delete);
+    fn backspace(&mut self, _: &Backspace, _: &mut Window, cx: &mut Context<Self>) {
+        if self.has_selection() {
+            self.change(Group::Delete, cx, delete);
             return;
         }
-        let kopf = self.kopf;
-        if kopf.byte == 0 {
-            self.aendern(Gruppe::Loeschen, cx, |dokument, _, _| {
-                backspace_at_start(dokument, kopf.block)
+        let header = self.header;
+        if header.byte == 0 {
+            self.change(Group::Delete, cx, |document, _, _| {
+                backspace_at_start(document, header.block)
             });
             return;
         }
-        let von = self.vorige(kopf);
-        self.aendern(Gruppe::Loeschen, cx, |dokument, _, _| {
-            delete(dokument, von, kopf)
+        let from = self.previous(header);
+        self.change(Group::Delete, cx, |document, _, _| {
+            delete(document, from, header)
         });
     }
 
-    fn entfernen(&mut self, _: &Entfernen, _: &mut Window, cx: &mut Context<Self>) {
-        if self.hat_auswahl() {
-            self.aendern(Gruppe::Loeschen, cx, delete);
+    fn remove(&mut self, _: &Remove, _: &mut Window, cx: &mut Context<Self>) {
+        if self.has_selection() {
+            self.change(Group::Delete, cx, delete);
             return;
         }
-        let kopf = self.kopf;
-        let am_ende = self
-            .block_text(kopf.block)
-            .is_some_and(|block| kopf.byte >= length(block));
-        if am_ende {
-            self.aendern(Gruppe::Loeschen, cx, |dokument, _, _| {
-                remove_at_end(dokument, kopf.block)
+        let header = self.header;
+        let at_end = self
+            .block_text(header.block)
+            .is_some_and(|block| header.byte >= length(block));
+        if at_end {
+            self.change(Group::Delete, cx, |document, _, _| {
+                remove_at_end(document, header.block)
             });
             return;
         }
-        let bis = self.naechste(kopf);
-        self.aendern(Gruppe::Loeschen, cx, |dokument, _, _| {
-            delete(dokument, kopf, bis)
+        let until = self.next_position(header);
+        self.change(Group::Delete, cx, |document, _, _| {
+            delete(document, header, until)
         });
     }
 
-    fn wort_rueckschritt(
+    fn delete_word_back(
         &mut self,
-        _: &WortRueckschritt,
+        _: &DeleteWordBack,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.hat_auswahl() || self.kopf.byte == 0 {
-            return self.rueckschritt(&Rueckschritt, window, cx);
+        if self.has_selection() || self.header.byte == 0 {
+            return self.backspace(&Backspace, window, cx);
         }
-        let kopf = self.kopf;
-        let von = self.wort_links(kopf);
-        self.aendern(Gruppe::Sonst, cx, |dokument, _, _| {
-            delete(dokument, von, kopf)
+        let header = self.header;
+        let from = self.word_left(header);
+        self.change(Group::Other, cx, |document, _, _| {
+            delete(document, from, header)
         });
     }
 
-    fn wort_entfernen(&mut self, _: &WortEntfernen, window: &mut Window, cx: &mut Context<Self>) {
-        let am_ende = self
-            .block_text(self.kopf.block)
-            .is_some_and(|block| self.kopf.byte >= length(block));
-        if self.hat_auswahl() || am_ende {
-            return self.entfernen(&Entfernen, window, cx);
+    fn delete_word(&mut self, _: &DeleteWord, window: &mut Window, cx: &mut Context<Self>) {
+        let at_end = self
+            .block_text(self.header.block)
+            .is_some_and(|block| self.header.byte >= length(block));
+        if self.has_selection() || at_end {
+            return self.remove(&Remove, window, cx);
         }
-        let kopf = self.kopf;
-        let bis = self.wort_rechts(kopf);
-        self.aendern(Gruppe::Sonst, cx, |dokument, _, _| {
-            delete(dokument, kopf, bis)
+        let header = self.header;
+        let until = self.word_right(header);
+        self.change(Group::Other, cx, |document, _, _| {
+            delete(document, header, until)
         });
     }
 
-    fn absatz_teilen(&mut self, cx: &mut Context<Self>) {
-        self.aendern(Gruppe::Sonst, cx, |dokument, von, bis| {
-            let stelle = delete(dokument, von, bis);
-            split(dokument, stelle)
+    fn split_paragraph(&mut self, cx: &mut Context<Self>) {
+        self.change(Group::Other, cx, |document, from, until| {
+            let position = delete(document, from, until);
+            split(document, position)
         });
     }
 
-    fn eingabe(&mut self, _: &Eingabe, _: &mut Window, cx: &mut Context<Self>) {
-        self.absatz_teilen(cx);
+    fn input(&mut self, _: &Enter, _: &mut Window, cx: &mut Context<Self>) {
+        self.split_paragraph(cx);
     }
 
-    fn zeilenumbruch(&mut self, _: &Zeilenumbruch, _: &mut Window, cx: &mut Context<Self>) {
-        if self.nur_text {
-            return self.absatz_teilen(cx);
+    fn line_break(&mut self, _: &LineBreak, _: &mut Window, cx: &mut Context<Self>) {
+        if self.plain_text {
+            return self.split_paragraph(cx);
         }
-        let auszeichnung = typing_style(&self.dokument, self.geordnet().0);
-        self.aendern(Gruppe::Sonst, cx, |dokument, von, bis| {
-            replace(dokument, von, bis, "\n", &auszeichnung)
+        let markup = typing_style(&self.document, self.ordered().0);
+        self.change(Group::Other, cx, |document, from, until| {
+            replace(document, from, until, "\n", &markup)
         });
     }
 
-    fn einruecken_(&mut self, _: &Einruecken, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.einruecken(1, cx) {
+    fn indent_(&mut self, _: &Indent, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.indent(1, cx) {
             cx.propagate();
         }
     }
 
-    fn ausruecken(&mut self, _: &Ausruecken, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.einruecken(-1, cx) {
+    fn outdent(&mut self, _: &Outdent, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.indent(-1, cx) {
             cx.propagate();
         }
     }
 
-    fn zuruecknehmen_(&mut self, _: &Zuruecknehmen, _: &mut Window, cx: &mut Context<Self>) {
-        self.zuruecknehmen(cx);
+    fn undo_(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
+        self.undo(cx);
     }
 
-    fn wiederholen_(&mut self, _: &Wiederholen, _: &mut Window, cx: &mut Context<Self>) {
-        self.wiederholen(cx);
+    fn redo_(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
+        self.redo(cx);
     }
 
-    fn fett(&mut self, _: &Fett, _: &mut Window, cx: &mut Context<Self>) {
-        self.merkmal(StyleFlag::Bold, cx);
+    fn bold(&mut self, _: &Bold, _: &mut Window, cx: &mut Context<Self>) {
+        self.feature(StyleFlag::Bold, cx);
     }
 
-    fn kursiv(&mut self, _: &Kursiv, _: &mut Window, cx: &mut Context<Self>) {
-        self.merkmal(StyleFlag::Italic, cx);
+    fn italic(&mut self, _: &Italic, _: &mut Window, cx: &mut Context<Self>) {
+        self.feature(StyleFlag::Italic, cx);
     }
 
-    fn unterstrichen(&mut self, _: &Unterstrichen, _: &mut Window, cx: &mut Context<Self>) {
-        self.merkmal(StyleFlag::Underline, cx);
+    fn underline(&mut self, _: &Underline, _: &mut Window, cx: &mut Context<Self>) {
+        self.feature(StyleFlag::Underline, cx);
     }
 
-    fn verweis(&mut self, _: &Verweis, window: &mut Window, cx: &mut Context<Self>) {
-        self.verweis_oeffnen(window, cx);
+    fn link(&mut self, _: &Link, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_link(window, cx);
     }
 
-    fn schliessen(&mut self, _: &Schliessen, window: &mut Window, cx: &mut Context<Self>) {
-        self.ausklapp = None;
-        self.fokussieren(window, cx);
+    fn close(&mut self, _: &Close, window: &mut Window, cx: &mut Context<Self>) {
+        self.dropdown = None;
+        self.focus(window, cx);
         cx.notify();
     }
 
-    // ----- Maus ----------------------------------------------------------
+    // ----- Mouse ---------------------------------------------------------
 
-    fn maus_runter(
-        &mut self,
-        ereignis: &MouseDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.fokussieren(window, cx);
-        let stelle = self.stelle_bei(ereignis.position);
-        self.spalte = None;
-        match ereignis.click_count {
+    fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus(window, cx);
+        let position = self.position_at(event.position);
+        self.column = None;
+        match event.click_count {
             2 => {
-                let (a, b) = self.wort_um(stelle);
-                self.auswahl_setzen(a, b, cx);
+                let (a, b) = self.word_at(position);
+                self.set_selection(a, b, cx);
             }
             3.. => {
-                let schluss = self.block_text(stelle.block).map_or(0, length);
-                self.auswahl_setzen(
-                    Position::new(stelle.block, 0),
-                    Position::new(stelle.block, schluss),
+                let doc_end = self.block_text(position.block).map_or(0, length);
+                self.set_selection(
+                    Position::new(position.block, 0),
+                    Position::new(position.block, doc_end),
                     cx,
                 );
             }
             _ => {
-                let anker = if ereignis.modifiers.shift {
-                    self.anker
+                let anchor = if event.modifiers.shift {
+                    self.anchor
                 } else {
-                    stelle
+                    position
                 };
-                self.seite = self.seite_bei(stelle, ereignis.position);
-                self.auswahl_setzen(anker, stelle, cx);
-                self.ziehen = true;
+                self.page = self.page_at(position, event.position);
+                self.set_selection(anchor, position, cx);
+                self.drag = true;
             }
         }
-        self.zeigen = false;
+        self.show = false;
     }
 
-    fn seite_bei(&self, stelle: Position, punkt: Point<Pixels>) -> CaretAffinity {
-        let geometrie = self.geometrie.borrow();
-        geometrie
-            .blaetter
-            .get(&(stelle.block as u64))
-            .map_or(CaretAffinity::Downstream, |blatt| {
-                blatt.caret_for_position(punkt).affinity
+    fn page_at(&self, position: Position, dot: Point<Pixels>) -> CaretAffinity {
+        let geometry = self.geometry.borrow();
+        geometry
+            .paginate
+            .get(&(position.block as u64))
+            .map_or(CaretAffinity::Downstream, |sheet| {
+                sheet.caret_for_position(dot).affinity
             })
     }
 
-    fn maus_bewegt(&mut self, ereignis: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.ziehen || ereignis.pressed_button != Some(MouseButton::Left) {
-            self.ziehen = false;
+    fn mouse_moved(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.drag || event.pressed_button != Some(MouseButton::Left) {
+            self.drag = false;
             return;
         }
-        let stelle = self.stelle_bei(ereignis.position);
-        if stelle != self.kopf {
-            self.kopf = clamp(&self.dokument, stelle);
-            self.tipp = None;
+        let position = self.position_at(event.position);
+        if position != self.header {
+            self.header = clamp(&self.document, position);
+            self.tip = None;
             cx.notify();
         }
     }
 
-    fn maus_hoch(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
-        self.ziehen = false;
+    fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
+        self.drag = false;
     }
 
-    // ----- Zeichnen ------------------------------------------------------
+    // ----- Drawing -------------------------------------------------------
 
-    /// Der gerenderte Knoten eines Blocks, aus dem Zwischenspeicher, wenn
-    /// sich der Block nicht geändert hat.
-    fn knoten(&self, nummer: usize, block: &ComposeBlock) -> BlockNode {
-        let mut speicher = self.knoten.borrow_mut();
-        if speicher.len() <= nummer {
-            speicher.resize_with(nummer + 1, || None);
+    /// The rendered node of a block, from the cache if the block has not
+    /// changed.
+    fn node(&self, index: usize, block: &ComposeBlock) -> BlockNode {
+        let mut store = self.node.borrow_mut();
+        if store.len() <= index {
+            store.resize_with(index + 1, || None);
         }
-        if let Some(knoten) = &speicher[nummer]
-            && knoten.block == *block
+        if let Some(node) = &store[index]
+            && node.block == *block
         {
-            return knoten.knoten.clone();
+            return node.node.clone();
         }
-        let knoten = blockknoten(block, nummer as u64);
-        speicher[nummer] = Some(Knoten {
+        let node = block_node(block, index as u64);
+        store[index] = Some(Node {
             block: block.clone(),
-            knoten: knoten.clone(),
+            node: node.clone(),
         });
-        knoten
+        node
     }
 
-    fn zeilen(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn lines(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme();
-        let rahmen = theme.border;
-        let leise = theme.muted_foreground;
-        let grund = RenderContext::from_app(cx).on_link_click(|_, _, _, _| {});
-        let bildquelle = self.bildquelle.clone();
-        let grund = grund.with_image_source(move |uri| bildquelle_fuer(&bildquelle, uri));
-        let nummern = self.dokument.numbers();
-        let anzahl = self.dokument.blocks.len();
+        let frame = theme.border;
+        let quiet = theme.muted_foreground;
+        let reason = RenderContext::from_app(cx).on_link_click(|_, _, _, _| {});
+        let image_source = self.image_source.clone();
+        let reason = reason.with_image_source(move |uri| image_source_for(&image_source, uri));
+        let numbers = self.document.numbers();
+        let count = self.document.blocks.len();
         {
-            let mut speicher = self.knoten.borrow_mut();
-            speicher.truncate(anzahl);
+            let mut store = self.node.borrow_mut();
+            store.truncate(count);
         }
-        let leer = self.dokument.is_empty() && anzahl == 1;
-        let mut zeilen = Vec::with_capacity(anzahl);
-        for (nummer, block) in self.dokument.blocks.iter().enumerate() {
-            let groesse = px(block.size.pixel().map_or(NORMAL, |px| px as f32));
-            let mut inhalt = div().flex_1().min_w_0();
+        let empty = self.document.is_empty() && count == 1;
+        let mut lines = Vec::with_capacity(count);
+        for (index, block) in self.document.blocks.iter().enumerate() {
+            let size = px(block.size.pixel().map_or(NORMAL, |px| px as f32));
+            let mut content = div().flex_1().min_w_0();
             if let BlockKind::Preserved { html } = &block.kind {
-                let bildquelle = self.bildquelle.clone();
-                inhalt = inhalt.child(
+                let image_source = self.image_source.clone();
+                content = content.child(
                     div()
-                        .id(("bewahrt", nummer))
+                        .id(("bewahrt", index))
                         .border_1()
                         .border_dashed()
-                        .border_color(rahmen)
+                        .border_color(frame)
                         .rounded_sm()
                         .p_1()
                         .child(
                             gpui_kit::base::text::TextView::html(
-                                ("bewahrt-inhalt", nummer),
+                                ("bewahrt-inhalt", index),
                                 html.clone(),
                             )
-                            .image_source(move |uri| bildquelle_fuer(&bildquelle, uri))
-                            // Ohne Handler öffnet `TextView` den Verweis selbst
-                            // — ohne Rückfrage, mit jedem Schema (Bug #1899).
-                            // Im Editor wird geschrieben, nicht gesurft: Ein
-                            // Klick öffnet hier nichts, wie bei den eigenen
-                            // Verweisen oben. Das Original mit Rückfrage steht
-                            // in der Leseansicht.
+                            .image_source(move |uri| image_source_for(&image_source, uri))
+                            // Without a handler `TextView` opens the link itself
+                            // — without asking, with any scheme (Bug #1899).
+                            // The editor is for writing, not browsing: a click
+                            // opens nothing here, as with the own links above.
+                            // The original, with the prompt, is in the reading
+                            // view.
                             .on_link_click(|_, _, _, _| {})
                             .selectable(false),
                         )
@@ -1580,88 +1556,90 @@ impl Schreibfeld {
                         }),
                 );
             } else {
-                let knoten = self.knoten(nummer, block);
-                let mut kontext = grund.clone().with_body_font_size(groesse);
-                let farben = farbbereiche(block);
-                if !farben.is_empty() {
-                    kontext = kontext.with_foreground_ranges(nummer as u64, farben);
+                let node = self.node(index, block);
+                let mut context = reason.clone().with_body_font_size(size);
+                let colors = color_ranges(block);
+                if !colors.is_empty() {
+                    context = context.with_foreground_ranges(index as u64, colors);
                 }
-                let flow = FlowPosition::at(&[&knoten], 0, true);
-                inhalt = inhalt.child(knoten.render(nummer, flow, &kontext, window, cx));
-                if leer {
-                    inhalt = inhalt.relative().child(
+                let flow = FlowPosition::at(&[&node], 0, true);
+                content = content.child(node.render(index, flow, &context, window, cx));
+                if empty {
+                    content = content.relative().child(
                         div()
                             .absolute()
                             .top_0()
                             .left_0()
-                            .text_size(groesse)
-                            .text_color(leise)
-                            .child(self.platzhalter.clone()),
+                            .text_size(size)
+                            .text_color(quiet)
+                            .child(self.placeholder.clone()),
                     );
                 }
             }
-            let mut zeile = div().flex().flex_row().w_full();
+            let mut line = div().flex().flex_row().w_full();
             for _ in 0..block.quote.min(8) {
-                zeile = zeile.child(div().w(px(3.0)).mr(px(9.0)).flex_none().bg(rahmen));
+                line = line.child(div().w(px(3.0)).mr(px(9.0)).flex_none().bg(frame));
             }
-            if let Some(ebene) = block.kind.list_level() {
-                let zeichen: SharedString =
-                    match (&block.kind, nummern.get(nummer).copied().flatten()) {
-                        (BlockKind::Numbered { .. }, Some(zahl)) => format!("{zahl}.").into(),
-                        _ => ["•", "◦", "▪"][ebene as usize % 3].into(),
-                    };
-                zeile = zeile.child(
+            if let Some(level) = block.kind.list_level() {
+                let chars: SharedString = match (&block.kind, numbers.get(index).copied().flatten())
+                {
+                    (BlockKind::Numbered { .. }, Some(num)) => format!("{num}.").into(),
+                    _ => ["•", "◦", "▪"][level as usize % 3].into(),
+                };
+                line = line.child(
                     div()
                         .flex_none()
-                        .w(px(EINZUG * (ebene + 1) as f32))
+                        .w(px(INDENT * (level + 1) as f32))
                         .pr(px(6.0))
                         .flex()
                         .justify_end()
-                        .text_size(groesse)
+                        .text_size(size)
                         .line_height(relative(1.5))
-                        .child(zeichen),
+                        .child(chars),
                 );
             }
-            zeilen.push(zeile.child(inhalt).into_any_element());
+            lines.push(line.child(content).into_any_element());
         }
-        zeilen
+        lines
     }
 }
 
-impl Focusable for Schreibfeld {
+impl Focusable for ComposeField {
     fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.fokus.clone()
+        self.focus_handle.clone()
     }
 }
 
-impl Render for Schreibfeld {
+impl Render for ComposeField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.eingabe_seit.is_some() {
-            self.zeichnen_seit = Some(Instant::now());
+        if self.input_since.is_some() {
+            self.draw_since = Some(Instant::now());
         }
-        let zeilen = self.zeilen(window, cx);
+        let lines = self.lines(window, cx);
         // Own text, signature, quote: the order of the sent mail (#11800).
-        let (kinder, extra) = self.arrange(zeilen, cx);
-        let geometrie = self.geometrie.clone();
-        let spalte = v_flex()
+        let (children, extra) = self.arrange(lines, cx);
+        let geometry = self.geometry.clone();
+        let column = v_flex()
             .w_full()
             .gap(px(2.0))
             .text_size(px(NORMAL))
-            .on_children_prepainted(move |grenzen, _, _| {
-                geometrie.borrow_mut().zeilen = boundary::rows_only(grenzen, &extra);
+            .on_children_prepainted(move |bounds, _, _| {
+                geometry.borrow_mut().lines = boundary::rows_only(bounds, &extra);
             })
-            .children(kinder);
-        let kontext = if self.ausklapp.is_some() {
-            "Schreibrahmen Ausklapp"
+            .children(children);
+        let context = if self.dropdown.is_some() {
+            "ComposeFrame Dropdown"
         } else {
-            "Schreibrahmen"
+            "ComposeFrame"
         };
         v_flex()
             .size_full()
-            .key_context(kontext)
-            .on_action(cx.listener(Self::schliessen))
-            .when(!self.nur_text, |dies| dies.child(self.leiste(window, cx)))
-            .children(self.ausklapp_zeile(window, cx))
+            .key_context(context)
+            .on_action(cx.listener(Self::close))
+            .when(!self.plain_text, |this| {
+                this.child(self.toolbar(window, cx))
+            })
+            .children(self.dropdown_row(window, cx))
             .child(
                 div()
                     .id("schreibfeld")
@@ -1671,60 +1649,60 @@ impl Render for Schreibfeld {
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
                     .on_scroll(cx.listener(Self::keep_scroll))
-                    .track_focus(&self.fokus)
-                    // Die Tasten gelten nur hier, nicht im Verweisfeld darüber:
-                    // Enter dort darf keinen Absatz in den Text setzen.
-                    .key_context(KONTEXT)
-                    .on_action(cx.listener(Self::links))
-                    .on_action(cx.listener(Self::rechts))
-                    .on_action(cx.listener(Self::hoch))
-                    .on_action(cx.listener(Self::runter))
-                    .on_action(cx.listener(Self::seite_hoch))
-                    .on_action(cx.listener(Self::seite_runter))
-                    .on_action(cx.listener(Self::wort_links_))
-                    .on_action(cx.listener(Self::wort_rechts_))
-                    .on_action(cx.listener(Self::zeilenanfang))
-                    .on_action(cx.listener(Self::zeilenende))
-                    .on_action(cx.listener(Self::anfang))
-                    .on_action(cx.listener(Self::ende_))
-                    .on_action(cx.listener(Self::auswahl_links))
-                    .on_action(cx.listener(Self::auswahl_rechts))
-                    .on_action(cx.listener(Self::auswahl_hoch))
-                    .on_action(cx.listener(Self::auswahl_runter))
-                    .on_action(cx.listener(Self::auswahl_wort_links))
-                    .on_action(cx.listener(Self::auswahl_wort_rechts))
-                    .on_action(cx.listener(Self::auswahl_zeilenanfang))
-                    .on_action(cx.listener(Self::auswahl_zeilenende))
-                    .on_action(cx.listener(Self::auswahl_anfang))
-                    .on_action(cx.listener(Self::auswahl_ende))
-                    .on_action(cx.listener(Self::alles_auswaehlen))
-                    .on_action(cx.listener(Self::rueckschritt))
-                    .on_action(cx.listener(Self::entfernen))
-                    .on_action(cx.listener(Self::wort_rueckschritt))
-                    .on_action(cx.listener(Self::wort_entfernen))
-                    .on_action(cx.listener(Self::eingabe))
-                    .on_action(cx.listener(Self::zeilenumbruch))
-                    .on_action(cx.listener(Self::einruecken_))
-                    .on_action(cx.listener(Self::ausruecken))
-                    .on_action(cx.listener(Self::kopieren))
-                    .on_action(cx.listener(Self::ausschneiden))
-                    .on_action(cx.listener(Self::einfuegen))
-                    .on_action(cx.listener(Self::als_text_einfuegen))
-                    .on_action(cx.listener(Self::zuruecknehmen_))
-                    .on_action(cx.listener(Self::wiederholen_))
-                    .on_action(cx.listener(Self::fett))
-                    .on_action(cx.listener(Self::kursiv))
-                    .on_action(cx.listener(Self::unterstrichen))
-                    .on_action(cx.listener(Self::verweis))
+                    .track_focus(&self.focus_handle)
+                    // The keys apply only here, not in the link field above:
+                    // Enter there must not put a paragraph into the text.
+                    .key_context(CONTEXT)
+                    .on_action(cx.listener(Self::left))
+                    .on_action(cx.listener(Self::right))
+                    .on_action(cx.listener(Self::up))
+                    .on_action(cx.listener(Self::down))
+                    .on_action(cx.listener(Self::page_up))
+                    .on_action(cx.listener(Self::page_down))
+                    .on_action(cx.listener(Self::word_left_))
+                    .on_action(cx.listener(Self::word_right_))
+                    .on_action(cx.listener(Self::line_start))
+                    .on_action(cx.listener(Self::line_end))
+                    .on_action(cx.listener(Self::start))
+                    .on_action(cx.listener(Self::end_))
+                    .on_action(cx.listener(Self::select_left))
+                    .on_action(cx.listener(Self::select_right))
+                    .on_action(cx.listener(Self::select_up))
+                    .on_action(cx.listener(Self::select_down))
+                    .on_action(cx.listener(Self::select_word_left))
+                    .on_action(cx.listener(Self::select_word_right))
+                    .on_action(cx.listener(Self::select_to_line_start))
+                    .on_action(cx.listener(Self::select_to_line_end))
+                    .on_action(cx.listener(Self::select_to_start))
+                    .on_action(cx.listener(Self::select_to_end))
+                    .on_action(cx.listener(Self::select_all))
+                    .on_action(cx.listener(Self::backspace))
+                    .on_action(cx.listener(Self::remove))
+                    .on_action(cx.listener(Self::delete_word_back))
+                    .on_action(cx.listener(Self::delete_word))
+                    .on_action(cx.listener(Self::input))
+                    .on_action(cx.listener(Self::line_break))
+                    .on_action(cx.listener(Self::indent_))
+                    .on_action(cx.listener(Self::outdent))
+                    .on_action(cx.listener(Self::copy))
+                    .on_action(cx.listener(Self::cut))
+                    .on_action(cx.listener(Self::paste))
+                    .on_action(cx.listener(Self::paste_as_text))
+                    .on_action(cx.listener(Self::undo_))
+                    .on_action(cx.listener(Self::redo_))
+                    .on_action(cx.listener(Self::bold))
+                    .on_action(cx.listener(Self::italic))
+                    .on_action(cx.listener(Self::underline))
+                    .on_action(cx.listener(Self::link))
                     .cursor(CursorStyle::IBeam)
                     .px_3()
                     .py_2()
-                    .on_mouse_down(MouseButton::Left, cx.listener(Self::maus_runter))
-                    .on_mouse_move(cx.listener(Self::maus_bewegt))
-                    .on_mouse_up(MouseButton::Left, cx.listener(Self::maus_hoch))
-                    .child(flaeche::Flaeche::new(
+                    .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+                    .on_mouse_move(cx.listener(Self::mouse_moved))
+                    .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
+                    .child(surface::Surface::new(
                         cx.entity(),
-                        spalte.into_any_element(),
+                        column.into_any_element(),
                     )),
             )
     }
@@ -1740,55 +1718,55 @@ fn keeps_scroll(delta: Point<Pixels>, max_offset: Point<Pixels>) -> bool {
     max_offset.y > px(0.0) && delta.y.abs() >= delta.x.abs()
 }
 
-/// Der Absatz als Knoten für gpui-base, mit der Blocknummer als Schlüssel.
-fn blockknoten(block: &ComposeBlock, schluessel: u64) -> BlockNode {
-    let mut absatz = Paragraph::default();
-    for lauf in &block.runs {
-        if let Some(bild) = &lauf.image {
-            let mut knoten = ImageNode::default();
-            knoten.url = format!("cid:{}", bild.content_id).into();
-            if bild.width > 0 && bild.height > 0 {
-                let (breite, hoehe) = sd::display_size(bild.width, bild.height);
-                knoten.width = Some(px(breite as f32).into());
-                knoten.height = Some(px(hoehe as f32).into());
+/// The paragraph as a node for gpui-base, with the block number as its key.
+fn block_node(block: &ComposeBlock, key: u64) -> BlockNode {
+    let mut paragraph = Paragraph::default();
+    for run in &block.runs {
+        if let Some(image) = &run.image {
+            let mut node = ImageNode::default();
+            node.url = format!("cid:{}", image.content_id).into();
+            if image.width > 0 && image.height > 0 {
+                let (width, height) = sd::display_size(image.width, image.height);
+                node.width = Some(px(width as f32).into());
+                node.height = Some(px(height as f32).into());
             }
-            if !bild.old.is_empty() {
-                knoten.alt = Some(bild.old.clone().into());
+            if !image.old.is_empty() {
+                node.alt = Some(image.old.clone().into());
             }
-            if let Some(ziel) = &lauf.link {
-                knoten.link = Some(LinkMark {
-                    url: ziel.clone().into(),
+            if let Some(target) = &run.link {
+                node.link = Some(LinkMark {
+                    url: target.clone().into(),
                     ..Default::default()
                 });
             }
-            absatz.push(InlineNode::image(knoten));
+            paragraph.push(InlineNode::image(node));
             continue;
         }
-        if lauf.text.is_empty() {
+        if run.text.is_empty() {
             continue;
         }
         let mark = TextMark {
-            bold: lauf.bold,
-            italic: lauf.italic,
-            underline: lauf.underline,
-            strikethrough: lauf.strikethrough,
-            link: lauf.link.as_ref().map(|ziel| LinkMark {
-                url: ziel.clone().into(),
+            bold: run.bold,
+            italic: run.italic,
+            underline: run.underline,
+            strikethrough: run.strikethrough,
+            link: run.link.as_ref().map(|target| LinkMark {
+                url: target.clone().into(),
                 ..Default::default()
             }),
             ..Default::default()
         };
-        let laenge = lauf.text.len();
-        absatz.push(InlineNode::new(lauf.text.clone()).marks(vec![(0..laenge, mark)]));
+        let block_len = run.text.len();
+        paragraph.push(InlineNode::new(run.text.clone()).marks(vec![(0..block_len, mark)]));
     }
-    let absatz = absatz.with_leaf_key(schluessel);
-    let inneres = match block.kind {
-        BlockKind::Heading { level: stufe } => BlockNode::Heading {
-            level: stufe.clamp(1, 3) as u8,
-            children: absatz,
+    let paragraph = paragraph.with_leaf_key(key);
+    let inner = match block.kind {
+        BlockKind::Heading { level: step } => BlockNode::Heading {
+            level: step.clamp(1, 3) as u8,
+            children: paragraph,
             span: None,
         },
-        _ => BlockNode::Paragraph(absatz),
+        _ => BlockNode::Paragraph(paragraph),
     };
     let align = match block.align {
         TextAlign::Left => None,
@@ -1796,43 +1774,43 @@ fn blockknoten(block: &ComposeBlock, schluessel: u64) -> BlockNode {
         TextAlign::Right => Some(gpui_kit::TextAlign::Right),
     };
     BlockNode::Root {
-        children: vec![inneres],
+        children: vec![inner],
         align,
         indent: false,
         span: None,
     }
 }
 
-/// Textfarben eines Blocks als Bereiche für gpui-base.
-fn farbbereiche(block: &ComposeBlock) -> Vec<(Range<usize>, Hsla)> {
-    let mut aus = Vec::new();
-    for (anfang, lauf) in block.runs_with_start() {
-        if let Some(farbe) = lauf.color.as_deref().and_then(farbe_lesen) {
-            aus.push((anfang..anfang + lauf.text.len(), farbe));
+/// A block's text colors as ranges for gpui-base.
+fn color_ranges(block: &ComposeBlock) -> Vec<(Range<usize>, Hsla)> {
+    let mut off = Vec::new();
+    for (start, run) in block.runs_with_start() {
+        if let Some(color) = run.color.as_deref().and_then(read_color) {
+            off.push((start..start + run.text.len(), color));
         }
     }
-    aus
+    off
 }
 
-fn farbe_lesen(farbe: &str) -> Option<Hsla> {
-    let hex = farbe.strip_prefix('#')?;
-    let wert = u32::from_str_radix(hex, 16).ok()?;
-    Some(rgb(wert).into())
+fn read_color(color: &str) -> Option<Hsla> {
+    let hex = color.strip_prefix('#')?;
+    let value = u32::from_str_radix(hex, 16).ok()?;
+    Some(rgb(value).into())
 }
 
-fn bildquelle_fuer(bilder: &HashMap<String, Arc<Image>>, uri: &SharedUri) -> ImageSource {
+fn image_source_for(images: &HashMap<String, Arc<Image>>, uri: &SharedUri) -> ImageSource {
     let cid = uri.trim_start_matches("cid:");
-    match bilder.get(cid) {
-        Some(bild) => ImageSource::Image(bild.clone()),
-        // Der Editor holt nichts aus dem Netz: Ein fremdes Bild (aus einer
-        // importierten Signatur) bleibt eine leere Fläche, bis „Bilder
-        // übernehmen“ es einbettet.
+    match images.get(cid) {
+        Some(image) => ImageSource::Image(image.clone()),
+        // The editor fetches nothing from the network: a foreign image (from
+        // an imported signature) stays an empty area until "Bilder übernehmen"
+        // embeds it.
         None => ImageSource::Image(Arc::new(Image::from_bytes(ImageFormat::Png, Vec::new()))),
     }
 }
 
-fn bildformat(medientyp: &str) -> Option<ImageFormat> {
-    Some(match medientyp.trim().to_ascii_lowercase().as_str() {
+fn image_format(media_type: &str) -> Option<ImageFormat> {
+    Some(match media_type.trim().to_ascii_lowercase().as_str() {
         "image/png" => ImageFormat::Png,
         "image/jpeg" | "image/jpg" => ImageFormat::Jpeg,
         "image/gif" => ImageFormat::Gif,
@@ -1844,22 +1822,22 @@ fn bildformat(medientyp: &str) -> Option<ImageFormat> {
     })
 }
 
-fn ist_wortzeichen(zeichen: char) -> bool {
-    zeichen.is_alphanumeric() || zeichen == '_'
+fn is_word_char(chars: char) -> bool {
+    chars.is_alphanumeric() || chars == '_'
 }
 
-/// Das Dokument ohne Formatierung, „>" als Zeichen: so sieht „Nur Text" aus.
-fn klartext(dokument: &ComposeDocument) -> ComposeDocument {
-    ComposeDocument::from_plain_text(&dokument.as_text())
+/// The document without formatting, ">" as a character: this is how "Nur Text" looks.
+fn to_plain_text(document: &ComposeDocument) -> ComposeDocument {
+    ComposeDocument::from_plain_text(&document.as_text())
 }
 
-// ----- Eingabemethode (IME) ----------------------------------------------
+// ----- Input method (IME) ------------------------------------------------
 //
-// Die Plattform zählt in UTF-16 über den ganzen Text. Hier ist das der Text
-// aller Blöcke, je durch einen Zeilenumbruch getrennt; ein bewahrter Block
-// zählt als ein Zeichen.
+// The platform counts in UTF-16 over the whole text. Here that is the text
+// of all blocks, each separated by a line break; a preserved block counts as
+// one character.
 
-impl Schreibfeld {
+impl ComposeField {
     fn block_utf16(&self, block: &ComposeBlock) -> usize {
         if block.is_preserved() {
             1
@@ -1867,83 +1845,86 @@ impl Schreibfeld {
             block
                 .runs
                 .iter()
-                .map(|lauf| lauf.text.encode_utf16().count())
+                .map(|run| run.text.encode_utf16().count())
                 .sum()
         }
     }
 
-    fn linear(&self, stelle: Position) -> usize {
-        let mut summe = 0;
-        for (nummer, block) in self.dokument.blocks.iter().enumerate() {
-            if nummer == stelle.block {
+    fn linear(&self, position: Position) -> usize {
+        let mut sum = 0;
+        for (index, block) in self.document.blocks.iter().enumerate() {
+            if index == position.block {
                 if block.is_preserved() {
-                    return summe + stelle.byte.min(1);
+                    return sum + position.byte.min(1);
                 }
                 let text = block.text();
-                let byte = stelle.byte.min(text.len());
-                return summe + text[..byte].encode_utf16().count();
+                let byte = position.byte.min(text.len());
+                return sum + text[..byte].encode_utf16().count();
             }
-            summe += self.block_utf16(block) + 1;
+            sum += self.block_utf16(block) + 1;
         }
-        summe.saturating_sub(1)
+        sum.saturating_sub(1)
     }
 
-    fn aus_linear(&self, mut stelle: usize) -> Position {
-        for (nummer, block) in self.dokument.blocks.iter().enumerate() {
-            let laenge = self.block_utf16(block);
-            if stelle <= laenge {
+    fn position_from_linear(&self, mut position: usize) -> Position {
+        for (index, block) in self.document.blocks.iter().enumerate() {
+            let block_len = self.block_utf16(block);
+            if position <= block_len {
                 if block.is_preserved() {
-                    return Position::new(nummer, stelle.min(1));
+                    return Position::new(index, position.min(1));
                 }
                 let text = block.text();
-                let mut einheiten = 0;
-                for (byte, zeichen) in text.char_indices() {
-                    if einheiten >= stelle {
-                        return Position::new(nummer, byte);
+                let mut units = 0;
+                for (byte, chars) in text.char_indices() {
+                    if units >= position {
+                        return Position::new(index, byte);
                     }
-                    einheiten += zeichen.len_utf16();
+                    units += chars.len_utf16();
                 }
-                return Position::new(nummer, text.len());
+                return Position::new(index, text.len());
             }
-            stelle -= laenge + 1;
+            position -= block_len + 1;
         }
-        end(&self.dokument)
+        end(&self.document)
     }
 
-    fn bereich_aus_utf16(&self, bereich: &Range<usize>) -> (Position, Position) {
-        (self.aus_linear(bereich.start), self.aus_linear(bereich.end))
+    fn range_from_utf16(&self, range: &Range<usize>) -> (Position, Position) {
+        (
+            self.position_from_linear(range.start),
+            self.position_from_linear(range.end),
+        )
     }
 }
 
-impl EntityInputHandler for Schreibfeld {
+impl EntityInputHandler for ComposeField {
     fn text_for_range(
         &mut self,
-        bereich: Range<usize>,
-        angepasst: &mut Option<Range<usize>>,
+        range: Range<usize>,
+        adjusted: &mut Option<Range<usize>>,
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
-        let (von, bis) = self.bereich_aus_utf16(&bereich);
+        let (from, until) = self.range_from_utf16(&range);
         let mut text = String::new();
-        for nummer in von.block..=bis.block {
-            let block = self.dokument.blocks.get(nummer)?;
-            if nummer > von.block {
+        for index in from.block..=until.block {
+            let block = self.document.blocks.get(index)?;
+            if index > from.block {
                 text.push('\n');
             }
             if block.is_preserved() {
                 text.push(sd::IMAGE_CHAR);
                 continue;
             }
-            let inhalt = block.text();
-            let anfang = if nummer == von.block { von.byte } else { 0 };
-            let schluss = if nummer == bis.block {
-                bis.byte
+            let content = block.text();
+            let start = if index == from.block { from.byte } else { 0 };
+            let doc_end = if index == until.block {
+                until.byte
             } else {
-                inhalt.len()
+                content.len()
             };
-            text.push_str(inhalt.get(anfang.min(schluss)..schluss.min(inhalt.len()))?);
+            text.push_str(content.get(start.min(doc_end)..doc_end.min(content.len()))?);
         }
-        *angepasst = Some(self.linear(von)..self.linear(bis));
+        *adjusted = Some(self.linear(from)..self.linear(until));
         Some(text)
     }
 
@@ -1953,95 +1934,95 @@ impl EntityInputHandler for Schreibfeld {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
-        let (von, bis) = self.geordnet();
+        let (from, until) = self.ordered();
         Some(UTF16Selection {
-            range: self.linear(von)..self.linear(bis),
-            reversed: self.kopf < self.anker,
+            range: self.linear(from)..self.linear(until),
+            reversed: self.header < self.anchor,
         })
     }
 
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
-        let (von, bis) = self.markiert?;
-        Some(self.linear(von)..self.linear(bis))
+        let (from, until) = self.flagged?;
+        Some(self.linear(from)..self.linear(until))
     }
 
     fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
-        self.markiert = None;
+        self.flagged = None;
     }
 
     fn replace_text_in_range(
         &mut self,
-        bereich: Option<Range<usize>>,
+        range: Option<Range<usize>>,
         text: &str,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some((von, bis)) = bereich
-            .map(|bereich| self.bereich_aus_utf16(&bereich))
-            .or(self.markiert)
+        if let Some((from, until)) = range
+            .map(|range| self.range_from_utf16(&range))
+            .or(self.flagged)
         {
-            self.anker = von;
-            self.kopf = bis;
+            self.anchor = from;
+            self.header = until;
         }
-        self.markiert = None;
-        self.eingabe_seit = Some(Instant::now());
-        self.tippen(text, cx);
+        self.flagged = None;
+        self.input_since = Some(Instant::now());
+        self.type_text(text, cx);
     }
 
     fn replace_and_mark_text_in_range(
         &mut self,
-        bereich: Option<Range<usize>>,
+        range: Option<Range<usize>>,
         text: &str,
-        neue_auswahl: Option<Range<usize>>,
+        new_selection: Option<Range<usize>>,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some((von, bis)) = bereich
-            .map(|bereich| self.bereich_aus_utf16(&bereich))
-            .or(self.markiert)
+        if let Some((from, until)) = range
+            .map(|range| self.range_from_utf16(&range))
+            .or(self.flagged)
         {
-            self.anker = von;
-            self.kopf = bis;
+            self.anchor = from;
+            self.header = until;
         }
-        let anfang = self.geordnet().0;
-        let anfang_linear = self.linear(anfang);
-        self.tippen(text, cx);
+        let start = self.ordered().0;
+        let start_linear = self.linear(start);
+        self.type_text(text, cx);
         if text.is_empty() {
-            self.markiert = None;
+            self.flagged = None;
             return;
         }
-        self.markiert = Some((anfang, self.kopf));
-        if let Some(auswahl) = neue_auswahl {
-            let von = self.aus_linear(anfang_linear + auswahl.start);
-            let bis = self.aus_linear(anfang_linear + auswahl.end);
-            self.anker = von;
-            self.kopf = bis;
+        self.flagged = Some((start, self.header));
+        if let Some(selection) = new_selection {
+            let from = self.position_from_linear(start_linear + selection.start);
+            let until = self.position_from_linear(start_linear + selection.end);
+            self.anchor = from;
+            self.header = until;
         }
     }
 
     fn bounds_for_range(
         &mut self,
-        bereich: Range<usize>,
+        range: Range<usize>,
         _: Bounds<Pixels>,
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let stelle = self.aus_linear(bereich.start);
-        let (ort, hoehe) = self.markenort(stelle)?;
-        Some(Bounds::new(ort, size(px(2.0), hoehe)))
+        let position = self.position_from_linear(range.start);
+        let (place, height) = self.mark_place(position)?;
+        Some(Bounds::new(place, size(px(2.0), height)))
     }
 
     fn character_index_for_point(
         &mut self,
-        punkt: Point<Pixels>,
+        dot: Point<Pixels>,
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<usize> {
-        Some(self.linear(self.stelle_bei(punkt)))
+        Some(self.linear(self.position_at(dot)))
     }
 
     fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
-        Some(self.linear(end(&self.dokument)))
+        Some(self.linear(end(&self.document)))
     }
 }
 

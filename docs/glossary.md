@@ -537,6 +537,93 @@ German.
 | Gegenüber (Ordnersicht) | Correspondent (FolderOwner) | whose folder, for the names in the list |
 | Taschentresor (tests) | PocketKeyring | in-memory keyring of the tests |
 
+## Desktop app (apps/desktop, R4)
+
+The desktop app's own names. Words the core already fixed (R3) are used as they are.
+Stored words (the files in the data directory and what is written in them) stay
+German; see "What is NOT renamed".
+
+### Module files
+
+| German | English | Note |
+|---|---|---|
+| `absenderbild.rs` | `sender_avatar.rs` | |
+| `altlast.rs` | `legacy_cleanup.rs` | what the old nanohive link left behind |
+| `assistent.rs` | `assistant.rs` | "Summarize" in the reading view |
+| `assistent_seite.rs` | `assistant_settings.rs` | the settings page "Assistent" |
+| `benachrichtigung.rs` | `notification.rs` | |
+| `bereiche.rs` | `pane_widths.rs` | widths of the folder sidebar and the list |
+| `bilderfreigabe.rs` | `remote_content.rs` | |
+| `blaettern.rs` | `paging.rs` | the list down to the oldest mail |
+| `browseranmeldung.rs` | `browser_login.rs` | |
+| `einstellungen.rs` | `settings.rs` | |
+| `entwuerfe.rs` | `drafts.rs` | |
+| `farbschema.rs` | `color_scheme.rs` | |
+| `klappen.rs` | `sidebar_collapse.rs` | |
+| `konto_einrichten.rs` / `konto_passwort.rs` | `account_setup.rs` / `account_password.rs` | the command-line subcommands keep their German names |
+| `lesetext.rs` | `selectable_text.rs` | |
+| `listenwahl.rs` | `list_options.rs` | filter and sort the list |
+| `mailschrift.rs` | `mail_font.rs` | |
+| `markieren.rs` | `text_selection.rs` | selecting and copying in the original view |
+| `rechtsklick.rs` | `context_menu.rs` | |
+| `signatur.rs` | `signature.rs` | |
+| `tresor.rs` | `keyring_store.rs` | secrets split over several Windows Credential Manager entries |
+| `verlauf.rs` | `timeline.rs` | |
+| `verweis.rs` | `link.rs` | the prompt before a link opens |
+| `ziehen.rs` | `drag.rs` | |
+| `editor/ablage.rs`, `editor/flaeche.rs`, `editor/leiste.rs` | `editor/clipboard.rs`, `editor/surface.rs`, `editor/toolbar.rs` | |
+
+### Types, actions and key contexts
+
+| German | English | Note |
+|---|---|---|
+| `Postfach` (main view) | `Mailbox` | also the key context `Postfach` → `Mailbox` |
+| `Schreibfeld`, `Schreibrahmen`, `Ausklapp` (key contexts) | `ComposeField`, `ComposeFrame`, `Dropdown` | names in code; no key bindings are stored |
+| `SucheOeffnen`, `Rueckgaengig`, `Beenden` | `OpenSearch`, `Undo`, `Quit` | GPUI actions |
+| `Schreibmaske` | `ComposeForm` | where a mail is written |
+| `Farbmodus` (Hell / Dunkel / System) | `ColorMode` (Light / Dark / System) | stored as `hell` / `dunkel` |
+| `Farbschema` (Standard / Bienenstock) | `ColorScheme` (Standard / Beehive) | stored as `standard` / `bienenstock`; the label "Bienenstock" is user text |
+| `Bereiche`, `Rand` (Leiste / Liste) | `PaneWidths`, `Edge` (Sidebar / List) | stored as `leiste …` / `liste …` |
+| `Klappzustand` | `CollapseState` | stored as `auf …` / `zu …` |
+| `Benachrichtigungen` | `Notifications` | stored as `an` / `aus` |
+| `Glied` (of the timeline) | `Item` | a message, a day row or a bundle |
+| `Bündel` | `Bundle` | messages folded together in the timeline |
+| `Schluesselbund` | `SystemKeyring` | the app's `mail_core::Keyring` |
+| `Verteilt`, `Rohspeicher`, `Systemspeicher` | `Distributed`, `RawStore`, `SystemStore` | |
+| `Taschentresor`, `Wegwerf` (tests) | `PocketKeyring`, `Disposable` | |
+| `Listenwahl`, `Sortierung` | `ListOptions`, `Sorting` | not `ListFilter`: that is the core's filter enum |
+| `Bereich` (of the settings) | `Section` | a page on the left of the settings |
+| `Quellwahl` | `SourceChoice` | where the assistant gets its answers |
+| `Kanalhörer` | `ChannelListener` | |
+| `Symbole` (`EditorSymbole`, `MailSymbole`) | `Icons` (`EditorIcons`, `MailIcons`) | |
+| `Ziehen` | `Drag` | selection, dragging, undo and snooze of the list |
+| `Links`, `Eingabe` (editor actions) | `Left`, `Enter` | not `Input`: that is gpui-kit's key context |
+| `Quellwahl::ClaudeAbo` | `SourceChoice::ClaudeSubscription` | the core's `AssistantSource::ClaudeAbo` keeps its name until the core is renamed |
+
+### Words used throughout the desktop code
+
+| German | English | Note |
+|---|---|---|
+| `dies` (the entity in a closure) | `this` | |
+| `kern` | `core` | |
+| Stand / Zustand | state / status | two words, so they never meet in one scope |
+| Meldung / Nachricht / Benachrichtigung | notice / message / notification | `Meldung` is a sentence shown to the user, a `Nachricht` is a mail |
+| Leiste | bar; `sidebar` (pane widths, main view); `toolbar` (editor) | |
+| Zeile | row (list); line (text, files) | |
+| Stelle | position | |
+| Knopf | button | |
+| Fläche | surface | |
+| Ablage | clipboard (editor); `filing` (the main view's `Drag` state); `attachment_row` (attachments) | |
+| Verlauf (quoted earlier mails) | history | not the timeline, that is `timeline.rs` |
+| Tag | day | |
+| Ziel | target | |
+| Vorgabe | default | |
+| Verweis | link | |
+| Kachel | tile | |
+| Treffer | hits | |
+| offen / zu | is_open / closed | |
+| zuletzt | latest | |
+
 ## Tests
 
 | German | English |

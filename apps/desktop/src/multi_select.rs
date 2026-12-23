@@ -5,17 +5,17 @@
 //!   selects or deselects the row, like Ctrl-click; a click elsewhere opens
 //!   the conversation as before.
 //! - **Selection bar:** While something is selected it takes the place of
-//!   the list header: close, „N ausgewählt“, then every action for all of
+//!   the list header: close, "N ausgewählt", then every action for all of
 //!   them at once: archive, delete, move, spam, read/unread, flag, snooze.
 //! - **Toolbar:** The toolbar above an open conversation acts on the whole
 //!   selection when the open conversation belongs to it, the same rule as
-//!   the context menu (`rechtsklick::ziel_waehlen`).
+//!   the context menu (`context_menu::choose_target`).
 //! - **Keys:** Delete moves the selection (or the open conversation) to the
 //!   trash, Ctrl+A selects the whole list.
 //! - **Errors:** Moving goes through the core in one call with one receipt,
-//!   so „Rückgängig“ brings all of them back. Read and flag go thread by
+//!   so "Rückgängig" brings all of them back. Read and flag go thread by
 //!   thread; a failure in one does not stop the others, and the app says
-//!   „N von M …“ at the end.
+//!   "N von M …" at the end.
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::DropdownMenu;
@@ -24,8 +24,8 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use mail_core::{FolderRole, SenderAvatar};
 
-use crate::rechtsklick::Ziel;
-use crate::{Postfach, Symbol};
+use crate::context_menu::Target;
+use crate::{Mailbox, Symbol};
 
 actions!(rustymail, [DeleteThreads, SelectAllThreads]);
 
@@ -49,7 +49,7 @@ pub(crate) fn toggle(selection: &mut Vec<String>, id: &str, open_in_list: Option
 
 /// What a key (Delete) acts on: the selection, if there is one — it is
 /// what the list shows marked — otherwise the open conversation.
-pub(crate) fn key_target(open: Option<Ziel>, selection: Option<Ziel>) -> Option<Ziel> {
+pub(crate) fn key_target(open: Option<Target>, selection: Option<Target>) -> Option<Target> {
     selection.or(open)
 }
 
@@ -83,7 +83,7 @@ impl BatchOutcome {
     }
 
     /// The notice for the user, `None` when all went through. A single
-    /// conversation just gets its reason; several get „2 von 3 …“.
+    /// conversation just gets its reason; several get "2 von 3 …".
     pub(crate) fn notice(&self, what: &str) -> Option<String> {
         let reason = self.first_error.as_deref()?;
         Some(if self.total == 1 {
@@ -95,8 +95,8 @@ impl BatchOutcome {
 }
 
 /// The text after a move when the core found fewer conversations than were
-/// asked for (the others were gone already): „3 archiviert“ becomes
-/// „2 von 3 archiviert“. Unchanged when all were moved.
+/// asked for (the others were gone already): "3 archiviert" becomes
+/// "2 von 3 archiviert". Unchanged when all were moved.
 pub(crate) fn partial_text(text: &str, moved: usize, requested: usize) -> String {
     if moved >= requested {
         return text.to_owned();
@@ -107,52 +107,52 @@ pub(crate) fn partial_text(text: &str, moved: usize, requested: usize) -> String
     }
 }
 
-impl Postfach {
+impl Mailbox {
     /// The selection as a target, if anything is selected.
-    pub(crate) fn selection_target(&self) -> Option<Ziel> {
-        let thread_ids = self.auswahl_in_liste();
+    pub(crate) fn selection_target(&self) -> Option<Target> {
+        let thread_ids = self.selection_in_list();
         if thread_ids.is_empty() {
             return None;
         }
-        Some(Ziel {
-            ordner_id: self.gewaehlter_ordner.clone()?,
+        Some(Target {
+            folder_id: self.selected_folder.clone()?,
             thread_ids,
         })
     }
 
     /// What the toolbar above the open conversation acts on: the whole
     /// selection when the open one belongs to it, otherwise the open one.
-    pub(crate) fn toolbar_target(&self) -> Option<Ziel> {
-        let open = self.ziel_offen()?;
+    pub(crate) fn toolbar_target(&self) -> Option<Target> {
+        let open = self.target_open()?;
         let [thread_id] = open.thread_ids.as_slice() else {
             return Some(open);
         };
-        if self.gewaehlter_ordner.as_deref() != Some(open.ordner_id.as_str()) {
+        if self.selected_folder.as_deref() != Some(open.folder_id.as_str()) {
             return Some(open);
         }
-        let thread_ids = crate::rechtsklick::ziel_waehlen(thread_id, self.auswahl_in_liste());
-        Some(Ziel {
-            ordner_id: open.ordner_id,
+        let thread_ids = crate::context_menu::choose_target(thread_id, self.selection_in_list());
+        Some(Target {
+            folder_id: open.folder_id,
             thread_ids,
         })
     }
 
     /// Delete key: the selection, or the open conversation, into the trash.
     pub(crate) fn delete_threads(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(target) = key_target(self.ziel_offen(), self.selection_target()) else {
+        let Some(target) = key_target(self.target_open(), self.selection_target()) else {
             return;
         };
-        if self.menuestand(&target).papierkorb.is_none() {
-            self.hinweis = Some("Hier gibt es keinen Papierkorb.".to_owned());
+        if self.menu_state(&target).trash.is_none() {
+            self.hint = Some("Hier gibt es keinen Papierkorb.".to_owned());
             cx.notify();
             return;
         }
-        self.wegraeumen(FolderRole::Trash, target, window, cx);
+        self.clear_away(FolderRole::Trash, target, window, cx);
     }
 
     /// Ctrl+A: every conversation of the list.
     pub(crate) fn select_all_threads(&mut self, cx: &mut Context<Self>) {
-        self.ablage.auswahl = self
+        self.filing.selection = self
             .threads
             .iter()
             .map(|row| row.thread_id.clone())
@@ -164,8 +164,8 @@ impl Postfach {
     /// checkmark in the same place. A click on it selects or deselects.
     pub(crate) fn sender_or_check(
         &self,
-        stelle: usize,
-        bild: Option<&SenderAvatar>,
+        position: usize,
+        image: Option<&SenderAvatar>,
         selected: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -182,30 +182,30 @@ impl Postfach {
                 .text_color(theme.primary_foreground)
                 .child(Icon::new(Symbol::Check).small())
         } else {
-            crate::absenderbild::absenderkreis(bild, theme)
+            crate::sender_avatar::sender_circle(image, theme)
         };
         div()
-            .id(("auswahlkreis", stelle))
+            .id(("auswahlkreis", position))
             .flex_shrink_0()
             .rounded_full()
             .child(circle)
-            .on_click(cx.listener(move |dies, _: &ClickEvent, _window, cx| {
+            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                 cx.stop_propagation();
-                dies.toggle_row(stelle, cx);
+                this.toggle_row(position, cx);
             }))
     }
 
-    /// Like Ctrl-click on row `stelle`.
-    pub(crate) fn toggle_row(&mut self, stelle: usize, cx: &mut Context<Self>) {
-        let Some(id) = self.threads.get(stelle).map(|row| row.thread_id.clone()) else {
+    /// Like Ctrl-click on row `position`.
+    pub(crate) fn toggle_row(&mut self, position: usize, cx: &mut Context<Self>) {
+        let Some(id) = self.threads.get(position).map(|row| row.thread_id.clone()) else {
             return;
         };
         let open_in_list = self
-            .gewaehltes_gespraech
+            .selected_thread
             .clone()
             .filter(|open| self.threads.iter().any(|row| row.thread_id == *open));
-        toggle(&mut self.ablage.auswahl, &id, open_in_list.as_deref());
-        self.ablage.anker = Some(id);
+        toggle(&mut self.filing.selection, &id, open_in_list.as_deref());
+        self.filing.anchor = Some(id);
         cx.notify();
     }
 
@@ -214,54 +214,54 @@ impl Postfach {
     pub(crate) fn selection_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let target = self.selection_target()?;
         let count = target.thread_ids.len();
-        let stand = self.menuestand(&target);
-        let postfach = cx.entity().downgrade();
+        let state = self.menu_state(&target);
+        let mailbox = cx.entity().downgrade();
         let theme = cx.theme();
 
         let tool = |id: &'static str, symbol: Symbol, hint: &'static str| {
             Button::new(id).ghost().small().icon(symbol).tooltip(hint)
         };
-        let unread = stand.ungelesen;
-        let flag = !stand.markiert;
+        let unread = state.unread;
+        let flag = !state.flagged;
 
         let archive = {
             let target = target.clone();
             tool("auswahl-archivieren", Symbol::Archive, "Archivieren")
-                .disabled(stand.archiv.is_none())
-                .on_click(cx.listener(move |dies, _, window, cx| {
-                    dies.wegraeumen(FolderRole::Archive, target.clone(), window, cx)
+                .disabled(state.archive.is_none())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.clear_away(FolderRole::Archive, target.clone(), window, cx)
                 }))
         };
         let delete = {
             let target = target.clone();
             tool("auswahl-loeschen", Symbol::Trash, "Löschen (Entf)")
-                .disabled(stand.papierkorb.is_none())
-                .on_click(cx.listener(move |dies, _, window, cx| {
-                    dies.wegraeumen(FolderRole::Trash, target.clone(), window, cx)
+                .disabled(state.trash.is_none())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.clear_away(FolderRole::Trash, target.clone(), window, cx)
                 }))
         };
         let move_to = {
-            let (target, places) = (target.clone(), stand.ablageorte.clone());
+            let (target, places) = (target.clone(), state.filing_places.clone());
             let button = tool("auswahl-verschieben", Symbol::Folder, "Verschieben nach")
                 .disabled(places.is_empty());
             if places.is_empty() {
                 button.into_any_element()
             } else {
-                let postfach = postfach.clone();
+                let mailbox = mailbox.clone();
                 button
-                    .dropdown_menu(move |menue, _window, _cx| {
-                        crate::rechtsklick::move_entries(menue, &postfach, &target, &places)
+                    .dropdown_menu(move |menu, _window, _cx| {
+                        crate::context_menu::move_entries(menu, &mailbox, &target, &places)
                     })
                     .into_any_element()
             }
         };
         let spam = {
-            let (target, spam) = (target.clone(), stand.spam.clone());
+            let (target, spam) = (target.clone(), state.spam.clone());
             tool("auswahl-spam", Symbol::OctagonAlert, "Als Spam verschieben")
                 .disabled(spam.is_none())
-                .on_click(cx.listener(move |dies, _, window, cx| {
-                    if let Some((nach, name)) = spam.clone() {
-                        dies.ablegen(target.clone(), nach, name, window, cx)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some((after, name)) = spam.clone() {
+                        this.file(target.clone(), after, name, window, cx)
                     }
                 }))
         };
@@ -280,8 +280,8 @@ impl Postfach {
                     "Als ungelesen markieren"
                 },
             )
-            .on_click(cx.listener(move |dies, _, window, cx| {
-                dies.gelesen_setzen(unread, target.clone(), window, cx)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.set_seen(unread, target.clone(), window, cx)
             }))
         };
         let flagged = {
@@ -298,14 +298,14 @@ impl Postfach {
                 } else {
                     "Markierung entfernen"
                 })
-                .on_click(cx.listener(move |dies, _, window, cx| {
-                    dies.markieren(flag, target.clone(), window, cx)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.text_selection(flag, target.clone(), window, cx)
                 }))
         };
 
         Some(
             h_flex()
-                .h(px(crate::KOPFHOEHE))
+                .h(px(crate::HEADER_HEIGHT))
                 .flex_shrink_0()
                 .pl_2()
                 .pr_2()
@@ -320,8 +320,8 @@ impl Postfach {
                         .small()
                         .icon(Symbol::X)
                         .tooltip("Auswahl aufheben (Esc)")
-                        .on_click(cx.listener(|dies, _, _window, cx| {
-                            dies.ablage.auswahl.clear();
+                        .on_click(cx.listener(|this, _, _window, cx| {
+                            this.filing.selection.clear();
                             cx.notify();
                         })),
                 )
@@ -341,7 +341,7 @@ impl Postfach {
                 .child(spam)
                 .child(read)
                 .child(flagged)
-                .child(self.schlummer_knopf("schlummern-auswahl", false, cx))
+                .child(self.snooze_button("schlummern-auswahl", false, cx))
                 .into_any_element(),
         )
     }
@@ -383,8 +383,8 @@ mod tests {
     /// Delete hits every selected conversation — not just the open one.
     #[test]
     fn delete_key_hits_all_selected() {
-        let target = |names: &[&str]| Ziel {
-            ordner_id: "k/INBOX".into(),
+        let target = |names: &[&str]| Target {
+            folder_id: "k/INBOX".into(),
             thread_ids: ids(names),
         };
         assert_eq!(
@@ -406,7 +406,7 @@ mod tests {
                 .map(|name| KeyContext::parse(name).expect("context"))
                 .collect()
         };
-        let bindings = crate::postfach_tasten();
+        let bindings = crate::mailbox_keys();
         for action in [&DeleteThreads as &dyn Action, &SelectAllThreads] {
             let binding = bindings
                 .iter()
@@ -416,11 +416,11 @@ mod tests {
             // As the dispatcher asks: does it match at any depth of the
             // focus path? (`eval` alone looks only at the innermost.)
             let matches = |names: &[&str]| predicate.depth_of(&stack(names)).is_some();
-            assert!(matches(&["Postfach"]), "{}", action.name());
+            assert!(matches(&["Mailbox"]), "{}", action.name());
             // Search field, settings fields: gpui-kit's `Input`.
-            assert!(!matches(&["Postfach", "Input"]), "{}", action.name());
+            assert!(!matches(&["Mailbox", "Input"]), "{}", action.name());
             // The compose editor.
-            assert!(!matches(&["Postfach", "Schreibfeld"]), "{}", action.name());
+            assert!(!matches(&["Mailbox", "ComposeField"]), "{}", action.name());
             // Outside the mailbox (e.g. a dialog of its own) nothing.
             assert!(!matches(&["Input"]), "{}", action.name());
         }
@@ -453,7 +453,7 @@ mod tests {
         );
     }
 
-    /// One conversation: just the reason, no „0 von 1“.
+    /// One conversation: just the reason, no "0 von 1".
     #[test]
     fn single_failure_is_just_the_reason() {
         let outcome = BatchOutcome::from_results([Err("nicht erreichbar".to_owned())]);
@@ -463,7 +463,7 @@ mod tests {
         );
     }
 
-    /// Fewer moved than asked for: „2 von 3 …“.
+    /// Fewer moved than asked for: "2 von 3 …".
     #[test]
     fn partial_move_counts_moved_and_requested() {
         assert_eq!(partial_text("3 archiviert", 2, 3), "2 von 3 archiviert");
