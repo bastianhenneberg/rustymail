@@ -30,7 +30,7 @@ use gpui_kit::base::text::editor_host::{
     BlockNode, Caret, CaretAffinity, FlowPosition, ImageNode, InlineNode, LeafGeometry, LinkMark,
     Paragraph, RenderContext, TextMark,
 };
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{Escape, InputState};
 use gpui_kit::component::menu::ContextMenuExt;
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{ActiveTheme, v_flex};
@@ -1596,6 +1596,16 @@ impl Render for ComposeField {
             .size_full()
             .key_context(context)
             .on_action(cx.listener(Self::close))
+            // Escape in the link field is the input's own action. In the
+            // mailbox the main view would take it (it ends a search with it)
+            // before `Close` has its turn.
+            .on_action(cx.listener(|field, _: &Escape, window, cx| {
+                if field.dropdown.is_some() {
+                    field.close(&Close, window, cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
             .when(!self.plain_text, |this| {
                 this.child(self.toolbar(window, cx))
             })
