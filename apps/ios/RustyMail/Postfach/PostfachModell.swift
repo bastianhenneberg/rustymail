@@ -35,6 +35,10 @@ final class PostfachModell {
     private(set) var laedt = true
     /// Ein Abgleich mit dem Server läuft; die Liste steht derweil.
     private(set) var gleichtAb = false
+    /// Accounts syncing at the press of their button in the folder sheet.
+    private(set) var syncingAccounts: Set<String> = []
+    /// Why the last press failed, per account; gone with the next sync that works.
+    private(set) var syncFailures: [String: String] = [:]
     /// Etwas für die Leiste, einmal.
     var meldung: String?
 
@@ -124,6 +128,31 @@ final class PostfachModell {
         await abgleichen()
     }
 
+    /// "Jetzt abgleichen" at an account in the folder sheet (#11907).
+    func syncAccount(_ kontoId: String) async {
+        // Already running: a second press changes nothing.
+        guard syncingAccounts.insert(kontoId).inserted else { return }
+        syncFailures[kontoId] = nil
+        defer { syncingAccounts.remove(kontoId) }
+        do {
+            try await quelle.kern().syncAccount(kontoId: kontoId)
+            guard self.kontoId == kontoId else { return }
+            if ordner.isEmpty {
+                // Its folder list never came (server away at startup): now it
+                // opens as if just chosen.
+                await kontoWaehlen(kontoId)
+                return
+            }
+            let neu = try await benannteOrdner(kontoId)
+            guard self.kontoId == kontoId else { return }
+            ordner = neu
+            try await lokalLesen()
+            try await zaehlen()
+        } catch {
+            syncFailures[kontoId] = errorText(error)
+        }
+    }
+
     /// Zurück aus einem Gespräch, der Schreibmaske oder den Einstellungen:
     /// Gelesenes, Gesendetes und geänderte Konten nachziehen.
     func neuLesen() async {
@@ -210,6 +239,7 @@ final class PostfachModell {
         switch ereignis {
         case let .syncFinished(kontoId, ordnerId, _, geaendert):
             // Gelungen, der Server ist also wieder da.
+            syncFailures[kontoId] = nil
             if ordnerId == self.ordnerId, nachschub == .offline { nachschub = .bereit }
             guard geaendert, kontoId == self.kontoId else { return }
             await versuchen {

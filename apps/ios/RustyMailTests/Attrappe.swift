@@ -21,6 +21,9 @@ actor Attrappe: KernDienst {
     var schuebe: [[ThreadSummary]] = []
     /// Hält das nächste Nachholen an, bis `weiterholen` kommt.
     var nachholenAnhalten = false
+    /// Holds the next account sync until `releaseSync`.
+    var syncHolds = false
+    private var heldSync: CheckedContinuation<Void, Never>?
     private var angehaltenesNachholen: CheckedContinuation<Void, Never>?
     /// Was `sortierungSetzen` je Ordner gemerkt hat.
     var sortierungen: [String: RustyMailKern.SortOrder] = [:]
@@ -165,6 +168,26 @@ actor Attrappe: KernDienst {
     func abgleichen(ordnerId: String) async throws {
         try ruf("abgleichen:\(ordnerId)")
         if let neue = beimServer.removeValue(forKey: ordnerId) { zeilenJeOrdner[ordnerId, default: []] += neue }
+    }
+
+    /// Brings what waits at the server into every folder of the account.
+    func syncAccount(kontoId: String) async throws {
+        try ruf("syncAccount:\(kontoId)")
+        if syncHolds {
+            syncHolds = false
+            await withCheckedContinuation { heldSync = $0 }
+        }
+        for ordner in ordnerJeKonto[kontoId] ?? [] {
+            if let neue = beimServer.removeValue(forKey: ordner.id) { zeilenJeOrdner[ordner.id, default: []] += neue }
+        }
+    }
+
+    /// Whether an account sync is being held right now.
+    var holdsSync: Bool { heldSync != nil }
+
+    func releaseSync() {
+        heldSync?.resume()
+        heldSync = nil
     }
 
     func aeltereNachholen(ordnerId: String) async throws -> BackfillResult {

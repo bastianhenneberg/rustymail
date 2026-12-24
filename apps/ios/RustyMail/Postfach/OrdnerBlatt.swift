@@ -12,22 +12,10 @@ struct OrdnerBlatt: View {
         NavigationStack {
             List {
                 Group {
-                    if modell.konten.count > 1 {
+                    // A single account too: its button to sync is here.
+                    if !modell.konten.isEmpty {
                         Section(T.accounts) {
-                            ForEach(modell.konten, id: \.id) { konto in
-                                Button {
-                                    schliessen()
-                                    Task { await modell.kontoWaehlen(konto.id) }
-                                } label: {
-                                    HStack {
-                                        Label(konto.label, systemImage: "person.crop.circle")
-                                        Spacer()
-                                        if konto.id == modell.kontoId {
-                                            Image(systemName: "checkmark").foregroundStyle(.tint)
-                                        }
-                                    }
-                                }
-                            }
+                            ForEach(modell.konten, id: \.id, content: accountRow)
                         }
                     }
                     Section(modell.gewaehltesKonto?.label ?? T.folders) {
@@ -70,6 +58,63 @@ struct OrdnerBlatt: View {
                 }
             }
         }
+    }
+}
+
+private extension OrdnerBlatt {
+    func accountRow(_ konto: AccountInfo) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Button {
+                    schliessen()
+                    // The only account is open already.
+                    if modell.konten.count > 1 {
+                        Task { await modell.kontoWaehlen(konto.id) }
+                    }
+                } label: {
+                    HStack {
+                        Label(konto.label, systemImage: "person.crop.circle")
+                        Spacer()
+                        if modell.konten.count > 1, konto.id == modell.kontoId {
+                            Image(systemName: "checkmark").foregroundStyle(.tint)
+                        }
+                    }
+                    .contentShape(.rect)
+                }
+                SyncButton(account: konto.label, running: modell.syncingAccounts.contains(konto.id)) {
+                    Task { await modell.syncAccount(konto.id) }
+                }
+                .accessibilityIdentifier("sync-\(konto.label)")
+            }
+            if let reason = modell.syncFailures[konto.id] {
+                Label(reason, systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(farben.warnung)
+                    .accessibilityIdentifier("syncFailed-\(konto.label)")
+            }
+        }
+        // Two buttons in one row: without a style of their own the list
+        // would press both at once.
+        .buttonStyle(.borderless)
+    }
+}
+
+/// "Jetzt abgleichen" at the end of an account row; the arrows turn while it runs.
+private struct SyncButton: View {
+    let account: String
+    let running: Bool
+    let press: () -> Void
+
+    var body: some View {
+        Button(action: press) {
+            Image(systemName: "arrow.trianglehead.2.clockwise")
+                .symbolEffect(.rotate, options: .repeat(.continuous), isActive: running)
+                .frame(minWidth: 44, minHeight: 32)
+                .contentShape(.rect)
+        }
+        .disabled(running)
+        .accessibilityLabel(T.syncAccountNow(account))
+        .accessibilityValue(running ? T.syncing : "")
     }
 }
 

@@ -36,6 +36,8 @@
 #   ./build.sh --testserver assistent  The assistant (#11774, A3), German or English.
 #                                  Needs docs/assistant_testpost.py ios-assistent@localhost ios-assistent-en@localhost
 #                                  and docs/assistant_fake_ollama.py on this Mac.
+#   ./build.sh --testserver accountsync  "Jetzt abgleichen" at the account (#11907),
+#                                  with docs/account_sync_proxy.py before GreenMail.
 #   ./build.sh ipa                 Geräte-App (arm64, Release) ohne Signatur als
 #                                  build/RustyMail.ipa. Wer sie installiert,
 #                                  signiert mit der eigenen Apple-ID und
@@ -214,7 +216,7 @@ for schritt in "$@"; do
             { zusammenfassung "$ergebnisse/einheit.xcresult"; exit 1; }
         zusammenfassung "$ergebnisse/einheit.xcresult"
         ;;
-    rundgang | freigabe | editor | gesendet | nachzug | sortierung | nachholen | parity | sprache | assistent)
+    rundgang | freigabe | editor | gesendet | nachzug | sortierung | nachholen | parity | sprache | assistent | accountsync)
         if [ "$schritt" != freigabe ] && [ "$testserver" != true ]; then
             echo "$schritt nur mit --testserver" >&2
             exit 2
@@ -233,6 +235,7 @@ for schritt in "$@"; do
         parity) test_name=${RUSTYMAIL_UITEST:-ParityTour} ;;
         sprache) test_name=LanguageTour ;;
         assistent) test_name=AssistantTour ;;
+        accountsync) test_name=AccountSyncTour ;;
         *) test_name=${RUSTYMAIL_UITEST:-EditorRundgang} ;;
         esac
         buendel="$ergebnisse/$schritt.xcresult"
