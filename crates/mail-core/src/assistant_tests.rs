@@ -373,6 +373,46 @@ impl Setup {
         self.core.assistant_set_key(KEY.into()).expect("key");
     }
 
+    /// The one message of the thread.
+    fn message(&self) -> String {
+        format!("{}/1", self.inbox)
+    }
+
+    /// Adds a message to the thread, `minutes` after the first one.
+    fn add_message(&self, uid: &str, from: &str, minutes: i64, text: &str) -> String {
+        let id = format!("{}/{uid}", self.inbox);
+        let mut store = self.core.store().expect("store");
+        store
+            .write_messages(&[mail_store::MessageRow {
+                id: id.clone(),
+                account_id: self.account.clone(),
+                folder_id: self.inbox.clone(),
+                server_id: uid.into(),
+                message_id: Some(format!("m{uid}@beispiel.example")),
+                thread_key: THREAD.into(),
+                subject: "Re: Angebot Fenster".into(),
+                subject_normalized: "angebot fenster".into(),
+                from_name: None,
+                from_address: from.into(),
+                sent_at: 1_798_207_380_000 + minutes * 60_000,
+                size: 1,
+                flags: String::new(),
+                seen: true,
+                flagged: false,
+                has_attachment: false,
+                recipients: None,
+            }])
+            .expect("write");
+        let raw = format!(
+            "From: {from}\r\nTo: ich@beispiel.example\r\nSubject: Re: Angebot Fenster\r\n\
+             Message-ID: <m{uid}@beispiel.example>\r\n\r\n{text}\r\n"
+        );
+        store
+            .write_body(&id, Some(text), None, raw.as_bytes())
+            .expect("body");
+        id
+    }
+
     fn grant_consent(&self) {
         self.core
             .assistant_grant_consent(self.account.clone(), true)
@@ -449,7 +489,7 @@ async fn without_consent_nothing_goes_out() {
     assert_eq!(
         setup
             .core
-            .assistant_suggest_reply(setup.inbox.clone(), THREAD.into(), None)
+            .assistant_suggest_reply(setup.inbox.clone(), THREAD.into(), setup.message(), None)
             .await,
         Err(expected.clone())
     );
@@ -858,7 +898,7 @@ async fn injected_instruction_has_no_effect() {
 
     let response = setup
         .core
-        .assistant_suggest_reply(setup.inbox.clone(), THREAD.into(), None)
+        .assistant_suggest_reply(setup.inbox.clone(), THREAD.into(), setup.message(), None)
         .await
         .expect("reply");
     assert_eq!(response, "Erledigt.");
@@ -1549,4 +1589,42 @@ fn a_note_above_a_forward_reaches_the_model_apart_from_it() {
             .user
             .contains("Selbst geschrieben:\nWie wechseln komplett zu Nordwatt\n")
     );
+}
+
+/// #11902: the reply answers the message that is asked for, also when an own
+/// one stands after it. What came later never reaches the model.
+#[tokio::test]
+async fn a_suggested_reply_answers_the_message_asked_for() {
+    let setup = setup(MAIL).await;
+    let own = setup.add_message("2", "ich@beispiel.example", 10, "Danke, ich melde mich.");
+    let newest = setup.add_message("3", "eva@beispiel.example", 20, "Nur eine Erinnerung.");
+    let fake = Fake::start(|_| ok(anthropic(r#"{"antwort":["Gern."]}"#))).await;
+    setup.set_up_anthropic(&fake);
+    setup.grant_consent();
+    let ask = async |message: String| {
+        setup
+            .core
+            .assistant_suggest_reply(setup.inbox.clone(), THREAD.into(), message, None)
+            .await
+    };
+
+    assert_eq!(ask(setup.message()).await.as_deref(), Ok("Gern."));
+    let request = fake.last();
+    assert!(request.contains("Bitte bis Freitag zusagen."));
+    assert!(request.contains("Nachricht 1 von 1"));
+    assert!(!request.contains("ich melde mich"), "{request}");
+
+    ask(own).await.expect("to the own one");
+    let request = fake.last();
+    assert!(request.contains("Bitte bis Freitag zusagen."));
+    assert!(request.contains("ich melde mich"));
+    assert!(!request.contains("Nur eine Erinnerung"), "{request}");
+
+    ask(newest).await.expect("to the newest one");
+    assert!(fake.last().contains("Nur eine Erinnerung"));
+
+    // A message that is gone: an error and no request.
+    let error = ask("weg".into()).await.expect_err("no such message");
+    assert!(matches!(error, AssistantError::Mail { .. }), "{error:?}");
+    assert_eq!(fake.count(), 3);
 }

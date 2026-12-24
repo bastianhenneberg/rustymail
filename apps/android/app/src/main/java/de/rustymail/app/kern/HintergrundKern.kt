@@ -349,8 +349,9 @@ class HintergrundKern(
     override suspend fun assistantSuggestReply(
         folderId: String,
         threadId: String,
+        messageId: String,
         hint: String?,
-    ): String = auf { assistantSuggestReply(folderId, threadId, hint) }
+    ): String = auf { assistantSuggestReply(folderId, threadId, messageId, hint) }
 
     override suspend fun assistantSuggestFolder(
         folderId: String,

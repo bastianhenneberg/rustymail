@@ -30,6 +30,7 @@ class SuggestionsTest {
     private val reply = CompletableDeferred<String>()
     private var folder: () -> FolderSuggestion? = { FolderSuggestion("k1/Kunden/Müller", "Kunden / Müller") }
     private val opened = mutableListOf<Suggestion.Reply>()
+    private val askedFor = mutableListOf<String>()
 
     private val kern =
         object : CoreInterface by unbenutzterKern() {
@@ -43,8 +44,12 @@ class SuggestionsTest {
             override suspend fun assistantSuggestReply(
                 folderId: String,
                 threadId: String,
+                messageId: String,
                 hint: String?,
-            ) = reply.await()
+            ): String {
+                askedFor += messageId
+                return reply.await()
+            }
 
             override suspend fun assistantSuggestFolder(
                 folderId: String,
@@ -63,7 +68,7 @@ class SuggestionsTest {
     fun a_reply_opens_when_the_person_is_still_there() =
         runTest(haupt.dispatcher) {
             val suggestions = suggestions()
-            suggestions.enter(ort) { "n1" }
+            suggestions.enter(ort)
             suggestions.suggestReply(ort, "n1", opened::add)
             testScheduler.advanceUntilIdle()
             assertEquals(
@@ -91,48 +96,37 @@ class SuggestionsTest {
     fun elsewhere_the_card_waits() =
         runTest(haupt.dispatcher) {
             val suggestions = suggestions()
-            suggestions.enter(ort) { "n1" }
+            suggestions.enter(ort)
             suggestions.suggestReply(ort, "n1", opened::add)
             suggestions.leave(ort)
             reply.complete("Gern.")
             testScheduler.advanceUntilIdle()
             assertEquals(emptyList<Suggestion.Reply>(), opened)
             assertEquals(Suggestion.Reply("Gern.", "von Ollama qwen3:8b", "n1"), suggestions.shown().reply)
-            suggestions.openReply(ort, "n1", opened::add)
+            suggestions.openReply(ort, opened::add)
             assertEquals(1, opened.size)
         }
 
-    /** A newer message came: the suggestion may answer the wrong one. */
+    /** The core is asked for exactly the open message; an earlier one keeps its reply. */
     @Test
-    fun a_newer_message_makes_it_outdated() =
+    fun the_reply_answers_the_message_asked_for() =
         runTest(haupt.dispatcher) {
-            val outdated =
-                Suggestion.Trouble(
-                    Summary.Failed(
-                        "Inzwischen ist eine neue Nachricht im Gespräch. Bitte noch einmal vorschlagen lassen.",
-                        toSettings = false,
-                    ),
-                )
             val suggestions = suggestions()
-            suggestions.enter(ort) { "n2" }
+            suggestions.enter(ort)
             suggestions.suggestReply(ort, "n1", opened::add)
             reply.complete("Gern.")
             testScheduler.advanceUntilIdle()
-            assertEquals(outdated, suggestions.shown().reply)
-
-            suggestions.leave(ort)
-            suggestions.suggestReply(ort, "n1", opened::add)
+            suggestions.suggestReply(ort, "n2", opened::add)
             testScheduler.advanceUntilIdle()
-            suggestions.openReply(ort, "n2", opened::add)
-            assertEquals(outdated, suggestions.shown().reply)
-            assertEquals(emptyList<Suggestion.Reply>(), opened)
+            assertEquals(listOf("n1", "n2"), askedFor)
+            assertEquals(listOf("n1", "n2"), opened.map { it.answered })
         }
 
     @Test
     fun closed_while_running_stays_closed() =
         runTest(haupt.dispatcher) {
             val suggestions = suggestions()
-            suggestions.enter(ort) { "n1" }
+            suggestions.enter(ort)
             suggestions.suggestReply(ort, "n1", opened::add)
             testScheduler.advanceUntilIdle()
             suggestions.closeReply(ort)
@@ -179,11 +173,13 @@ class SuggestionsTest {
             assertNull(suggestions.shown().folder)
         }
 
+    /** An own reply below does not matter as long as the other one is open (#11902). */
     @Test
-    fun the_last_message_from_somebody_else_is_answered() {
+    fun the_open_message_is_answered_like_reply() {
         val theirs = nachricht("n1", Body.Text("Passt es?"))
         val mine = nachricht("n2", Body.Text("Ja")).copy(fromMe = true)
-        assertEquals("n1", messageToAnswer(listOf(theirs, mine))?.id)
-        assertNull(messageToAnswer(listOf(mine)))
+        assertEquals("n1", antwortziel(listOf(theirs, mine), Stapel(setOf("n1")))?.id)
+        assertEquals("n2", antwortziel(listOf(theirs, mine), Stapel(setOf("n1", "n2")))?.id)
+        assertNull(antwortziel(emptyList(), Stapel()))
     }
 }

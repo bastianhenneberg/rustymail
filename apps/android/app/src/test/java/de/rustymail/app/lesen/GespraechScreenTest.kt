@@ -223,7 +223,7 @@ class GespraechScreenTest {
     }
 
     @Test
-    fun no_fitting_folder_and_nobody_to_answer_are_said() {
+    fun no_fitting_folder_is_said_and_an_own_message_can_be_answered() {
         val mine = nachricht("n1", Body.Text("Guten Tag")).copy(fromMe = true)
         val look =
             ReadingLook(
@@ -235,9 +235,8 @@ class GespraechScreenTest {
         }
         compose.onNodeWithText("Kein passender Ordner").assertExists()
         compose.onNodeWithContentDescription("Mehr").performClick()
-        compose.onNodeWithText("Im Gespräch gibt es keine Nachricht von jemand anderem.").assertExists()
         compose.onNodeWithText("Antwort vorschlagen").performClick()
-        assertEquals(emptyList<String>(), asked)
+        assertEquals(listOf("reply"), asked)
     }
 
     /** Counter-check: with the assistant off the menu does not offer it. */

@@ -3238,23 +3238,6 @@
         }
       }
     },
-    "no_message_to_answer" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Im Gespräch gibt es keine Nachricht von jemand anderem."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "There is no message from someone else in this conversation."
-          }
-        }
-      }
-    },
     "no_mistakes_found" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4515,23 +4498,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reply suggestion"
-          }
-        }
-      }
-    },
-    "reply_suggestion_outdated" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Inzwischen ist eine neue Nachricht im Gespräch. Bitte noch einmal vorschlagen lassen."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "A new message has arrived in the conversation. Please ask for a suggestion again."
           }
         }
       }

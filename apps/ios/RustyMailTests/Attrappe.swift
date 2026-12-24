@@ -540,8 +540,8 @@ actor Attrappe: KernDienst {
         if let assistantFailure { throw assistantFailure }
     }
 
-    func assistentAntwortVorschlagen(ordnerId: String, threadId: String) async throws -> String {
-        try await answering("assistentAntwortVorschlagen")
+    func assistentAntwortVorschlagen(ordnerId: String, threadId: String, nachrichtId: String) async throws -> String {
+        try await answering("assistentAntwortVorschlagen \(nachrichtId)")
         return suggestedReply
     }
 

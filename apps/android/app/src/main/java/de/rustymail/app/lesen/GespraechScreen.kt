@@ -220,7 +220,7 @@ private fun Kopfleiste(
             }
             DropdownMenu(expanded = menue, onDismissRequest = { menue = false }) {
                 if (assistant) {
-                    AssistantItems(messageToAnswer(zustand.nachrichten) != null, aktionen) { menue = false }
+                    AssistantItems(zustand.nachrichten.isNotEmpty(), aktionen) { menue = false }
                     HorizontalDivider()
                 }
                 DropdownMenuItem(text = { Text(stringResource(R.string.move_ellipsis)) }, onClick = {
@@ -254,15 +254,9 @@ private fun AssistantItems(
     fun entry(
         name: String,
         enabled: Boolean = true,
-        why: String? = null,
         act: () -> Unit,
     ) = DropdownMenuItem(
-        text = {
-            Column {
-                Text(name)
-                why?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-            }
-        },
+        text = { Text(name) },
         leadingIcon = { Icon(Symbole.Sparkles, contentDescription = null) },
         enabled = enabled,
         onClick = {
@@ -274,7 +268,6 @@ private fun AssistantItems(
     entry(
         stringResource(R.string.suggest_reply),
         enabled = answerable,
-        why = if (answerable) null else stringResource(R.string.no_message_to_answer),
         act = actions::suggestReply,
     )
     entry(stringResource(R.string.suggest_folder), act = actions::suggestFolder)

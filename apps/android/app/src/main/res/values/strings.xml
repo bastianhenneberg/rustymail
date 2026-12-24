@@ -221,7 +221,6 @@
     <string name="no_drafts">Keine Entwürfe.</string>
     <string name="no_fitting_folder">Kein passender Ordner</string>
     <string name="no_flagged_in">Keine markierten Mails in %1$s</string>
-    <string name="no_message_to_answer">Im Gespräch gibt es keine Nachricht von jemand anderem.</string>
     <string name="no_messages_in_folder">Keine Nachrichten in diesem Ordner.</string>
     <string name="no_mistakes_found">Keine Fehler gefunden.</string>
     <string name="no_older_mails">Keine älteren Mails in diesem Ordner.</string>
@@ -293,7 +292,6 @@
     <string name="reply">Antworten</string>
     <string name="reply_all">Allen antworten</string>
     <string name="reply_suggestion">Antwortvorschlag</string>
-    <string name="reply_suggestion_outdated">Inzwischen ist eine neue Nachricht im Gespräch. Bitte noch einmal vorschlagen lassen.</string>
     <string name="reply_suggestion_ready">Der Vorschlag liegt bereit. Er wird ein Entwurf; gesendet wird erst, wenn du auf „Senden“ drückst.</string>
     <string name="retry">Erneut versuchen</string>
     <string name="revision_applied">Übernommen</string>

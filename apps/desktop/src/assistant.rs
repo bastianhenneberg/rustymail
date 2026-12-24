@@ -30,7 +30,7 @@ use mail_core::{AssistantError, AssistantSource, ComposeKind, FolderSuggestion};
 use crate::assistant_settings::origin;
 use crate::context_menu::Target;
 use crate::settings::Section;
-use crate::{Mailbox, Symbol, quiet, tool};
+use crate::{Mailbox, Symbol, name_or_address, quiet, reply_target, tool};
 
 /// What is shown for a conversation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,7 +63,9 @@ pub(crate) struct Summaries {
     per: HashMap<(String, String), Display>,
 }
 
-/// A suggested reply per conversation, and which message it answers. Gone
+/// A suggested reply per conversation, and which message it answers: the one
+/// "Antworten" means ([`reply_target`]) at the click. The core hands the model
+/// the conversation only up to there, so newer mail does not change it. Gone
 /// as soon as it is opened: then it is a draft.
 #[derive(Default)]
 pub(crate) struct ReplySuggestions {
@@ -135,14 +137,6 @@ impl Card {
 /// buttons with their names, in German, next to "Allen antworten". Below it
 /// they would push each other and "Schließen" out of the window.
 const BUTTONS_FIT: f32 = 800.0;
-
-/// The message a suggested reply answers: the last one that is not from the
-/// account itself. The instructions to the model say the same
-/// (`prompts/reply.txt`); taking the last expanded message instead, as the
-/// ordinary reply button does, could address the wrong person.
-fn message_to_answer(messages: &[mail_core::MessageInfo]) -> Option<&mail_core::MessageInfo> {
-    messages.iter().rev().find(|message| !message.from_me)
-}
 
 /// The account of a folder id (`account/path`).
 pub(crate) fn account_of(folder_id: &str) -> &str {
@@ -257,7 +251,6 @@ impl Mailbox {
                 .get(&key)
                 .map(|entry| &entry.display),
         );
-        let answerable = message_to_answer(&self.messages).is_some();
         type Action = fn(&mut Mailbox, &mut Window, &mut Context<Mailbox>);
         let entries: [(&str, Symbol, bool, Action); 3] = [
             (
@@ -269,7 +262,7 @@ impl Mailbox {
             (
                 mail_texts::suggest_reply(),
                 Symbol::Reply,
-                reply || !answerable,
+                reply,
                 Self::suggest_reply,
             ),
             (
@@ -389,22 +382,22 @@ impl Mailbox {
             self.reply_suggestions.per.get(&key),
             Some((Display::Running { .. }, _))
         );
-        let answerable = message_to_answer(&self.messages).is_some();
+        let target = reply_target(&self.messages, &self.expanded)?;
         Some(
             Button::new("antwort-vorschlagen") // i18n: keep — element id
                 .ghost()
                 .small()
                 .icon(Symbol::Reply)
                 .label(mail_texts::suggest_reply())
-                .tooltip(if !answerable {
-                    mail_texts::no_message_to_answer()
-                } else if self.assistant.consented(&key.0) {
-                    mail_texts::suggest_reply_tooltip()
+                .tooltip(if !self.assistant.consented(&key.0) {
+                    mail_texts::not_enabled_for_account().to_owned()
+                } else if target.from_me {
+                    mail_texts::suggest_reply_own_tooltip().to_owned()
                 } else {
-                    mail_texts::not_enabled_for_account()
+                    mail_texts::suggest_reply_tooltip(name_or_address(&target.from))
                 })
                 .loading(running)
-                .disabled(running || !answerable)
+                .disabled(running)
                 .on_click(cx.listener(|this, _, window, cx| this.suggest_reply(window, cx))),
         )
     }
@@ -413,7 +406,7 @@ impl Mailbox {
         let (Some(core), Some((folder, thread)), Some(answered)) = (
             self.core.clone(),
             self.current_thread(),
-            message_to_answer(&self.messages).map(|message| message.id.clone()),
+            reply_target(&self.messages, &self.expanded).map(|message| message.id.clone()),
         ) else {
             return;
         };
@@ -441,21 +434,17 @@ impl Mailbox {
         self.in_core(
             window,
             cx,
-            async move { core.assistant_suggest_reply(folder, thread, None).await },
+            async move {
+                core.assistant_suggest_reply(folder, thread, answered, None)
+                    .await
+            },
             move |this, result, window, cx| {
                 let here = this.summary_key().as_ref() == Some(&key);
-                let still_last =
-                    message_to_answer(&this.messages).is_some_and(|last| last.id == answered);
                 // If the display was closed in the meantime, it stays closed.
                 let Some((entry, _)) = this.reply_suggestions.per.get_mut(&key) else {
                     return;
                 };
                 *entry = match result {
-                    // The model may have answered the newer message.
-                    Ok(_) if here && !still_last => Display::Error {
-                        notice: mail_texts::reply_suggestion_outdated().to_owned(),
-                        to_settings: false,
-                    },
                     Ok(text) => Display::Done { text, origin },
                     Err(error) => error_display(&error),
                 };

@@ -163,6 +163,10 @@ en = "Claude by subscription is only available on a computer"
 de = "der Ordner steht nicht in der Liste"
 en = "the folder is not in the list"
 
+[reason_reply_target_gone]
+de = "die Nachricht, auf die geantwortet werden soll, ist nicht mehr im Gespräch"
+en = "the message to reply to is no longer in the conversation"
+
 # ---------------------------------------------------------------- Login
 
 [login_required]

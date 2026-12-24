@@ -838,8 +838,13 @@ en = "Not switched on for this account"
 
 # ---------------------------------------------------------------- Assistant: reply, proofread, rephrase
 [suggest_reply_tooltip]
-de = "Eine Antwort auf die letzte Nachricht der Gegenseite vorschlagen lassen. Gesendet wird nichts."
-en = "Have a reply to the other side’s last message suggested. Nothing is sent."
+de = "Eine Antwort auf die offene Nachricht von {name} vorschlagen lassen. Gesendet wird nichts."
+en = "Have a reply to the open message from {name} suggested. Nothing is sent."
+note = "The same message the button “Reply” answers."
+
+[suggest_reply_own_tooltip]
+de = "Eine Ergänzung zu deiner eigenen offenen Nachricht vorschlagen lassen. Für eine andere Nachricht klapp deine zu. Gesendet wird nichts."
+en = "Have an addition to your own open message suggested. For another message, collapse yours. Nothing is sent."
 
 [suggest_folder_tooltip]
 de = "Einen Ordner für das Gespräch vorschlagen lassen. Verschoben wird nichts."

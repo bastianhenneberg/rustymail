@@ -33,7 +33,7 @@ struct SuggestionsTests {
     @Test func aReplyOpensWhenThePersonIsStillThere() async {
         let suggestions = await suggestions()
         await attrappe.aendern { $0.holdAnswer = true }
-        suggestions.enter(place) { "n1" }
+        suggestions.enter(place)
         let task = ask(suggestions)
         await bisRuhig()
         #expect(suggestions.shown[place]?.reply == .running(
@@ -50,7 +50,7 @@ struct SuggestionsTests {
     @Test func elsewhereTheCardWaits() async {
         let suggestions = await suggestions()
         await attrappe.aendern { $0.holdAnswer = true }
-        suggestions.enter(place) { "n1" }
+        suggestions.enter(place)
         let task = ask(suggestions)
         await bisRuhig()
         suggestions.leave(place)
@@ -59,30 +59,25 @@ struct SuggestionsTests {
         #expect(opened.replies.isEmpty)
         let reply = SuggestedReply(text: "Gern am [Datum].", origin: "von Ollama qwen3:8b", answered: "n1")
         #expect(suggestions.shown[place]?.reply == .reply(reply))
-        suggestions.openReply(place, toAnswer: "n1") { [opened] in opened.replies.append($0) }
+        suggestions.openReply(place) { [opened] in opened.replies.append($0) }
         #expect(opened.replies == [reply])
     }
 
-    /// A newer message came: the suggestion may answer the wrong one.
-    @Test func aNewerMessageMakesItOutdated() async {
-        let outdated = Suggestion.trouble(.failed(
-            "Inzwischen ist eine neue Nachricht im Gespräch. Bitte noch einmal vorschlagen lassen.", settings: false
-        ))
+    /// The core is asked for exactly the open message; an earlier one keeps its reply.
+    @Test func theReplyAnswersTheMessageAskedFor() async {
         let suggestions = await suggestions()
-        suggestions.enter(place) { "n2" }
+        suggestions.enter(place)
         await ask(suggestions).value
-        #expect(suggestions.shown[place]?.reply == outdated)
-        suggestions.leave(place)
-        await ask(suggestions).value
-        suggestions.openReply(place, toAnswer: "n2") { [opened] in opened.replies.append($0) }
-        #expect(suggestions.shown[place]?.reply == outdated)
-        #expect(opened.replies.isEmpty)
+        await suggestions.suggestReply(place, answered: "n2") { [opened] in opened.replies.append($0) }.value
+        #expect(opened.replies.map(\.answered) == ["n1", "n2"])
+        let calls = await attrappe.aufrufe
+        #expect(calls.filter { $0.hasPrefix("assistentAntwortVorschlagen") } == ["assistentAntwortVorschlagen n1", "assistentAntwortVorschlagen n2"])
     }
 
     @Test func closedWhileRunningStaysClosed() async {
         let suggestions = await suggestions()
         await attrappe.aendern { $0.holdAnswer = true }
-        suggestions.enter(place) { "n1" }
+        suggestions.enter(place)
         let task = ask(suggestions)
         await bisRuhig()
         suggestions.closeReply(place)
@@ -117,10 +112,12 @@ struct SuggestionsTests {
         #expect(suggestions.shown.isEmpty)
     }
 
-    @Test func theLastMessageFromSomebodyElseIsAnswered() {
+    /// An own reply below does not matter as long as the other one is open (#11902).
+    @Test func theOpenMessageIsAnsweredLikeReply() {
         var mine = nachricht("n2")
         mine.fromMe = true
-        #expect(messageToAnswer([nachricht("n1"), mine])?.id == "n1")
-        #expect(messageToAnswer([mine]) == nil)
+        #expect(antwortziel([nachricht("n1"), mine], Stapel(offen: ["n1"]))?.id == "n1")
+        #expect(antwortziel([nachricht("n1"), mine], Stapel(offen: ["n1", "n2"]))?.id == "n2")
+        #expect(antwortziel([], Stapel()) == nil)
     }
 }

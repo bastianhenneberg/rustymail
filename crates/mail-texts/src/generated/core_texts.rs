@@ -1200,6 +1200,19 @@ pub fn reason_no_token_in(language: Language) -> &'static str {
     }
 }
 
+/// die Nachricht, auf die geantwortet werden soll, ist nicht mehr im Gespräch
+pub fn reason_reply_target_gone() -> &'static str {
+    reason_reply_target_gone_in(crate::language())
+}
+
+/// [`reason_reply_target_gone`] in a given language.
+pub fn reason_reply_target_gone_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "die Nachricht, auf die geantwortet werden soll, ist nicht mehr im Gespräch",
+        Language::English => "the message to reply to is no longer in the conversation",
+    }
+}
+
 /// Claude per Abo gibt es nur am Rechner
 pub fn reason_subscription_desktop_only() -> &'static str {
     reason_subscription_desktop_only_in(crate::language())

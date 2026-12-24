@@ -58,7 +58,7 @@ protocol KernDienst: Sendable {
     func assistentEinwilligung(kontoId: String) async throws -> Int64?
     func assistentEinwilligen(kontoId: String, ja: Bool) async throws -> Int64?
     func assistentZusammenfassen(ordnerId: String, threadId: String) async throws -> String
-    func assistentAntwortVorschlagen(ordnerId: String, threadId: String) async throws -> String
+    func assistentAntwortVorschlagen(ordnerId: String, threadId: String, nachrichtId: String) async throws -> String
     /// `nil`: no folder fits.
     func assistentOrdnerVorschlagen(ordnerId: String, threadId: String) async throws -> FolderSuggestion?
     func assistentRechtschreibung(kontoId: String, text: String) async throws -> String

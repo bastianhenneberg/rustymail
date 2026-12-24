@@ -4129,16 +4129,31 @@ pub fn suggest_folder_tooltip_in(language: Language) -> &'static str {
     }
 }
 
-/// Eine Antwort auf die letzte Nachricht der Gegenseite vorschlagen lassen. Gesendet wird nichts.
-pub fn suggest_reply_tooltip() -> &'static str {
-    suggest_reply_tooltip_in(crate::language())
+/// Eine Ergänzung zu deiner eigenen offenen Nachricht vorschlagen lassen. Für eine andere Nachricht klapp deine zu. Gesendet wird nichts.
+pub fn suggest_reply_own_tooltip() -> &'static str {
+    suggest_reply_own_tooltip_in(crate::language())
+}
+
+/// [`suggest_reply_own_tooltip`] in a given language.
+pub fn suggest_reply_own_tooltip_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Eine Ergänzung zu deiner eigenen offenen Nachricht vorschlagen lassen. Für eine andere Nachricht klapp deine zu. Gesendet wird nichts.",
+        Language::English => "Have an addition to your own open message suggested. For another message, collapse yours. Nothing is sent.",
+    }
+}
+
+/// Eine Antwort auf die offene Nachricht von {name} vorschlagen lassen. Gesendet wird nichts.
+///
+/// The same message the button “Reply” answers.
+pub fn suggest_reply_tooltip(name: impl std::fmt::Display) -> String {
+    suggest_reply_tooltip_in(crate::language(), name)
 }
 
 /// [`suggest_reply_tooltip`] in a given language.
-pub fn suggest_reply_tooltip_in(language: Language) -> &'static str {
+pub fn suggest_reply_tooltip_in(language: Language, name: impl std::fmt::Display) -> String {
     match language {
-        Language::German => "Eine Antwort auf die letzte Nachricht der Gegenseite vorschlagen lassen. Gesendet wird nichts.",
-        Language::English => "Have a reply to the other side’s last message suggested. Nothing is sent.",
+        Language::German => format!("Eine Antwort auf die offene Nachricht von {name} vorschlagen lassen. Gesendet wird nichts.", name = name),
+        Language::English => format!("Have a reply to the open message from {name} suggested. Nothing is sent.", name = name),
     }
 }
 

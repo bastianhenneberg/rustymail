@@ -416,8 +416,6 @@ enum T {
     static func noFlaggedIn(_ folder: String) -> String {
         String.localizedStringWithFormat(NSLocalizedString("no_flagged_in", comment: ""), folder)
     }
-    /// Im Gespräch gibt es keine Nachricht von jemand anderem.
-    static var noMessageToAnswer: String { NSLocalizedString("no_message_to_answer", comment: "") }
     /// Keine Fehler gefunden.
     static var noMistakesFound: String { NSLocalizedString("no_mistakes_found", comment: "") }
     /// Keine älteren Mails in diesem Ordner.
@@ -594,8 +592,6 @@ enum T {
     static var replyAll: String { NSLocalizedString("reply_all", comment: "") }
     /// Antwortvorschlag
     static var replySuggestion: String { NSLocalizedString("reply_suggestion", comment: "") }
-    /// Inzwischen ist eine neue Nachricht im Gespräch. Bitte noch einmal vorschlagen lassen.
-    static var replySuggestionOutdated: String { NSLocalizedString("reply_suggestion_outdated", comment: "") }
     /// Der Vorschlag liegt bereit. Er wird ein Entwurf; gesendet wird erst, wenn du auf „Senden“ drückst.
     static var replySuggestionReady: String { NSLocalizedString("reply_suggestion_ready", comment: "") }
     /// Erneut versuchen

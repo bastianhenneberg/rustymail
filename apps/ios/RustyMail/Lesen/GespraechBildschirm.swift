@@ -206,7 +206,7 @@ struct GespraechBildschirm: View {
         if let reply = shown?.reply {
             ReplyCard(
                 reply: reply,
-                open: { umgebung.suggestions.openReply(place, toAnswer: messageToAnswer(modell.nachrichten)?.id, open: openSuggested) },
+                open: { umgebung.suggestions.openReply(place, open: openSuggested) },
                 openSettings: { app.oeffnen(.assistant) },
                 close: { umgebung.suggestions.closeReply(place) }
             )
@@ -235,14 +235,13 @@ struct GespraechBildschirm: View {
             }
             .disabled(summary.running || modell.nachrichten.isEmpty)
             .accessibilityIdentifier("zusammenfassen")
-            let answered = messageToAnswer(modell.nachrichten)?.id
+            let answered = antwortziel(modell.nachrichten, modell.stapel)?.id
             Button {
                 guard let answered else { return }
                 toTop()
                 umgebung.suggestions.suggestReply(place, answered: answered, open: openSuggested)
             } label: {
                 Label(T.suggestReply, systemImage: "arrowshape.turn.up.left")
-                if answered == nil, !modell.nachrichten.isEmpty { Text(T.noMessageToAnswer) }
             }
             .disabled(answered == nil)
             .accessibilityIdentifier("antwortVorschlagen")
@@ -272,7 +271,7 @@ struct GespraechBildschirm: View {
     /// In front only while no compose form lies above it.
     private func inFront(_ yes: Bool) {
         guard yes else { return umgebung.suggestions.leave(place) }
-        umgebung.suggestions.enter(place) { [modell = modell] in messageToAnswer(modell.nachrichten)?.id }
+        umgebung.suggestions.enter(place)
     }
 
     private func offen(_ nachricht: MessageInfo, bezug: String?, above: Bool, below: Bool) -> some View {

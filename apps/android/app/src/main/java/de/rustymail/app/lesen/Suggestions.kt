@@ -8,7 +8,6 @@ import de.rustymail.core.AssistantException
 import de.rustymail.core.AssistantSource
 import de.rustymail.core.CoreException
 import de.rustymail.core.CoreInterface
-import de.rustymail.core.MessageInfo
 import de.rustymail.core.assistantErrorText
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -82,9 +81,6 @@ class ReplyHandover {
     }
 }
 
-/** The message a reply answers: the last one from somebody else. */
-internal fun messageToAnswer(messages: List<MessageInfo>): MessageInfo? = messages.lastOrNull { !it.fromMe }
-
 /**
  * „Antwort vorschlagen“ and „Ordner vorschlagen“, as on the desktop (A1, A2).
  * Lives as long as the app, not the screen: who leaves the conversation finds
@@ -105,23 +101,21 @@ class Suggestions(
     private val replyJobs = HashMap<Gespraechsort, Job>()
     private val folderJobs = HashMap<Gespraechsort, Job>()
 
-    /** The conversation in front of the person, with the message to answer there. */
-    private var inFront: Pair<Gespraechsort, () -> String?>? = null
+    /** The conversation in front of the person. */
+    private var inFront: Gespraechsort? = null
 
-    /** The screen of [ort] is in front; [toAnswer] is asked when a reply arrives. */
-    fun enter(
-        ort: Gespraechsort,
-        toAnswer: () -> String?,
-    ) {
-        inFront = place(ort) to toAnswer
+    fun enter(ort: Gespraechsort) {
+        inFront = place(ort)
     }
 
     fun leave(ort: Gespraechsort) {
-        if (inFront?.first == place(ort)) inFront = null
+        if (inFront == place(ort)) inFront = null
     }
 
     /**
-     * Asks for a reply to [answered]. If the person is still in the
+     * Asks for a reply to [answered], the same message „Antworten“ means
+     * ([antwortziel]). The core hands the model the conversation only up to
+     * there, so newer mail does not change the answer. If the person is still in the
      * conversation when it arrives, [open] opens it; otherwise the card waits.
      */
     fun suggestReply(
@@ -135,34 +129,20 @@ class Suggestions(
             scope.launch {
                 val shown =
                     ask(key, R.string.suggesting_reply, ConversationSuggestions::withReply) { kern, origin ->
-                        Suggestion.Reply(kern.assistantSuggestReply(key.ordnerId, key.threadId, null), origin, answered)
+                        val text = kern.assistantSuggestReply(key.ordnerId, key.threadId, answered, null)
+                        Suggestion.Reply(text, origin, answered)
                     }
-                val here = inFront?.takeIf { it.first == key }
-                // The model may have answered the newer message.
-                val current =
-                    if (shown is Suggestion.Reply &&
-                        here != null
-                    ) {
-                        checked(texts, shown, here.second())
-                    } else {
-                        shown
-                    }
-                change(key) { it.copy(reply = current) }
-                if (current is Suggestion.Reply && here != null) open(current)
+                change(key) { it.copy(reply = shown) }
+                if (shown is Suggestion.Reply && inFront == key) open(shown)
             }
     }
 
-    /** „Als Antwort öffnen“: hands the reply over, or says that a newer message came. */
+    /** „Als Antwort öffnen“: hands the waiting reply over. */
     fun openReply(
         ort: Gespraechsort,
-        toAnswer: String?,
         open: (Suggestion.Reply) -> Unit,
     ) {
-        val key = place(ort)
-        val waiting = stateFlow.value[key]?.reply as? Suggestion.Reply ?: return
-        val current = checked(texts, waiting, toAnswer)
-        change(key) { it.copy(reply = current) }
-        if (current is Suggestion.Reply) open(current)
+        (stateFlow.value[place(ort)]?.reply as? Suggestion.Reply)?.let(open)
     }
 
     fun suggestFolder(ort: Gespraechsort) {
@@ -239,17 +219,6 @@ class Suggestions(
 
 /** Whether the conversation was flagged when opened does not matter here. */
 private fun place(ort: Gespraechsort) = ort.copy(markiert = false)
-
-private fun checked(
-    texts: Texts,
-    reply: Suggestion.Reply,
-    toAnswer: String?,
-): Suggestion =
-    if (reply.answered == toAnswer) {
-        reply
-    } else {
-        Suggestion.Trouble(Summary.Failed(texts.get(R.string.reply_suggestion_outdated), toSettings = false))
-    }
 
 private fun ConversationSuggestions.withReply(reply: Suggestion) = copy(reply = reply)
 
