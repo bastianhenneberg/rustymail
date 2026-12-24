@@ -394,7 +394,7 @@ async fn refused_by_the_server() {
         .expect("events")
         .iter()
         .filter_map(|event| match event {
-            Event::Failure { text } => Some(text.clone()),
+            Event::MoveRefused { text, .. } => Some(text.clone()),
             _ => None,
         })
         .collect();

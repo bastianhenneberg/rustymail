@@ -30,12 +30,14 @@ class Ereignisse : EventListener {
      * there. A delete the server refuses often fails while the app is in the
      * background, and the mail must not come back without a word (#2005).
      */
-    val forMailbox: Flow<Event> = merge(alle.filterNot { it is Event.Failure }, failures.receiveAsFlow())
+    val forMailbox: Flow<Event> = merge(alle.filterNot(::isFailure), failures.receiveAsFlow())
 
     override fun onEvent(event: Event) {
         fluss.tryEmit(event)
-        if (event is Event.Failure) failures.trySend(event)
+        if (isFailure(event)) failures.trySend(event)
     }
+
+    private fun isFailure(event: Event) = event is Event.Failure || event is Event.MoveRefused
 
     private companion object {
         // Ein Abgleich vieler Ordner meldet in Schüben; verloren gehen darf

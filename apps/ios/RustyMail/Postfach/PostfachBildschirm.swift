@@ -228,6 +228,12 @@ struct PostfachBildschirm: View {
                 modell.meldung = nil
             }
         }
+        .onChange(of: modell.refusal) { _, refusal in
+            if let refusal {
+                umgebung.leiste.show(refusal.text, refused: refusal.refused)
+                modell.refusal = nil
+            }
+        }
     }
 
     private var editing: Bool { editMode.isEditing }

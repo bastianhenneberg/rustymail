@@ -1077,6 +1077,15 @@ impl Store {
         Ok(())
     }
 
+    /// Whether this message is in the local data.
+    pub fn is_here(&self, local_id: &str) -> Result<bool> {
+        Ok(self.connection().query_row(
+            "SELECT EXISTS (SELECT 1 FROM messages WHERE id = ?1)",
+            [local_id],
+            |row| row.get(0),
+        )?)
+    }
+
     /// How many messages have been forgotten since the store was opened: a
     /// mark for [`Store::forgotten_since`].
     pub fn forgotten_count(&self) -> usize {

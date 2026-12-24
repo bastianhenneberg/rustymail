@@ -1801,9 +1801,12 @@ fn check_not_updated(response: &Value, id: &str) -> Result<()> {
             .get("type")
             .and_then(Value::as_str)
             .unwrap_or(mail_texts::proto_unknown());
-        return Err(ProtocolError::Unexpected(mail_texts::proto_not_changed(
-            id, kind,
-        )));
+        let reason = mail_texts::proto_not_changed(id, kind);
+        // RFC 8620 §5.3: too many changes for now. That is no refusal.
+        return Err(match kind {
+            "rateLimit" => ProtocolError::Unreachable(reason),
+            _ => ProtocolError::Unexpected(reason),
+        });
     }
     Ok(())
 }

@@ -41,6 +41,8 @@ final class PostfachModell {
     private(set) var syncFailures: [String: String] = [:]
     /// Etwas für die Leiste, einmal.
     var meldung: String?
+    /// A move or delete the server refuses, once for the bar.
+    var refusal: Refusal?
 
     var gewaehlterOrdner: FolderInfo? { ordner.first { $0.id == ordnerId } }
     var istEntwuerfe: Bool { gewaehlterOrdner?.role == .drafts }
@@ -271,6 +273,8 @@ final class PostfachModell {
             }
         case let .failure(text):
             meldung = text
+        case let .moveRefused(text, refused):
+            refusal = Refusal(text: text, refused: refused)
         case .syncRunning, .newMail:
             // Zu sehen ist erst das Ergebnis: AbgleichFertig liest neu.
             break

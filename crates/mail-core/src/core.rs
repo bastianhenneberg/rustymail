@@ -1070,7 +1070,8 @@ impl Core {
     /// Without network everything stays queued for as long as it takes. If
     /// the server refuses a job, that is counted, and the next sync tries
     /// again, `MAX_ATTEMPTS` times. A move refused for good leaves the queue:
-    /// the message comes back into its folder, and `Event::Failure` says so.
+    /// the message comes back into its folder, and `Event::MoveRefused` says
+    /// so.
     pub async fn process_queue(&self, account_id: String) -> Result<u32> {
         self.work_off_queue(&account_id).await
     }

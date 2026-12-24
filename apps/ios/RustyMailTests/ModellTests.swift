@@ -446,6 +446,19 @@ struct KontoUndAppTests {
         #expect(await attrappe.aufrufe == ["rueckgaengig"])
     }
 
+    /// Bug #2005: the bar offers to try again what the server refused.
+    @Test func refusedDeleteCanBeTriedAgain() async {
+        let leiste = Leiste(quelle: FesteQuelle(attrappe: attrappe))
+        let refused = RefusedMoves(
+            fromFolderId: "k/Spam", toFolderId: "k/Trash", localIds: ["k/Spam/1"], uidvalidity: 1)
+        leiste.show("1 Nachricht konnte nicht gelöscht werden", refused: refused)
+        #expect(leiste.eintrag?.refused == refused)
+        await leiste.retryMove()
+        #expect(leiste.eintrag == nil)
+        #expect(leiste.bestand == 1)
+        #expect(await attrappe.aufrufe == ["retryMove:k/Spam/1"])
+    }
+
     @Test func darstellungUeberlebtNeustart() throws {
         let datei = FileManager.default.temporaryDirectory.appending(path: "darstellung-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: datei) }

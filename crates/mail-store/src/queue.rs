@@ -22,6 +22,8 @@ pub struct Job {
     pub kind: String,
     pub payload_json: String,
     pub attempts: u32,
+    /// Unix milliseconds.
+    pub created_at: i64,
 }
 
 /// After how many failed attempts a job gets stuck.
@@ -49,7 +51,7 @@ impl Store {
     /// the second operation points at a folder the message is no longer in.
     pub fn jobs(&self, account_id: &str, count: u32) -> Result<Vec<Job>> {
         let mut query = self.connection().prepare(
-            "SELECT id, account_id, kind, payload_json, attempts
+            "SELECT id, account_id, kind, payload_json, attempts, created_at
              FROM queue
              WHERE account_id = ?1 AND attempts < ?2
              ORDER BY id ASC
@@ -63,6 +65,7 @@ impl Store {
                     kind: row.get(2)?,
                     payload_json: row.get(3)?,
                     attempts: row.get(4)?,
+                    created_at: row.get(5)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -98,7 +101,7 @@ impl Store {
     /// Jobs that have reached the cap and are stuck.
     pub fn stuck_jobs(&self, account_id: &str) -> Result<Vec<Job>> {
         let mut query = self.connection().prepare(
-            "SELECT id, account_id, kind, payload_json, attempts
+            "SELECT id, account_id, kind, payload_json, attempts, created_at
              FROM queue WHERE account_id = ?1 AND attempts >= ?2 ORDER BY id ASC",
         )?;
         let rows = query
@@ -109,6 +112,7 @@ impl Store {
                     kind: row.get(2)?,
                     payload_json: row.get(3)?,
                     attempts: row.get(4)?,
+                    created_at: row.get(5)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;

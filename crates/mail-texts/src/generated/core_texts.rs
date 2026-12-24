@@ -438,6 +438,23 @@ pub fn attachments_too_big_in(language: Language, size: impl std::fmt::Display, 
     }
 }
 
+/// 1 Mail, die du gelöscht hattest, ist wieder in „{folder}“, weil das Löschen den Server nicht erreicht hat. Bitte erneut löschen. / {count} Mails, die du gelöscht hattest, sind wieder in „{folder}“, weil das Löschen den Server nicht erreicht hat. Bitte erneut löschen.
+///
+/// Once, after an update: an earlier version gave such jobs up without a word (#2005).
+pub fn delete_never_arrived(count: u64, folder: impl std::fmt::Display) -> String {
+    delete_never_arrived_in(crate::language(), count, folder)
+}
+
+/// [`delete_never_arrived`] in a given language.
+pub fn delete_never_arrived_in(language: Language, count: u64, folder: impl std::fmt::Display) -> String {
+    match (language, count == 1) {
+        (Language::German, true) => format!("1 Mail, die du gelöscht hattest, ist wieder in „{folder}“, weil das Löschen den Server nicht erreicht hat. Bitte erneut löschen.", folder = folder),
+        (Language::German, false) => format!("{count} Mails, die du gelöscht hattest, sind wieder in „{folder}“, weil das Löschen den Server nicht erreicht hat. Bitte erneut löschen.", count = count, folder = folder),
+        (Language::English, true) => format!("1 mail you had deleted is back in “{folder}” because the deletion did not reach the server. Please delete it again.", folder = folder),
+        (Language::English, false) => format!("{count} mails you had deleted are back in “{folder}” because the deletion did not reach the server. Please delete them again.", count = count, folder = folder),
+    }
+}
+
 /// 1 Nachricht konnte nicht gelöscht werden und bleibt in „{folder}“. {reason} / {count} Nachrichten konnten nicht gelöscht werden und bleiben in „{folder}“. {reason}
 ///
 /// {reason} is a whole sentence, usually error_unexpected with the server's answer.
@@ -902,6 +919,21 @@ pub fn move_between_accounts_in(language: Language) -> &'static str {
     match language {
         Language::German => "Zwischen zwei Konten lässt sich nichts verschieben.",
         Language::English => "Nothing can be moved between two accounts.",
+    }
+}
+
+/// 1 Mail, die du nach „{target}“ verschoben hattest, ist wieder in „{folder}“, weil das Verschieben den Server nicht erreicht hat. Bitte erneut verschieben. / {count} Mails, die du nach „{target}“ verschoben hattest, sind wieder in „{folder}“, weil das Verschieben den Server nicht erreicht hat. Bitte erneut verschieben.
+pub fn move_never_arrived(count: u64, target: impl std::fmt::Display, folder: impl std::fmt::Display) -> String {
+    move_never_arrived_in(crate::language(), count, target, folder)
+}
+
+/// [`move_never_arrived`] in a given language.
+pub fn move_never_arrived_in(language: Language, count: u64, target: impl std::fmt::Display, folder: impl std::fmt::Display) -> String {
+    match (language, count == 1) {
+        (Language::German, true) => format!("1 Mail, die du nach „{target}“ verschoben hattest, ist wieder in „{folder}“, weil das Verschieben den Server nicht erreicht hat. Bitte erneut verschieben.", target = target, folder = folder),
+        (Language::German, false) => format!("{count} Mails, die du nach „{target}“ verschoben hattest, sind wieder in „{folder}“, weil das Verschieben den Server nicht erreicht hat. Bitte erneut verschieben.", count = count, target = target, folder = folder),
+        (Language::English, true) => format!("1 mail you had moved to “{target}” is back in “{folder}” because the move did not reach the server. Please move it again.", target = target, folder = folder),
+        (Language::English, false) => format!("{count} mails you had moved to “{target}” are back in “{folder}” because the move did not reach the server. Please move them again.", count = count, target = target, folder = folder),
     }
 }
 

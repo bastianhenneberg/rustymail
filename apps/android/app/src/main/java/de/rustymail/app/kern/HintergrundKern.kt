@@ -32,6 +32,7 @@ import de.rustymail.core.Provider
 import de.rustymail.core.PushOutcome
 import de.rustymail.core.PushServer
 import de.rustymail.core.PushTarget
+import de.rustymail.core.RefusedMoves
 import de.rustymail.core.RemoteContentState
 import de.rustymail.core.SearchResult
 import de.rustymail.core.Signature
@@ -318,6 +319,8 @@ class HintergrundKern(
     ): MoveReceipt = auf { putThreadsAway(folderId, threadIds, target) }
 
     override suspend fun undoMove(receipt: MoveReceipt) = auf { undoMove(receipt) }
+
+    override suspend fun retryMove(refused: RefusedMoves) = auf { retryMove(refused) }
 
     // The assistant. The core's synchronous calls (SQLite, Keystore vault)
     // cannot be moved here without changing their signature: callers run

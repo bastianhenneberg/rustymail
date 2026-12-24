@@ -11,7 +11,7 @@ use tokio::sync::Notify;
 use crate::backfill::tests::mail;
 use crate::core::{Core, CoreConfig};
 use crate::error::Result;
-use crate::event::{Event, EventListener};
+use crate::event::{Event, EventListener, RefusedMoves};
 use crate::info::FolderRole;
 use crate::keyring::Keyring;
 
@@ -30,12 +30,17 @@ impl Keyring for Without {
 }
 
 #[derive(Default)]
-struct Failures(Mutex<Vec<String>>);
+struct Failures(Mutex<Vec<String>>, Mutex<Vec<RefusedMoves>>);
 
 impl EventListener for Failures {
     fn on_event(&self, event: Event) {
-        if let Event::Failure { text } = event {
-            self.0.lock().unwrap().push(text);
+        match event {
+            Event::Failure { text } => self.0.lock().unwrap().push(text),
+            Event::MoveRefused { text, refused } => {
+                self.0.lock().unwrap().push(text);
+                self.1.lock().unwrap().push(refused);
+            }
+            _ => {}
         }
     }
 }
@@ -309,6 +314,11 @@ impl Phone {
             .expect("queued");
     }
 
+    fn sql(&self, sql: &str) {
+        let store = self.core.store().expect("store");
+        store.connection().execute_batch(sql).expect("sql");
+    }
+
     fn offline(&self, offline: bool) {
         *self.server.offline.lock().unwrap() = offline;
     }
@@ -411,17 +421,94 @@ async fn a_dead_connection_costs_no_attempt() {
     assert_eq!(phone.core.pending_jobs("k1".into()).await.unwrap(), 0);
 }
 
-/// A server that hangs up on this one job must not block the queue forever.
+/// A server that hangs up on this one job, or says "not now": for a day that
+/// uses up nothing, and other jobs get through. It must not go on forever.
 #[tokio::test]
 async fn a_job_the_server_hangs_up_on_ends_with_a_sentence() {
     let phone = Phone::new(2).await;
     *phone.server.moves.lock().unwrap() = Moves::Drop;
     phone.delete(&[1]).await;
-    for _ in 0..4 {
+    for _ in 0..10 {
+        phone.sync().await;
+    }
+    assert_eq!(phone.shown(), [2]);
+    assert!(phone.told().is_empty());
+    phone.sql("UPDATE queue SET created_at = created_at - 25 * 60 * 60 * 1000");
+    for _ in 0..5 {
         phone.sync().await;
     }
     assert_eq!(phone.shown(), [1, 2]);
     assert_eq!(phone.told().len(), 1);
+}
+
+/// "Erneut versuchen" at the notice.
+#[tokio::test]
+async fn a_refused_delete_can_be_tried_again() {
+    let phone = Phone::new(3).await;
+    *phone.server.moves.lock().unwrap() = Moves::Refused;
+    phone.delete(&[1, 2]).await;
+    for _ in 0..4 {
+        phone.sync().await;
+    }
+    assert_eq!(phone.shown(), [1, 2, 3]);
+    let refused = phone.failures.1.lock().unwrap().remove(0);
+    *phone.server.moves.lock().unwrap() = Moves::Work;
+    phone.core.retry_move(refused.clone()).await.expect("retry");
+    assert_eq!(phone.shown(), [3]);
+    phone.sync().await;
+    assert_eq!(phone.shown(), [3]);
+    assert_eq!(phone.at_server(), 1);
+
+    // Rebuilt since: the same ids are other mails now.
+    *phone.server.uidvalidity.lock().unwrap() = 2;
+    *phone.server.spam.lock().unwrap() = (1..=3).map(mail).collect();
+    phone.sync().await;
+    assert!(phone.core.retry_move(refused).await.is_err());
+    phone.sync().await;
+    assert_eq!(phone.at_server(), 3);
+    assert_eq!(phone.shown(), [1, 2, 3]);
+}
+
+/// What the version before #2005 left behind: said once, never carried out.
+#[tokio::test]
+async fn dead_jobs_of_an_earlier_version_are_reported_once_and_removed() {
+    let phone = Phone::new(4).await;
+    {
+        let store = phone.core.store().expect("store");
+        // 9 was deleted again in the meantime.
+        for number in [1, 2, 9] {
+            let action = mail_sync::PendingOperation::Move {
+                local_id: format!("{SPAM}/{number}"),
+                to_folder_id: "k1/t".into(),
+            };
+            store
+                .create_job(
+                    "k1",
+                    "verschieben",
+                    &serde_json::to_string(&action).unwrap(),
+                )
+                .expect("job");
+        }
+    }
+    phone.sql("UPDATE queue SET attempts = 5");
+    phone.offline(true);
+    let _ = phone.core.sync(SPAM.into()).await;
+    assert!(phone.told().is_empty());
+    phone.offline(false);
+    for _ in 0..3 {
+        phone.sync().await;
+    }
+    assert_eq!(
+        phone.told(),
+        [
+            "2 Mails, die du gelöscht hattest, sind wieder in „Spam“, weil das Löschen den \
+          Server nicht erreicht hat. Bitte erneut löschen."
+        ]
+    );
+    assert_eq!(phone.shown(), [1, 2, 3, 4]);
+    assert_eq!(*phone.server.move_calls.lock().unwrap(), 0);
+    let store = phone.core.store().expect("store");
+    assert!(store.stuck_jobs("k1").expect("read").is_empty());
 }
 
 /// The server answered before the delete, the answer arrives after it.

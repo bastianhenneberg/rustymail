@@ -2749,7 +2749,18 @@ fn convert_error(error: async_imap::error::Error) -> ProtocolError {
         Error::ConnectionLost => {
             ProtocolError::Unreachable(mail_texts::proto_connection_lost().to_owned())
         }
-        Error::No(text) | Error::Bad(text) => ProtocolError::Unexpected(format!("{text:?}")),
+        Error::No(text) | Error::Bad(text) => {
+            let text = format!("{text:?}");
+            // RFC 5530: not now, but later. That is no refusal.
+            if ["[UNAVAILABLE]", "[INUSE]"]
+                .iter()
+                .any(|code| text.to_uppercase().contains(code))
+            {
+                ProtocolError::Unreachable(text)
+            } else {
+                ProtocolError::Unexpected(text)
+            }
+        }
         other_value => ProtocolError::Unexpected(other_value.to_string()),
     }
 }

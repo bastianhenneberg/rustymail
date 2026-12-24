@@ -79,7 +79,7 @@ pub use draft::{Draft, DraftContent};
 pub use drag::{MoveReceipt, PreviousSnooze, folder_for_role, folder_info_for_role};
 pub use error::core_error_text;
 pub use error::{CoreError, Result};
-pub use event::{Event, EventListener, NewMessage};
+pub use event::{Event, EventListener, NewMessage, RefusedMoves};
 pub use info::*;
 pub use keyring::Keyring;
 pub use language::{Language, language, set_language};

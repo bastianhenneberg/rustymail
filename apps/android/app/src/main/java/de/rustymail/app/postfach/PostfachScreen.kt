@@ -148,6 +148,15 @@ private fun Meldungen(
             aktionen.meldungGezeigt()
         }
     }
+    val retry = stringResource(R.string.retry)
+    zustand.refused?.let { notice ->
+        LaunchedEffect(notice) {
+            when (leiste.melden(notice.text, retry)) {
+                SnackbarResult.ActionPerformed -> aktionen.retryMove(notice.refused)
+                SnackbarResult.Dismissed -> aktionen.refusedShown()
+            }
+        }
+    }
     val rueckgaengig = stringResource(R.string.undo)
     zustand.quittung?.let { quittung ->
         LaunchedEffect(quittung) {

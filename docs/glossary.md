@@ -177,7 +177,7 @@ Persisted names stay byte for byte, otherwise existing devices lose their data:
 | Warteschlange | Queue | |
 | Auftrag (Warteschlange) | Job | |
 | unterwegs (verschoben, Server weiß es noch nicht) | OnTheWay | a sync does not write these messages back (#2005) |
-| abgelehnter Umzug | RefusedMove | the server said no `MAX_ATTEMPTS` times; the message comes back and the person is told |
+| abgelehnter Umzug | RefusedMove | the server said no `MAX_ATTEMPTS` times; the message comes back and the person is told (`Event::MoveRefused`, `RefusedMoves`, `retry_move`) |
 | AusstehendeOperation | PendingOperation | |
 | FlaggeSetzen / Verschieben / Senden (PendingOperation) | SetFlag / Move / Send | serde names stay German (stored in the table `queue`, was `ausstehend`) |
 | InGesendetAblegen | CopyToSent | serde name stays |

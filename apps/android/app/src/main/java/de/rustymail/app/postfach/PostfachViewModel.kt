@@ -40,6 +40,8 @@ data class PostfachZustand(
     val meldung: String? = null,
     /** Ein Umzug, den die Leiste mit „Rückgängig" anbietet, einmal. */
     val quittung: Quittung? = null,
+    /** A move or delete the server refuses; the bar offers „Erneut versuchen“. */
+    val refused: Event.MoveRefused? = null,
     /** Mit langem Druck gewählte Gespräche; leer heisst: keine Auswahl. */
     val auswahl: Set<String> = emptySet(),
     /** Gilt, bis ein Ordner gewählt wird. */
@@ -339,6 +341,10 @@ class PostfachViewModel(
 
             is Event.Failure -> {
                 zustandFluss.update { it.copy(meldung = ereignis.text) }
+            }
+
+            is Event.MoveRefused -> {
+                zustandFluss.update { it.copy(refused = ereignis) }
             }
 
             is Event.SyncRunning, is Event.NewMail -> {

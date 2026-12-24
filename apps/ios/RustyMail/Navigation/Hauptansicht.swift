@@ -137,6 +137,11 @@ private struct Leistenansicht: View {
                         .font(.subheadline.bold())
                         .foregroundStyle(farben.rueckgaengig)
                         .accessibilityIdentifier("rueckgaengig")
+                } else if eintrag.refused != nil {
+                    Button(T.retry) { Task { await leiste.retryMove() } }
+                        .font(.subheadline.bold())
+                        .foregroundStyle(farben.rueckgaengig)
+                        .accessibilityIdentifier("retryMove")
                 } else {
                     Button(T.close, systemImage: "xmark") { leiste.schliessen() }
                         .labelStyle(.iconOnly)

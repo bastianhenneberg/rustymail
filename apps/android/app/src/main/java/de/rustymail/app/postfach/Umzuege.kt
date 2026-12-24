@@ -11,6 +11,7 @@ import de.rustymail.app.ui.Texts
 import de.rustymail.app.ui.wannLesbar
 import de.rustymail.core.CoreException
 import de.rustymail.core.CoreInterface
+import de.rustymail.core.RefusedMoves
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -79,6 +80,17 @@ class Umzuege(
     }
 
     fun quittungGezeigt() = zustandFluss.update { it.copy(quittung = null) }
+
+    /** „Erneut versuchen“ in der Leiste. */
+    fun retryMove(refused: RefusedMoves) {
+        refusedShown()
+        bereich.launch {
+            versuchen { quelle.kern().retryMove(refused) }
+            versuchen { neuLesen() }
+        }
+    }
+
+    fun refusedShown() = zustandFluss.update { it.copy(refused = null) }
 
     /** Entwürfe aus der Liste verwerfen. Der Schlüssel der Zeile öffnet erst den Entwurf. */
     fun entwuerfeVerwerfen(schluessel: List<String>) {

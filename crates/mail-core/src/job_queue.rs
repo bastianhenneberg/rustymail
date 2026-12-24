@@ -3,9 +3,10 @@
 //! What was moved or deleted here is gone from the list at once, while the
 //! server may not know it yet. Two rules keep it gone (#2005):
 //!
-//! - **No network is no refusal.** Only an answer from the server counts as a
+//! - **No network is no refusal.** Only a "no" from the server counts as a
 //!   failed attempt. Every folder's sync works off the queue first, so a phone
-//!   without network would otherwise use up all attempts within seconds.
+//!   without network would otherwise use up all attempts within seconds. The
+//!   same goes for "not now", for a day ([`PATIENCE_MS`]).
 //! - **A sync does not bring back what is on its way** ([`OnTheWay`]).
 //!
 //! If the server refuses a move for good, the message comes back, and the
@@ -17,18 +18,67 @@ use mail_proto::AccountBackend;
 use mail_store::{Job, Store};
 use mail_sync::PendingOperation;
 
-use crate::core::{Core, folder_with_role, parse, split_id};
-use crate::drag::store_error;
+use crate::core::{Core, folder_with_role, now_ms, parse, split_id};
+use crate::drag::{job_text, store_error};
 use crate::error::{CoreError, Result};
-use crate::event::Event;
+use crate::event::{Event, RefusedMoves};
+
+/// How long a server that is there may fail to get one job through ("try
+/// again later", or the connection dies on it) before that counts as a no.
+/// Without an end the message would be hidden here and stay at the server.
+const PATIENCE_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// A move the server will not carry out, and why.
 struct RefusedMove {
     job_id: i64,
+    local_id: String,
     /// Where the message is and stays.
     folder_id: String,
     to_folder_id: String,
     reason: String,
+    /// The id still means this message, so it can be tried once more.
+    repeatable: bool,
+}
+
+#[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
+impl Core {
+    /// Tries the moves from an `Event::MoveRefused` once more, as if the
+    /// person had moved or deleted the messages again.
+    ///
+    /// An error means that nothing was moved, e.g. because the folder was
+    /// rebuilt at the server and the ids now mean other messages.
+    pub async fn retry_move(&self, refused: RefusedMoves) -> Result<()> {
+        let (account_id, _) = parse(&refused.from_folder_id)?;
+        {
+            let store = self.store()?;
+            let epoch = store
+                .uidvalidity(&refused.from_folder_id)
+                .map_err(store_error)?;
+            if epoch != refused.uidvalidity {
+                return Err(other_epoch());
+            }
+            // Rolls back when dropped, so on every `?` below.
+            let transaction = store
+                .connection()
+                .unchecked_transaction()
+                .map_err(store_error)?;
+            for local_id in refused.local_ids {
+                let action = PendingOperation::Move {
+                    local_id: local_id.clone(),
+                    to_folder_id: refused.to_folder_id.clone(),
+                };
+                store
+                    .create_job(&account_id, "verschieben", &job_text(&action)?)
+                    .map_err(store_error)?;
+                store.forget_message(&local_id).map_err(store_error)?;
+            }
+            transaction.commit().map_err(store_error)?;
+        }
+        if let Err(error) = self.process_queue(account_id).await {
+            tracing::debug!(%error, "queue not empty yet");
+        }
+        Ok(())
+    }
 }
 
 impl Core {
@@ -44,11 +94,13 @@ impl Core {
             .store()?
             .jobs(account_id, u32::MAX)
             .map_err(store_error)?;
-        if jobs.is_empty() {
+        let dead = self.dead_moves(account_id)?;
+        if jobs.is_empty() && dead.is_empty() {
             return Ok(0);
         }
 
         let backend = self.backend(account_id)?;
+        self.report_dead_moves(backend.as_ref(), dead).await?;
         let mut done = 0;
         let mut refused = Vec::new();
         for job in jobs {
@@ -61,6 +113,12 @@ impl Core {
                     break;
                 }
                 result = self.run_job(backend.as_ref(), &job).await;
+                if let Err(error @ CoreError::Unreachable { .. }) = &result
+                    && now_ms() - job.created_at < PATIENCE_MS
+                {
+                    self.keep_waiting(&job, error)?;
+                    continue;
+                }
             }
             match result {
                 Ok(()) => {
@@ -80,7 +138,7 @@ impl Core {
                     let for_good = job.attempts + 1 >= mail_store::MAX_ATTEMPTS
                         || matches!(error, CoreError::NotFound { .. });
                     if for_good {
-                        refused.extend(refused_move(&job, error.to_string()));
+                        refused.extend(refused_move(&job, &error));
                     }
                 }
             }
@@ -110,7 +168,7 @@ impl Core {
             .map_err(store_error)?;
         let refused = jobs
             .iter()
-            .filter_map(|job| refused_move(job, other_epoch().to_string()))
+            .filter_map(|job| refused_move(job, &other_epoch()))
             .filter(|refused| refused.folder_id == folder_id)
             .collect();
         self.give_up(backend, refused).await
@@ -141,36 +199,113 @@ impl Core {
         }
 
         let folders = backend.folders().await.unwrap_or_default();
-        let trash = folder_with_role(&folders, "trash");
-        let mut told: Vec<(&str, &str)> = Vec::new();
-        for one in &refused {
-            let way = (one.folder_id.as_str(), one.to_folder_id.as_str());
-            if told.contains(&way) {
+        for group in by_way(refused) {
+            let first = &group[0];
+            let count = group.len() as u64;
+            let (from, to) = names(&folders, first)?;
+            let text = match &to {
+                None => mail_texts::delete_refused(count, from, &first.reason),
+                Some(to) => mail_texts::move_refused(count, to, from, &first.reason),
+            };
+            if !first.repeatable {
+                self.listener.on_event(Event::Failure { text });
                 continue;
             }
-            told.push(way);
-            let count = refused
-                .iter()
-                .filter(|other| (other.folder_id.as_str(), other.to_folder_id.as_str()) == way)
-                .count() as u64;
-            // With JMAP the path is an id nobody can read.
-            let name = |path: &str| {
-                folders
-                    .iter()
-                    .find(|folder| folder.path == path)
-                    .map_or_else(|| path.to_owned(), |folder| folder.name.clone())
-            };
-            let (_, from) = parse(&one.folder_id)?;
-            let (_, to) = parse(&one.to_folder_id)?;
-            let text = if trash.as_ref() == Some(&to) {
-                mail_texts::delete_refused(count, name(&from), &one.reason)
-            } else {
-                mail_texts::move_refused(count, name(&to), name(&from), &one.reason)
+            let uidvalidity = self
+                .store()?
+                .uidvalidity(&first.folder_id)
+                .map_err(store_error)?;
+            self.listener.on_event(Event::MoveRefused {
+                text,
+                refused: RefusedMoves {
+                    from_folder_id: first.folder_id.clone(),
+                    to_folder_id: first.to_folder_id.clone(),
+                    uidvalidity,
+                    local_ids: group.into_iter().map(|one| one.local_id).collect(),
+                },
+            });
+        }
+        Ok(())
+    }
+
+    /// Moves that an earlier version gave up without a word. They must not
+    /// run any more: the job does not say which epoch of the folder its id is
+    /// from, and by now the person may want to keep the message.
+    fn dead_moves(&self, account_id: &str) -> Result<Vec<RefusedMove>> {
+        let dead = self.store()?.stuck_jobs(account_id).map_err(store_error)?;
+        Ok(dead
+            .iter()
+            .filter_map(|job| refused_move(job, &other_epoch()))
+            .collect())
+    }
+
+    /// Says once what became of [`Core::dead_moves`], and removes them.
+    async fn report_dead_moves(
+        &self,
+        backend: &dyn AccountBackend,
+        dead: Vec<RefusedMove>,
+    ) -> Result<()> {
+        if dead.is_empty() {
+            return Ok(());
+        }
+        // Without the names it can wait for the next time.
+        let Ok(folders) = backend.folders().await else {
+            return Ok(());
+        };
+        let mut back = Vec::new();
+        {
+            let store = self.store()?;
+            for one in dead {
+                store.job_done(one.job_id).map_err(store_error)?;
+                // Deleted again in the meantime: nothing to say.
+                if store.is_here(&one.local_id).map_err(store_error)? {
+                    back.push(one);
+                }
+            }
+        }
+        for group in by_way(back) {
+            let count = group.len() as u64;
+            let (from, to) = names(&folders, &group[0])?;
+            let text = match to {
+                None => mail_texts::delete_never_arrived(count, from),
+                Some(to) => mail_texts::move_never_arrived(count, to, from),
             };
             self.listener.on_event(Event::Failure { text });
         }
         Ok(())
     }
+}
+
+/// One group per source and target, in the order they came.
+fn by_way(moves: Vec<RefusedMove>) -> Vec<Vec<RefusedMove>> {
+    let mut groups: Vec<Vec<RefusedMove>> = Vec::new();
+    for one in moves {
+        let same_way = groups.iter_mut().find(|group| {
+            group[0].folder_id == one.folder_id
+                && group[0].to_folder_id == one.to_folder_id
+                && group[0].repeatable == one.repeatable
+        });
+        match same_way {
+            Some(group) => group.push(one),
+            None => groups.push(vec![one]),
+        }
+    }
+    groups
+}
+
+/// The names of source and target; no target means: into the trash. With
+/// JMAP the path is an id nobody can read.
+fn names(folders: &[mail_proto::Folder], one: &RefusedMove) -> Result<(String, Option<String>)> {
+    let name = |path: String| {
+        folders
+            .iter()
+            .find(|folder| folder.path == path)
+            .map_or_else(|| path.clone(), |folder| folder.name.clone())
+    };
+    let (_, from) = parse(&one.folder_id)?;
+    let (_, to) = parse(&one.to_folder_id)?;
+    let deleted = folder_with_role(folders, "trash").as_ref() == Some(&to);
+    Ok((name(from), (!deleted).then(|| name(to))))
 }
 
 /// The id belongs to a folder that no longer exists like that.
@@ -180,14 +315,16 @@ pub(crate) fn other_epoch() -> CoreError {
     }
 }
 
-fn refused_move(job: &Job, reason: String) -> Option<RefusedMove> {
+fn refused_move(job: &Job, error: &CoreError) -> Option<RefusedMove> {
     let (local_id, to_folder_id) = as_move(job)?;
     let (folder_id, _) = split_id(&local_id).ok()?;
     Some(RefusedMove {
         job_id: job.id,
+        local_id,
         folder_id,
         to_folder_id,
-        reason,
+        reason: error.to_string(),
+        repeatable: !matches!(error, CoreError::NotFound { .. }),
     })
 }
 

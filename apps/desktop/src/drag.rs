@@ -21,7 +21,7 @@ use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use mail_core::{FolderInfo, FolderRole, MoveReceipt, ThreadSummary};
+use mail_core::{FolderInfo, FolderRole, MoveReceipt, RefusedMoves, ThreadSummary};
 
 use crate::context_menu::Target;
 use crate::timeline::{month_name, weekday_short};
@@ -209,6 +209,9 @@ pub(crate) struct Drag {
     /// Steps the core has not answered yet: number, folder, conversations.
     /// The store may still have them, the list does not show them again.
     leaving: Vec<(u64, String, Vec<String>)>,
+    /// Moves and deletes the server refused, each with its sentence. Stays
+    /// until the person tries again or closes it.
+    refused: Vec<(String, RefusedMoves)>,
     last_state: u64,
     _hide: Option<Task<()>>,
     /// The month the calendar for "Datum wählen…" shows (its first day),
@@ -832,6 +835,100 @@ impl Mailbox {
                 )
                 .into_any_element(),
         )
+    }
+
+    /// The server refused a move or a delete; the messages are back.
+    pub(crate) fn move_refused(
+        &mut self,
+        text: String,
+        refused: RefusedMoves,
+        cx: &mut Context<Self>,
+    ) {
+        self.filing.refused.push((text, refused));
+        cx.notify();
+    }
+
+    fn retry_refused(&mut self, position: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(core) = self.core.clone() else {
+            return;
+        };
+        if position >= self.filing.refused.len() {
+            return;
+        }
+        let (_, refused) = self.filing.refused.remove(position);
+        cx.notify();
+        self.in_core(
+            window,
+            cx,
+            async move {
+                core.retry_move(refused)
+                    .await
+                    .map_err(|error| error.to_string())
+            },
+            |this, result, window, cx| {
+                if let Err(reason) = result {
+                    tracing::warn!(%reason, "retry of a refused move failed");
+                    this.hint = Some(reason);
+                }
+                this.reload_list(window, cx);
+                this.refresh_folders(window, cx);
+            },
+        );
+    }
+
+    /// Below the list, one per refusal: the sentence and "Erneut versuchen".
+    pub(crate) fn refused_bars(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let theme = cx.theme().clone();
+        self.filing
+            .refused
+            .iter()
+            .enumerate()
+            .map(|(position, (text, _))| {
+                v_flex()
+                    .id(("move-refused", position))
+                    .flex_shrink_0()
+                    .mx_3()
+                    .my_2()
+                    .px_3()
+                    .py_2()
+                    .gap_1()
+                    .rounded_md()
+                    .bg(theme.foreground)
+                    .text_color(theme.background)
+                    .text_sm()
+                    // The reason is the point: it wraps, nothing is cut off.
+                    .child(div().w_full().child(text.clone()))
+                    .child(
+                        h_flex()
+                            .justify_end()
+                            .gap_2()
+                            .child(
+                                Button::new(("move-refused-retry", position))
+                                    .ghost()
+                                    .xsmall()
+                                    .label(mail_texts::retry())
+                                    .text_color(theme.background)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.retry_refused(position, window, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new(("move-refused-close", position))
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(Symbol::X)
+                                    .text_color(theme.background)
+                                    .on_click(cx.listener(move |this, _, _window, cx| {
+                                        if position < this.filing.refused.len() {
+                                            this.filing.refused.remove(position);
+                                        }
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .into_any_element()
+            })
+            .collect()
     }
 
     /// The button with the snooze menu. The times are computed on opening,

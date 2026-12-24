@@ -80,6 +80,7 @@ import de.rustymail.core.FolderRole
 import de.rustymail.core.ListFilter
 import de.rustymail.core.MessageInfo
 import de.rustymail.core.Provider
+import de.rustymail.core.RefusedMoves
 import de.rustymail.core.SearchHit
 import de.rustymail.core.SignatureKind
 import de.rustymail.core.SortOrder
@@ -287,6 +288,10 @@ private fun Postfach(
                 override fun rueckgaengig(quittung: Quittung) = postfach.umzug.rueckgaengig(quittung)
 
                 override fun quittungGezeigt() = postfach.umzug.quittungGezeigt()
+
+                override fun retryMove(refused: RefusedMoves) = postfach.umzug.retryMove(refused)
+
+                override fun refusedShown() = postfach.umzug.refusedShown()
 
                 override fun setSeen(
                     threadIds: List<String>,
