@@ -510,6 +510,12 @@ fn mailbox_keys() -> Vec<KeyBinding> {
         KeyBinding::new(ctrl!("f"), OpenSearch, Some("Mailbox")),
         KeyBinding::new("/", OpenSearch, Some("Mailbox && !Input && !ComposeField")),
         KeyBinding::new("escape", Escape, Some("Mailbox && !Input && !ComposeField")),
+        // The older shortcut for copying; gpui-base binds Ctrl+C only.
+        KeyBinding::new(
+            "ctrl-insert",
+            gpui_kit::base::input::Copy,
+            Some("Mailbox && !Input && !ComposeField"),
+        ),
         // In an input field Ctrl+Z undoes the text, otherwise the latest
         // move.
         KeyBinding::new(ctrl!("z"), Undo, Some("Mailbox && !Input && !ComposeField")),
@@ -1283,6 +1289,8 @@ struct Mailbox {
     selection_original: Option<String>,
     /// A mouse press in an original view, as long as it lasts.
     drag: Option<text_selection::Drag>,
+    /// What else belongs to selecting in the conversation.
+    selecting: text_selection::Selecting,
     /// The target of the link under the mouse pointer, shown at the bottom.
     pointer_target: Option<String>,
     /// HTML mails in the original view (Blitz, as the sender meant them).
@@ -1446,6 +1454,7 @@ impl Mailbox {
             remote_content_permissions: Default::default(),
             link_question: None,
             selection_original: None,
+            selecting: Default::default(),
             drag: None,
             pointer_target: None,
             original_view: true,
@@ -2653,6 +2662,7 @@ impl Mailbox {
         self.clear_image_state();
         self.link_question = None;
         self.selection_original = None;
+        self.selecting = Default::default();
         self.drag = None;
         self.pointer_target = None;
         self.thread_loading = true;
@@ -5009,24 +5019,34 @@ impl Mailbox {
                         MouseButton::Left,
                         cx.listener(|this, event: &MouseDownEvent, window, cx| {
                             this.scroll_target = None;
+                            this.selecting.pressed = true;
                             if !this.in_an_original(event.position) {
                                 this.clear_original_selection(None, window, cx);
                             }
                         }),
+                    )
+                    // Released inside or outside: a drag may end anywhere.
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| this.offer_plain_selection(window, cx)),
+                    )
+                    .on_mouse_up_out(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| this.offer_plain_selection(window, cx)),
                     )
                     .children(content)
                     .context_menu(move |menu, window, cx| {
                         let in_original = this
                             .upgrade()
                             .is_some_and(|this| this.read(cx).selection_original.is_some());
-                        let flagged =
-                            in_original || gpui_kit::base::TextSelection::has_selection(window, cx);
+                        let plain = gpui_kit::base::TextSelection::selected_text(window, cx);
+                        let flagged = in_original || !plain.trim().is_empty();
                         let this = this.clone();
                         menu.item(
                             PopupMenuItem::new(mail_texts::copy())
                                 .disabled(!flagged)
-                                .on_click(move |_, window, cx| {
-                                    this.update(cx, |this, cx| this.copy(window, cx)).ok();
+                                .on_click(move |_, _, cx| {
+                                    this.update(cx, |this, cx| this.copy(&plain, cx)).ok();
                                 }),
                         )
                     }),
