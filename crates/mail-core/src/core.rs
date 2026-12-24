@@ -1249,9 +1249,10 @@ impl Core {
 
     /// Fetches the newest headers of a folder and writes them.
     ///
-    /// Still without CONDSTORE and without a queue — that is task #9864.
-    /// What is already right here: it is fetched once, assigned once,
-    /// written once, and the UI learns about it through an event.
+    /// Only what changed since the last time, where the server can tell
+    /// (`AccountBackend::changes`); otherwise the newest page. It is fetched
+    /// once, assigned once, written once, and the UI learns about it through
+    /// an event.
     pub async fn sync(&self, folder_id: String) -> Result<()> {
         let (account_id, path) = parse(&folder_id)?;
         let lock = self.sync_lock(&folder_id)?;

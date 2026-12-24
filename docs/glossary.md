@@ -140,6 +140,7 @@ Persisted names stay byte for byte, otherwise existing devices lose their data:
 | Seite | Page | |
 | Marke (Seiten-/Abfragemarke) | cursor | `weiter_ab` → `next_cursor` |
 | Stand (Ordner beim Server) | SyncState | UIDVALIDITY/UIDNEXT/MODSEQ/JMAP state |
+| Änderungsprotokoll (Server) | change log (`ChangeLog`, `LoggedChanges`) | IMAP CONDSTORE/QRESYNC (RFC 7162): what the server says changed since a MODSEQ |
 | Zustand | state | JMAP `state` |
 | Ordnerstand (gespeichert) | FolderSyncState | |
 | Ordnerzustand (mail-sync) | FolderState | |

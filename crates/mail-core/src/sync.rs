@@ -250,21 +250,31 @@ pub fn apply_page(
     now_ms: i64,
 ) -> Result<Synced, StoreError> {
     let delivered = headers.len();
-    let mut removed = 0;
-    if complete {
-        let on_server: HashSet<&str> = headers.iter().map(|header| header.id.as_str()).collect();
-        let missing: Vec<String> = store
-            .server_ids(folder_id)?
-            .into_iter()
-            .filter(|id| !on_server.contains(id.as_str()))
-            .collect();
-        removed = store.remove_messages(folder_id, &missing)?;
-    }
+    let on_page: HashSet<&str> = headers.iter().map(|header| header.id.as_str()).collect();
+    let not_on_page: Vec<String> = store
+        .server_ids(folder_id)?
+        .into_iter()
+        .filter(|id| !on_page.contains(id.as_str()))
+        .collect();
+    // Nobody has asked about these older ones since the previous state. With
+    // the new HIGHESTMODSEQ the server would from then on only name what
+    // changes after it, and their flags would stay wrong for good. Without
+    // it the next sync compares all of them once.
+    let older_unchecked = !complete && !not_on_page.is_empty();
+    let removed = if complete {
+        store.remove_messages(folder_id, &not_on_page)?
+    } else {
+        0
+    };
 
     let filed = file(store, account_id, folder_id, headers, now_ms)?;
 
     if let Some(state) = state {
-        store.save_folder_sync_state(folder_id, &as_folder_sync_state(state), now_ms)?;
+        let mut state = as_folder_sync_state(state);
+        if older_unchecked {
+            state.highestmodseq = None;
+        }
+        store.save_folder_sync_state(folder_id, &state, now_ms)?;
         store.save_complete(folder_id, complete)?;
     }
 
@@ -630,6 +640,34 @@ mod tests {
             !state_supports_changes(&state),
             "the old sync state survives: {state:?}"
         );
+    }
+
+    /// After a long absence only the newest page is read. The flags of the
+    /// older ones on the device were not asked for, so the next sync has to
+    /// compare all of them: no HIGHESTMODSEQ to start from (#11673).
+    #[test]
+    fn a_page_that_leaves_older_mail_out_saves_no_modseq() {
+        let state = |uidnext| SyncState {
+            highestmodseq: Some(50),
+            ..imap_sync_state(uidnext, 4)
+        };
+        let saved = |store: &Store| {
+            let state = store.folder_sync_state(FOLDER).expect("read");
+            state.expect("folder").highestmodseq
+        };
+        let page = |store: &mut Store, ids: &[&str], state: SyncState| {
+            let headers = ids.iter().map(|id| header(id, vec![])).collect();
+            apply_page(store, "k1", FOLDER, headers, false, Some(&state), NOW).expect("page");
+        };
+
+        // On the device: 1, 2, 3.
+        let mut store = read_in();
+        page(&mut store, &["9", "8"], state(10));
+        assert_eq!(saved(&store), None);
+
+        // Everything that is here was on the page.
+        page(&mut store, &["9", "8", "3", "2", "1"], state(10));
+        assert_eq!(saved(&store), Some(50));
     }
 
     #[test]
