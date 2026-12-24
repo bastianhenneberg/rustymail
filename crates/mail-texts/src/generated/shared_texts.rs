@@ -2545,6 +2545,66 @@ pub fn switch_target_warning_in(language: Language) -> &'static str {
     }
 }
 
+/// {account} jetzt abgleichen
+///
+/// What a screen reader says for the button at an account.
+pub fn sync_account_now(account: impl std::fmt::Display) -> String {
+    sync_account_now_in(crate::language(), account)
+}
+
+/// [`sync_account_now`] in a given language.
+pub fn sync_account_now_in(language: Language, account: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("{account} jetzt abgleichen", account = account),
+        Language::English => format!("Sync {account} now", account = account),
+    }
+}
+
+/// Abgleich fehlgeschlagen
+///
+/// Under the account in the sidebar; the reason is in the tooltip.
+pub fn sync_failed() -> &'static str {
+    sync_failed_in(crate::language())
+}
+
+/// [`sync_failed`] in a given language.
+pub fn sync_failed_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Abgleich fehlgeschlagen",
+        Language::English => "Sync failed",
+    }
+}
+
+/// Jetzt abgleichen
+///
+/// Tooltip of the button at an account in the sidebar.
+pub fn sync_now() -> &'static str {
+    sync_now_in(crate::language())
+}
+
+/// [`sync_now`] in a given language.
+pub fn sync_now_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Jetzt abgleichen",
+        Language::English => "Sync now",
+    }
+}
+
+/// Wird abgeglichen …
+///
+/// While an account syncs: at its button, on iOS also under the title of the mail list.
+pub fn syncing() -> &'static str {
+    syncing_in(crate::language())
+}
+
+/// [`syncing`] in a given language.
+pub fn syncing_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Wird abgeglichen …",
+        Language::English => "Syncing …",
+    }
+}
+
 /// Bilder übernehmen ({count})
 pub fn take_over_images(count: u64) -> String {
     take_over_images_in(crate::language(), count)

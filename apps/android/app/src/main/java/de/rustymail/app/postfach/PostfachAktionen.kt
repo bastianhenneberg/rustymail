@@ -27,6 +27,9 @@ interface PostfachAktionen :
 
     fun aktualisieren()
 
+    /** "Jetzt abgleichen" at an account in the drawer. */
+    fun syncAccount(accountId: String)
+
     fun mehr()
 
     fun oeffnen(zeile: ThreadSummary)

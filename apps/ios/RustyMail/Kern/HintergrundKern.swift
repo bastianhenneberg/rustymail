@@ -94,6 +94,10 @@ final class HintergrundKern: KernDienst {
         try await kern.sync(folderId: ordnerId)
     }
 
+    @concurrent func syncAccount(kontoId: String) async throws {
+        try await kern.syncAccount(accountId: kontoId)
+    }
+
     @concurrent func aeltereNachholen(ordnerId: String) async throws -> BackfillResult {
         try await kern.backfillOlder(folderId: ordnerId)
     }

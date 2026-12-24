@@ -41,6 +41,36 @@ struct PostfachModellTests {
         #expect(await attrappe.aufrufe.filter { $0.contains("bgleichen") }.suffix(2) == ["entwuerfeAbgleichen", "abgleichen:k/Drafts"])
     }
 
+    /// "Jetzt abgleichen" at the account (#11907): new mail is in the open list.
+    @Test func anAccountSyncBringsNewMailAndRunsOnce() async {
+        let modell = await eingerichtet()
+        await attrappe.aendern {
+            $0.beimServer["k/INBOX"] = [zeile("3")]
+            $0.syncHolds = true
+        }
+        let first = Task { await modell.syncAccount("k") }
+        while await !attrappe.holdsSync { await Task.yield() }
+        #expect(modell.syncingAccounts == ["k"])
+        await modell.syncAccount("k")
+        await attrappe.releaseSync()
+        await first.value
+        #expect(modell.syncingAccounts.isEmpty)
+        #expect(await attrappe.aufrufe.filter { $0 == "syncAccount:k" }.count == 1)
+        #expect(modell.zeilen.map(\.threadId).contains("3"))
+        #expect(modell.syncFailures.isEmpty)
+    }
+
+    @Test func aFailedAccountSyncStaysAtTheAccountUntilOneWorks() async {
+        let modell = await eingerichtet()
+        await attrappe.aendern { $0.fehler["syncAccount:k"] = .Unreachable(reason: "offline") }
+        await modell.syncAccount("k")
+        #expect(modell.syncFailures["k"]?.contains("offline") == true)
+        #expect(modell.syncingAccounts.isEmpty)
+        #expect(modell.meldung == nil)
+        await modell.verarbeiten(.syncFinished(accountId: "k", folderId: "k/INBOX", newOnes: 0, changed: false))
+        #expect(modell.syncFailures.isEmpty)
+    }
+
     @Test func mehrHaengtOhneDoppelteAn() async {
         await attrappe.aendern {
             $0.weitereMarke = "m"

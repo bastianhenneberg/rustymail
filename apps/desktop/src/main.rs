@@ -55,6 +55,7 @@ macro_rules! shortcut {
 
 mod account_password;
 mod account_setup;
+mod account_sync;
 mod assistant;
 mod assistant_panel;
 mod assistant_settings;
@@ -138,7 +139,7 @@ const SEARCH_HITS: u32 = 100;
 /// on its own.
 const REBUILD_STACK: u32 = 200;
 
-actions!(rustymail, [OpenSearch, Undo]);
+actions!(rustymail, [OpenSearch, Undo, SyncAccount]);
 
 /// Size of the sender avatar in the reading pane.
 const AVATAR: f32 = 36.0;
@@ -183,6 +184,7 @@ gpui_kit::assets::icon_assets!(
         ChevronLeft,
         ChevronRight,
         Lightbulb,
+        RefreshCw,
         Sparkles
     ]
 );
@@ -510,6 +512,10 @@ fn choose_font_with_bold_face(cx: &mut App) {
 fn mailbox_keys() -> Vec<KeyBinding> {
     vec![
         KeyBinding::new(ctrl!("f"), OpenSearch, Some("Mailbox")),
+        // Sync the account of the open folder (#11907). Neither key means
+        // anything in an input field or the editor, so they work there too.
+        KeyBinding::new("f5", SyncAccount, Some("Mailbox")),
+        KeyBinding::new(ctrl!("r"), SyncAccount, Some("Mailbox")),
         KeyBinding::new("/", OpenSearch, Some("Mailbox && !Input && !ComposeField")),
         KeyBinding::new("escape", Escape, Some("Mailbox && !Input && !ComposeField")),
         // The older shortcut for copying; gpui-base binds Ctrl+C only.
@@ -1236,6 +1242,9 @@ struct Mailbox {
     /// `other_accounts`.
     folder: Vec<FolderInfo>,
     other_accounts: sidebar_collapse::OtherAccounts,
+    /// Which accounts are syncing at the press of a button, and which failed
+    /// (`account_sync.rs`).
+    account_syncs: account_sync::AccountSyncs,
     /// Which accounts in the sidebar are open (`sidebar_collapse.rs`).
     sidebar_collapse: sidebar_collapse::CollapseState,
     selected_folder: Option<String>,
@@ -1431,6 +1440,7 @@ impl Mailbox {
             selected_account: None,
             folder: Vec::new(),
             other_accounts: Default::default(),
+            account_syncs: Default::default(),
             sidebar_collapse: sidebar_collapse::CollapseState::read_from(
                 &sidebar_collapse::CollapseState::file(&data_dir()),
             ),
@@ -2071,6 +2081,9 @@ impl Mailbox {
                     self.list_options.paging.reachable_again();
                     cx.notify();
                 }
+                if self.account_syncs.synced(&account_id) {
+                    cx.notify();
+                }
                 if !changed {
                     continue;
                 }
@@ -2314,6 +2327,7 @@ impl Mailbox {
                         this.hint = Some(mail_texts::internal_error(error));
                         this.loading = false;
                         this.thread_loading = false;
+                        this.account_syncs.aborted();
                         if let Some(compose_form) = this.compose.as_mut() {
                             compose_form.running = false;
                             compose_form.draft.hangs_on = false;
@@ -3969,6 +3983,11 @@ impl Render for Mailbox {
                 }),
             )
             .on_action(cx.listener(|this, _: &Undo, window, cx| this.undo(window, cx)))
+            .on_action(cx.listener(|this, _: &SyncAccount, window, cx| {
+                if let Some(account_id) = this.selected_account.clone() {
+                    this.sync_account(account_id, window, cx);
+                }
+            }))
             .on_action(
                 cx.listener(|this, _: &multi_select::DeleteThreads, window, cx| {
                     this.delete_threads(window, cx)
@@ -4035,6 +4054,7 @@ impl Mailbox {
                 self.account_unread(&account.id)
             };
             let collapse_button = self.collapse_button(index, account, cx);
+            let sync_button = self.sync_button(index, account, cx);
             let theme = cx.theme();
 
             let header = h_flex()
@@ -4084,6 +4104,7 @@ impl Mailbox {
                             .text_color(theme.warning),
                     )
                 })
+                .child(sync_button)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if this.settings.is_some() {
                         this.open_settings(Some(id.clone()), window, cx);
@@ -4092,7 +4113,10 @@ impl Mailbox {
                     this.choose_account(id.clone(), window, cx)
                 }));
 
-            let mut group = v_flex().gap_px().child(header);
+            let mut group = v_flex()
+                .gap_px()
+                .child(header)
+                .children(self.sync_failure(index, account, cx));
             if log_in {
                 // The account stands still until someone does something —
                 // that belongs where one looks, not only in the settings.
@@ -7108,7 +7132,7 @@ mod tests {
     /// (`secondary-f`, 18.12.2026).
     #[test]
     fn every_key_can_be_bound() {
-        assert_eq!(mailbox_keys().len(), 7);
+        assert_eq!(mailbox_keys().len(), 9);
         assert!(editor::keys().len() >= 45);
         assert_eq!(
             ctrl!("f"),

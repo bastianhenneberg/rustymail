@@ -369,6 +369,8 @@
     <string name="summary">Zusammenfassung</string>
     <string name="summary_not_possible">Zusammenfassung nicht möglich</string>
     <string name="summary_suggestion_origin">Zusammenfassung · Vorschlag %1$s</string>
+    <string name="sync_account_now">%1$s jetzt abgleichen</string>
+    <string name="syncing">Wird abgeglichen …</string>
     <string name="take_over_images">Bilder übernehmen (%1$d)</string>
     <string name="text">Text</string>
     <string name="text_after">Neu</string>

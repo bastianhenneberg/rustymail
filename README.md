@@ -713,6 +713,15 @@ außer Benachrichtigungen sind an und erlaubt, siehe unten). Die
 Oberfläche liest die Liste nur neu, wenn `AbgleichFertig` eine Änderung
 meldet (`geaendert`), und hält dabei Auswahl und Bildlauf.
 
+**Jetzt abgleichen** (#11907). Wer nicht warten will, drückt den Knopf am Konto
+(Desktop: Seitenleiste, dazu F5 und Strg+R für das Konto des offenen Ordners;
+Android und iOS: Ordnerliste). `Core::sync_account`
+(`crates/mail-core/src/account_sync.rs`) schickt erst die eigenen Aufträge, dann
+liest es den Eingang und alle Ordner, die auch der Beobachter frisch hält; nie
+geöffnete Ordner bekommen nur ihre Zahl. Ein Druck kostet einen scheiternden
+Auftrag höchstens einen seiner Versuche. Ist der Server weg, bricht es sofort
+ab, und der Grund steht am Konto, bis ein Abgleich wieder gelingt.
+
 **Benachrichtigungen** (#11431). Der Kern meldet `Ereignis::NeuePost` nur für
 wirklich neue, ungelesene Post im Eingang (`crates/mail-core/src/neue_post.rs`):
 nicht beim ersten Abgleich eines Ordners nach dem Start (Altbestand, neues

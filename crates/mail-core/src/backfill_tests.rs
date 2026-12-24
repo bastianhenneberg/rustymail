@@ -50,6 +50,15 @@ pub(crate) struct FolderServer {
     /// The server does not know mail 7; every tenth has an attachment.
     structures: Mutex<Vec<usize>>,
     structures_fail: Mutex<bool>,
+    /// The folder list; every folder holds the same `mails`.
+    pub(crate) listed: Mutex<Vec<mail_proto::Folder>>,
+    /// What was asked, in order: "read <path>" and "flag <id>".
+    pub(crate) log: Mutex<Vec<String>>,
+    /// A folder the server refuses to read.
+    pub(crate) broken: Mutex<Option<&'static str>>,
+    pub(crate) flags_fail: Mutex<bool>,
+    /// Happens once, while the next folder is being read.
+    pub(crate) meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl FolderServer {
@@ -57,6 +66,20 @@ impl FolderServer {
         match *self.offline.lock().unwrap() {
             true => Err(mail_proto::ProtocolError::Unreachable("Test".into())),
             false => Ok(()),
+        }
+    }
+
+    fn read(&self, path: &str) -> mail_proto::Result<()> {
+        self.log.lock().unwrap().push(format!("read {path}"));
+        let meanwhile = self.meanwhile.lock().unwrap().take();
+        if let Some(meanwhile) = meanwhile {
+            meanwhile();
+        }
+        match *self.broken.lock().unwrap() {
+            Some(broken) if broken == path => {
+                Err(mail_proto::ProtocolError::Unexpected("Test".into()))
+            }
+            _ => Ok(()),
         }
     }
 
@@ -97,14 +120,16 @@ fn uid(mail: &Headers) -> u32 {
 #[async_trait::async_trait]
 impl AccountBackend for FolderServer {
     async fn folders(&self) -> mail_proto::Result<Vec<mail_proto::Folder>> {
-        Ok(Vec::new())
+        self.reachable()?;
+        Ok(self.listed.lock().unwrap().clone())
     }
     async fn headers(
         &self,
-        _path: &str,
+        path: &str,
         _marker: Option<&str>,
         count: u32,
     ) -> mail_proto::Result<Page> {
+        self.read(path)?;
         let all = self.descending();
         let state = self.state();
         Ok(Page {
@@ -116,11 +141,12 @@ impl AccountBackend for FolderServer {
     }
     async fn changes(
         &self,
-        _path: &str,
+        path: &str,
         state: &SyncState,
         known: &[String],
     ) -> mail_proto::Result<Option<Changes>> {
         self.reachable()?;
+        self.read(path)?;
         let now = self.state();
         let since = match &state.state {
             Some(state) => state.parse().unwrap(),
@@ -194,6 +220,10 @@ impl AccountBackend for FolderServer {
         remove: &[Flag],
     ) -> mail_proto::Result<()> {
         self.reachable()?;
+        self.log.lock().unwrap().push(format!("flag {id}"));
+        if *self.flags_fail.lock().unwrap() {
+            return Err(mail_proto::ProtocolError::Unexpected("Test".into()));
+        }
         for mail in self.mails.lock().unwrap().iter_mut() {
             if mail.id == id {
                 mail.flags.retain(|flag| !remove.contains(flag));
@@ -302,6 +332,11 @@ impl Setup {
             fetched: Mutex::new(0),
             structures: Mutex::default(),
             structures_fail: Mutex::default(),
+            listed: Mutex::default(),
+            log: Mutex::default(),
+            broken: Mutex::default(),
+            flags_fail: Mutex::default(),
+            meanwhile: Mutex::default(),
         };
         adjust(&mut server);
         let server = Arc::new(server);

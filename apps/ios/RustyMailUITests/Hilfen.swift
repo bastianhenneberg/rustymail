@@ -5,6 +5,7 @@ struct Testkonto {
     let adresse: String
     let benutzer: String
     var imapPort = "3993"
+    var smtpPort = "3465"
 
     static let original = Testkonto(adresse: "original@localhost", benutzer: "original")
 }
@@ -55,7 +56,7 @@ extension XCTestCase {
         eintippen(app.textFields["imapPort"], konto.imapPort, app)
         if !app.textFields["smtpHost"].isHittable { formular.swipeUp() }
         eintippen(app.textFields["smtpHost"], "localhost", app)
-        eintippen(app.textFields["smtpPort"], "3465", app)
+        eintippen(app.textFields["smtpPort"], konto.smtpPort, app)
     }
 
     /// Wie `greenmailEintragen`, aber jedes Feld mit Zeilenschaltung: Die
@@ -71,7 +72,7 @@ extension XCTestCase {
             (app.textFields["imapHost"], "localhost"),
             (app.textFields["imapPort"], konto.imapPort),
             (app.textFields["smtpHost"], "localhost"),
-            (app.textFields["smtpPort"], "3465"),
+            (app.textFields["smtpPort"], konto.smtpPort),
         ]
         for (feld, wert) in felder {
             for _ in 0..<3 where !(feld.exists && feld.isHittable) {

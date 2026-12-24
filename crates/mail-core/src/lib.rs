@@ -16,6 +16,7 @@
 //! the logic" and "I find out after a 15-minute cloud build whether it is right".
 
 pub mod account;
+mod account_sync;
 mod answered;
 pub mod assistant;
 pub mod attachment;

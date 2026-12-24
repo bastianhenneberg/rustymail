@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
@@ -60,6 +61,7 @@ class PostfachScreenTest {
     private val gewaehlt = mutableListOf<String>()
     private val verschoben = mutableListOf<Pair<List<String>, String>>()
     private val marked = mutableListOf<String>()
+    private val syncPressed = mutableListOf<String>()
 
     private val aktionen =
         object : PostfachAktionen {
@@ -82,6 +84,10 @@ class PostfachScreenTest {
             }
 
             override fun aktualisieren() = Unit
+
+            override fun syncAccount(accountId: String) {
+                syncPressed += accountId
+            }
 
             override fun mehr() = Unit
 
@@ -572,5 +578,30 @@ class PostfachScreenTest {
         compose.setContent { PostfachScreen(zustand.copy(zeilen = zeilen), aktionen) }
         compose.onNode(hasText("Betreff fertig") and hasContentDescription("Beantwortet")).assertIsDisplayed()
         compose.onNode(hasText("Betreff offen") and hasContentDescription("Beantwortet")).assertDoesNotExist()
+    }
+
+    /** #11907: every account has its own button; it does not choose the account. */
+    @Test
+    fun the_drawer_syncs_one_account_at_a_press() {
+        val two = zustand.copy(konten = listOf(konto("k1"), konto("k2")), syncingAccounts = setOf("k1"))
+        compose.setContent { PostfachScreen(two, aktionen) }
+        // A turning icon never lets the clock rest.
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithContentDescription("Ordner").performClick()
+        compose.mainClock.advanceTimeBy(1_000)
+        compose.onNodeWithContentDescription("k1@localhost jetzt abgleichen").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("k2@localhost jetzt abgleichen").performClick()
+        compose.mainClock.advanceTimeBy(1_000)
+        assertEquals(listOf("k2"), syncPressed)
+        compose.onNodeWithContentDescription("k2@localhost jetzt abgleichen").assertIsDisplayed()
+    }
+
+    @Test
+    fun a_failed_sync_shows_its_reason_at_the_account() {
+        val reasons = mapOf("k1" to "Postfach nicht erreichbar: aus")
+        val failed = zustand.copy(konten = listOf(konto("k1")), syncFailures = reasons)
+        compose.setContent { PostfachScreen(failed, aktionen) }
+        compose.onNodeWithContentDescription("Ordner").performClick()
+        compose.onNodeWithText("Postfach nicht erreichbar: aus").assertIsDisplayed()
     }
 }

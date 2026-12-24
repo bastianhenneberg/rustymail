@@ -27,6 +27,8 @@ protocol KernDienst: Sendable {
     func ordner(kontoId: String) async throws -> [FolderInfo]
     func ungelesenZaehlen(kontoId: String) async throws -> [String: UInt32]
     func abgleichen(ordnerId: String) async throws
+    /// The whole account: queue first, then its folders.
+    func syncAccount(kontoId: String) async throws
     func aeltereNachholen(ordnerId: String) async throws -> BackfillResult
     func gesendetAbgleichen(kontoId: String) async throws -> Bool
     func vorladen(ordnerId: String, anzahl: UInt32) async throws -> UInt32

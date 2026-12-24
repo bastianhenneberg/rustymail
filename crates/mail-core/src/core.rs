@@ -1267,6 +1267,26 @@ impl Core {
     /// once, assigned once, written once, and the UI learns about it through
     /// an event.
     pub async fn sync(&self, folder_id: String) -> Result<()> {
+        self.sync_folder(folder_id, true).await
+    }
+}
+
+impl Core {
+    /// What this device still owes the server: queue, then drafts. An error
+    /// does not hold up the sync.
+    pub(crate) async fn send_waiting(&self, account_id: &str) {
+        if let Err(error) = self.process_queue(account_id.to_owned()).await {
+            tracing::warn!(%error, "queue not empty before the sync");
+        }
+        if let Err(error) = self.upload_drafts(account_id, false).await {
+            tracing::warn!(%error, "drafts not uploaded before the sync");
+        }
+    }
+
+    /// `send_first`: work off the queue and the drafts before reading.
+    /// `false` only where the caller has just done that (`account_sync.rs`):
+    /// a job that fails would otherwise lose one attempt per folder.
+    pub(crate) async fn sync_folder(&self, folder_id: String, send_first: bool) -> Result<()> {
         let (account_id, path) = parse(&folder_id)?;
         let lock = self.sync_lock(&folder_id)?;
         let _locked = lock.lock().await;
@@ -1279,11 +1299,8 @@ impl Core {
         // FIRST the queue, THEN read. The other way round, the state from
         // the server overwrites the local change that has not even arrived
         // there yet — and the mail marked as seen is unread again.
-        if let Err(error) = self.process_queue(account_id.clone()).await {
-            tracing::warn!(%error, "queue not empty before the sync");
-        }
-        if let Err(error) = self.upload_drafts(&account_id, false).await {
-            tracing::warn!(%error, "drafts not uploaded before the sync");
+        if send_first {
+            self.send_waiting(&account_id).await;
         }
 
         let backend = self.backend(&account_id)?;
@@ -2406,19 +2423,7 @@ impl watcher::PostOffice for CorePostOffice {
     }
 
     fn synced_folders(&self) -> Result<Vec<String>> {
-        let core = self.core()?;
-        let mut folders = core
-            .store()?
-            .synced_folders(&self.account_id)
-            .map_err(store_error)?;
-        // "Gesendet" belongs to them, even if nobody ever opened it:
-        // otherwise the own replies are missing from every thread.
-        if let Some(sent) = core.new_mail_ledger.sent(&self.account_id)
-            && !folders.contains(&sent)
-        {
-            folders.push(sent);
-        }
-        Ok(folders)
+        self.core()?.folders_kept_fresh(&self.account_id)
     }
 }
 

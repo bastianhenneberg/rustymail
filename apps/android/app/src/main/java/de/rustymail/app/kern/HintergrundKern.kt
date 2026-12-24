@@ -77,6 +77,8 @@ class HintergrundKern(
 
     override suspend fun syncDrafts(accountId: String) = auf { syncDrafts(accountId) }
 
+    override suspend fun syncAccount(accountId: String) = auf { syncAccount(accountId) }
+
     override suspend fun attachToDraft(
         draftId: String,
         files: List<DraftFile>,

@@ -369,6 +369,8 @@
     <string name="summary">Summary</string>
     <string name="summary_not_possible">Summary not possible</string>
     <string name="summary_suggestion_origin">Summary · suggestion %1$s</string>
+    <string name="sync_account_now">Sync %1$s now</string>
+    <string name="syncing">Syncing …</string>
     <string name="take_over_images">Take over images (%1$d)</string>
     <string name="text">Text</string>
     <string name="text_after">After</string>
