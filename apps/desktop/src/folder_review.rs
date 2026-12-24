@@ -25,7 +25,9 @@ use gpui_kit::*;
 use mail_core::{AssistantError, AssistantSource, Core, FolderSuggestion};
 
 use crate::assistant::{Display, account_of, error_display};
+use crate::assistant_panel::{assistant_panel, assistant_sparkles, assistant_surface, mark};
 use crate::assistant_settings::origin;
+use crate::color_scheme::accent_text;
 use crate::drag::Part;
 use crate::{HEADER_HEIGHT, Mailbox, Symbol, quiet, tool};
 
@@ -536,11 +538,7 @@ impl Mailbox {
                 .border_t_1()
                 .border_color(theme.border)
                 .text_sm()
-                .child(
-                    Icon::new(Symbol::Sparkles)
-                        .small()
-                        .text_color(theme.muted_foreground),
-                )
+                .child(assistant_sparkles(cx))
                 .child(
                     div()
                         .flex_1()
@@ -700,18 +698,24 @@ impl Mailbox {
                         .and_then(|notice| self.folder_review_notice(notice, cx)),
                 )
                 .child(
-                    v_flex()
+                    assistant_surface(v_flex(), cx)
                         .id("ordnervorschlaege-liste") // i18n: keep — element id
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
                         .track_scroll(&review.scroll)
                         .when(any_suggestion, |list| {
+                            // Not `assistant_heading`: the title is in the bar
+                            // above, and here the line has the whole width.
                             list.child(
-                                quiet(mail_texts::suggestion_check(&review.origin), cx)
+                                h_flex()
                                     .px_4()
                                     .pt_3()
-                                    .pb_1(),
+                                    .pb_1()
+                                    .gap_1p5()
+                                    .items_center()
+                                    .child(assistant_sparkles(cx))
+                                    .child(quiet(mail_texts::suggestion_check(&review.origin), cx)),
                             )
                         })
                         .children(rows),
@@ -721,33 +725,28 @@ impl Mailbox {
     }
 
     fn folder_review_notice(&self, notice: &Display, cx: &mut Context<Self>) -> Option<Div> {
-        let (text, to_settings) = match notice {
-            Display::Hint { notice } => (notice, true),
+        let theme = cx.theme();
+        let (text, to_settings, symbol, color) = match notice {
+            Display::Hint { notice } => (notice, true, Symbol::Info, theme.muted_foreground),
             Display::Error {
                 notice,
                 to_settings,
-            } => (notice, *to_settings),
+            } => (
+                notice,
+                *to_settings,
+                Symbol::CircleX,
+                mark(theme.danger, theme),
+            ),
             Display::Running { .. } | Display::Done { .. } => return None,
         };
-        let theme = cx.theme();
         Some(
-            h_flex()
+            assistant_panel(cx)
+                .flex_row()
                 .mx_4()
-                .mt_3()
-                .p_3()
-                .gap_2()
+                .my_3()
                 .items_center()
                 .flex_shrink_0()
-                .rounded_md()
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.muted.opacity(0.5))
-                .text_sm()
-                .child(
-                    Icon::new(Symbol::Info)
-                        .small()
-                        .text_color(theme.muted_foreground),
-                )
+                .child(Icon::new(symbol).small().text_color(color))
                 .child(
                     div()
                         .flex_1()
@@ -847,7 +846,7 @@ impl Mailbox {
             .items_center()
             .text_sm()
             .child(Icon::new(symbol).small().text_color(if strong {
-                theme.primary
+                accent_text(theme)
             } else {
                 theme.muted_foreground
             }))
