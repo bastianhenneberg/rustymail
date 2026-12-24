@@ -1967,6 +1967,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_rejection_reads_like_the_server_said_it() {
+        use async_imap::error::Error;
+        let words = |code: Option<&str>, info: Option<&str>| {
+            convert_error(Error::No(format!("code: {code:?}, info: {info:?}")))
+        };
+        let refused = words(Some("TryCreate"), Some("No folder \"Trash\""));
+        assert!(
+            matches!(refused, ProtocolError::Unexpected(text) if text == "No folder \"Trash\"")
+        );
+        let later = words(None, Some("[LIMIT] Too many requests"));
+        assert!(matches!(later, ProtocolError::Unreachable(text) if text.starts_with("[LIMIT]")));
+        let silent = words(None, None);
+        assert!(
+            matches!(silent, ProtocolError::Unexpected(text) if text == "code: None, info: None")
+        );
+    }
+
+    #[test]
     fn the_sender_has_name_and_address() {
         let read_from = |from: &str| {
             let raw = format!("From: {from}\r\nSubject: x\r\n\r\n");
@@ -2874,6 +2892,17 @@ async fn read_structures(
     Ok(())
 }
 
+/// What the server said, without async-imap's packaging (`code: Some(TryCreate),
+/// info: Some("No such folder")`): a person reads this. If there is nothing in
+/// it, or it looks different some day, all of it.
+fn server_words(text: &str) -> String {
+    text.split_once("info: Some(\"")
+        .and_then(|(_, rest)| rest.strip_suffix("\")"))
+        .map(|words| words.replace("\\\"", "\"").replace("\\\\", "\\"))
+        .filter(|words| !words.trim().is_empty())
+        .unwrap_or_else(|| text.to_owned())
+}
+
 fn convert_error(error: async_imap::error::Error) -> ProtocolError {
     use async_imap::error::Error;
     match error {
@@ -2882,7 +2911,7 @@ fn convert_error(error: async_imap::error::Error) -> ProtocolError {
             ProtocolError::Unreachable(mail_texts::proto_connection_lost().to_owned())
         }
         Error::No(text) | Error::Bad(text) => {
-            let text = format!("{text:?}");
+            let text = server_words(&text);
             // RFC 5530: not now, but later. That is no refusal. Stalwart says
             // "[LIMIT] Too many requests, retry in 16 seconds".
             if ["[UNAVAILABLE]", "[INUSE]", "[LIMIT]"]
