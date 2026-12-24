@@ -54,13 +54,29 @@ impl ComposeField {
         if self.plain_text {
             return;
         }
-        let target = self.link_here().unwrap_or_default();
+        let target = self
+            .link_here()
+            .or_else(|| self.suggested_link(cx))
+            .unwrap_or_default();
         self.link_field.update(cx, |field, cx| {
             field.set_value(target, window, cx);
+            // Selected: whoever wants another target just types it.
+            field.select_all(window, cx);
             field.focus(window, cx);
         });
         self.dropdown = Some(Dropdown::Link);
         cx.notify();
+    }
+
+    /// The target the selected text names itself ("www.beispiel.de"). Without
+    /// a selection, an address that was just copied: it gets inserted then.
+    /// Only a suggestion in the field, set by "Enter" as any other.
+    fn suggested_link(&self, cx: &App) -> Option<String> {
+        if self.has_selection() {
+            let (from, until) = self.ordered();
+            return sd::suggest_link(&sd::snippet(&self.document, from, until).as_text());
+        }
+        sd::suggest_link(&cx.read_from_clipboard()?.text()?)
     }
 
     fn adopt_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
