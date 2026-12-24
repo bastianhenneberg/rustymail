@@ -40,6 +40,7 @@ use crate::login::{LOGIN_REQUIRED, Logins, login_required_text};
 use crate::search;
 use crate::sort_order::{ListFilter, SortOrder};
 use crate::sync;
+use crate::unread;
 use crate::watcher::{self, Watch};
 
 /// This many headers the first sync of a folder fetches, the newest.
@@ -430,12 +431,31 @@ impl Core {
             self.new_mail_ledger
                 .save_sent(&account_id, &format!("{account_id}/{sent}"));
         }
-        let local = self
-            .store()?
-            .unread_per_folder(&account_id)
-            .map_err(|error| CoreError::Store {
-                reason: error.to_string(),
-            })?;
+        let unread = {
+            let mut store = self.store()?;
+            let listed: Vec<_> = folders
+                .iter()
+                .map(|folder| {
+                    let id = format!("{account_id}/{}", folder.path);
+                    (id, folder.path.clone(), folder.delimiter)
+                })
+                .collect();
+            store
+                .save_listed_folders(&account_id, &listed)
+                .map_err(store_error)?;
+            // JMAP delivers its numbers along. IMAP does not and leaves them
+            // all at 0; there the syncs ask (`unread.rs`). While a change
+            // waits in the queue, the server's number is the old one.
+            let counted = folders.iter().any(|folder| folder.unread > 0);
+            if counted && store.jobs(&account_id, 1).map_err(store_error)?.is_empty() {
+                for (folder, (id, ..)) in folders.iter().zip(&listed) {
+                    store
+                        .save_server_unread(id, folder.unread)
+                        .map_err(store_error)?;
+                }
+            }
+            store.unread_per_folder(&account_id).map_err(store_error)?
+        };
         // Before the folders are used up: a parent is always one in this
         // list (#11775).
         let parent_ids: HashMap<String, String> = folders
@@ -450,15 +470,7 @@ impl Core {
             .into_iter()
             .map(|folders| {
                 let id = format!("{account_id}/{}", folders.path);
-                // What the server counts applies (JMAP delivers it along, and
-                // it also covers what has not been synced here yet). If it
-                // reports nothing — IMAP does not ask separately —, the own
-                // contents count.
-                let unread = if folders.unread > 0 {
-                    folders.unread
-                } else {
-                    local.get(&id).copied().unwrap_or(0)
-                };
+                let unread = unread.get(&id).copied().unwrap_or(0);
                 (id, folders, unread)
             })
             .map(|(id, folders, unread)| FolderInfo {
@@ -510,8 +522,9 @@ impl Core {
         Ok(count)
     }
 
-    /// Unread messages per folder, only from the own contents — without
-    /// network. For the numbers on the folders after something was read or
+    /// The unread number of every folder, without network: what is unread on
+    /// this device plus what only the server has, as of the last sync
+    /// (`unread.rs`). For the numbers on the folders after something was read or
     /// synced: fetching the folder list from the server again for that would
     /// mean a new login every time, and that slows down everything running
     /// at the same time.
@@ -1278,11 +1291,12 @@ impl Core {
         // First ask what has changed. For a quiet folder that costs one small
         // request instead of 200 headers. If that does not work — no state,
         // different folder, server cannot do it —, then complete as before.
-        let (state, known) = {
+        let (state, known, unread_before) = {
             let store = self.store()?;
             let state = store.folder_sync_state(&folder_id).map_err(store_error)?;
+            let unread = store.unread_per_folder(&account_id).map_err(store_error)?;
             let known = store.server_ids(&folder_id).map_err(store_error)?;
-            (state, known)
+            (state, known, unread.get(&folder_id).copied())
         };
         let changes = match state.filter(sync::state_supports_changes) {
             Some(state) if !known.is_empty() => {
@@ -1295,9 +1309,17 @@ impl Core {
 
         let synced = match changes {
             Some(changes) => {
+                // After the changes: what arrives in between is then missing
+                // here but in the number, and that is right.
+                let folder = vec![(folder_id.clone(), path.clone())];
+                let unread = self.ask_unread(&*backend, &account_id, folder).await?;
                 let mut store = self.store()?;
-                sync::apply_changes(&mut store, &account_id, &folder_id, changes, now_ms())
-                    .map_err(store_error)?
+                let unread = unread.still_valid(&store, &account_id)?;
+                let synced =
+                    sync::apply_changes(&mut store, &account_id, &folder_id, changes, now_ms())
+                        .map_err(store_error)?;
+                unread::save(&store, &unread)?;
+                synced
             }
             None => {
                 self.full_sync(&*backend, &account_id, &folder_id, &path)
@@ -1313,8 +1335,13 @@ impl Core {
             .store()?
             .catch_up_drafts(&folder_id)
             .map_err(store_error)?;
+        let unread_now = self
+            .store()?
+            .unread_per_folder(&account_id)
+            .map_err(store_error)?;
         let count = synced.headers as u32;
         let changed = synced.headers > 0
+            || unread_now.get(&folder_id).copied() != unread_before
             || synced.flags > 0
             || synced.removed > 0
             || vanished > 0
@@ -1450,7 +1477,8 @@ impl Core {
                 .iter()
                 .map(|header| (format!("{folder_id}/{}", header.id), header.id.clone()))
                 .collect();
-            sync::file(&mut store, &account_id, &folder_id, new, now_ms()).map_err(store_error)?;
+            sync::file_older(&mut store, &account_id, &folder_id, new, now_ms())
+                .map_err(store_error)?;
             without_body.push((path, new_ids));
         }
 
@@ -1501,8 +1529,11 @@ impl Core {
         path: &str,
     ) -> Result<sync::Synced> {
         let page = backend.headers(path, None, FIRST_WINDOW).await?;
+        let folder = vec![(folder_id.to_owned(), path.to_owned())];
+        let unread = self.ask_unread(backend, account_id, folder).await?;
 
         let mut store = self.store()?;
+        let unread = unread.still_valid(&store, account_id)?;
         store
             .save_folder(folder_id, account_id, path, '/')
             .map_err(store_error)?;
@@ -1548,6 +1579,7 @@ impl Core {
             now_ms(),
         )
         .map_err(store_error)?;
+        unread::save(&store, &unread)?;
         // Read again does not mean newly arrived: after a new UIDVALIDITY
         // every message is unknown.
         if rebuilt {
@@ -2365,6 +2397,10 @@ impl watcher::PostOffice for CorePostOffice {
             tracing::debug!(%error, "snooze alarm");
         }
         core.sync(folder_id.to_owned()).await
+    }
+
+    async fn refresh_unread(&self) -> Result<()> {
+        self.core()?.refresh_unread(&self.account_id).await
     }
 
     fn synced_folders(&self) -> Result<Vec<String>> {

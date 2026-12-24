@@ -1008,6 +1008,18 @@ impl AccountBackend for ImapBackend {
         })
     }
 
+    async fn unread(&self, paths: &[String]) -> Result<HashMap<String, u32>> {
+        with_session!(self, RetryPolicy::Retry, |session| {
+            tokio::time::timeout(self.backfill_timeout, count_unread(session, paths))
+                .await
+                .unwrap_or_else(|_| {
+                    Err(ProtocolError::Unreachable(
+                        mail_texts::proto_no_response().to_owned(),
+                    ))
+                })
+        })
+    }
+
     async fn headers(&self, path: &str, cursor: Option<&str>, count: u32) -> Result<Page> {
         with_session!(self, RetryPolicy::Retry, |session| {
             let (uids, sync_state) = Self::uids_descending(session, path).await?;
@@ -2407,6 +2419,54 @@ async fn find_uids(session: &mut ServerSession, key: &str) -> Result<Vec<u32>> {
     search_uids(session, &[SearchPart::Text(key.to_owned())])
         .await?
         .map_err(|reason| ProtocolError::Unexpected(mail_texts::proto_search_rejected(reason)))
+}
+
+/// `STATUS (UNSEEN)` for every folder, sent in one go: with twenty folders
+/// one after the other would be twenty round trips. In groups, so that
+/// neither side waits for the other to empty its buffer.
+///
+/// A folder that is refused (deleted in the meantime, no right to look) is
+/// missing from the answer, the others count.
+async fn count_unread(
+    session: &mut ServerSession,
+    paths: &[String],
+) -> Result<HashMap<String, u32>> {
+    use async_imap::imap_proto::{MailboxDatum, Response, StatusAttribute};
+
+    let mut unread = HashMap::new();
+    for group in paths.chunks(50) {
+        let mut last = None;
+        for path in group {
+            // As the server named it in LIST. A line break would end the
+            // command; no folder is called that.
+            if path.contains(['\r', '\n']) {
+                continue;
+            }
+            let quoted = path.replace('\\', "\\\\").replace('"', "\\\"");
+            let command = format!("STATUS \"{quoted}\" (UNSEEN)");
+            last = Some(session.run_command(command).await.map_err(convert_error)?);
+        }
+        while let Some(expected) = &last {
+            let response = session
+                .read_response()
+                .await
+                .map_err(|error| ProtocolError::Unreachable(error.to_string()))?
+                .ok_or_else(connection_lost)?;
+            match response.parsed() {
+                Response::MailboxData(MailboxDatum::Status { mailbox, status }) => {
+                    for attribute in status {
+                        if let StatusAttribute::Unseen(count) = attribute {
+                            unread.insert(mailbox.to_string(), *count);
+                        }
+                    }
+                }
+                // The server answers in the order of the commands.
+                Response::Done { tag, .. } if tag == expected => break,
+                _ => {}
+            }
+        }
+    }
+    Ok(unread)
 }
 
 /// UIDs with their complete flags.

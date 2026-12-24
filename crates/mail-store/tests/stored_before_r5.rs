@@ -465,7 +465,7 @@ fn every_row_and_every_search_is_as_before() {
         .zip(&before)
     {
         let (columns_after, mut rows_after) = table(new, new_name);
-        let expected: Vec<String> = columns
+        let mut expected: Vec<String> = columns
             .iter()
             .map(|c| {
                 renamed
@@ -474,19 +474,24 @@ fn every_row_and_every_search_is_as_before() {
                     .map_or(c.clone(), |(_, n)| (*n).to_owned())
             })
             .collect();
+        if *new_name == "folders" {
+            // 018 appends one column, 0 in every row; the rest stays.
+            expected.push("unread_at_server".to_owned());
+            for row in &mut rows_after {
+                assert_eq!(row.pop().as_deref(), Some("i0"), "018 starts at 0");
+            }
+        }
         assert_eq!(
             columns_after, expected,
             "columns of {old_name} → {new_name}"
         );
         if *new_name == "migrations" {
-            // 017 adds its own row; the 16 before stay as they were.
-            let added: Vec<_> = rows_after
-                .iter()
-                .filter(|row| row[0] == "t017_english_names")
-                .cloned()
-                .collect();
-            assert_eq!(added.len(), 1, "017 is recorded once");
-            rows_after.retain(|row| row[0] != "t017_english_names");
+            // 017 and 018 add their own rows; the 16 before stay as they were.
+            for name in ["t017_english_names", "t018_unread_at_server"] {
+                let before = rows_after.len();
+                rows_after.retain(|row| row[0] != name);
+                assert_eq!(before - rows_after.len(), 1, "{name} is recorded once");
+            }
         }
         assert_eq!(&rows_after, rows, "rows of {old_name} → {new_name}");
     }

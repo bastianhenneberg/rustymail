@@ -171,6 +171,23 @@ pub fn file(
     })
 }
 
+/// Like `file`, for mail that was at the server all along and only now comes
+/// onto the device (backfill, server search). The unread ones among it were
+/// already in the folder's number; it must not grow by them (#11674).
+pub fn file_older(
+    store: &mut Store,
+    account_id: &str,
+    folder_id: &str,
+    headers: Vec<Headers>,
+    now_ms: i64,
+) -> Result<SyncOutcome, StoreError> {
+    let before = store.unread_here(folder_id)?;
+    let filed = file(store, account_id, folder_id, headers, now_ms)?;
+    let came_here = store.unread_here(folder_id)?.saturating_sub(before);
+    store.unread_came_here(folder_id, came_here)?;
+    Ok(filed)
+}
+
 /// Saves what these messages reply to — in case their original mail is only
 /// backfilled later.
 pub fn save_references(

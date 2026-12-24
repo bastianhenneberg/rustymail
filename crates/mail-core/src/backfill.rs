@@ -136,7 +136,7 @@ impl Core {
             let mut store = self.store()?;
             // First: through these the new ones find their replies.
             sync::save_references(&mut store, folder_id, &again).map_err(store_error)?;
-            sync::file(&mut store, &account_id, folder_id, new_ones, now_ms())
+            sync::file_older(&mut store, &account_id, folder_id, new_ones, now_ms())
                 .map_err(store_error)?;
             store
                 .save_complete(folder_id, batch.complete && all_done)
@@ -175,4 +175,4 @@ impl Core {
 
 #[cfg(test)]
 #[path = "backfill_tests.rs"]
-mod tests;
+pub(crate) mod tests;

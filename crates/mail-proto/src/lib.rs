@@ -9,7 +9,7 @@
 //! The contract is cut to fit IMAP, because IMAP is the weaker model:
 //! whatever IMAP can do, JMAP can emulate — not the other way round.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use async_trait::async_trait;
 
@@ -413,6 +413,14 @@ pub enum AccountMetadata {
 #[async_trait]
 pub trait AccountBackend: Send + Sync {
     async fn folders(&self) -> Result<Vec<Folder>>;
+
+    /// The server's own count of unread messages in these folders, in one
+    /// round trip. A folder the server says nothing about is missing.
+    /// Separate from `folders`, because with IMAP it costs a STATUS per
+    /// folder, and most callers of `folders` only look for a role.
+    async fn unread(&self, _paths: &[String]) -> Result<HashMap<String, u32>> {
+        Ok(HashMap::new())
+    }
 
     /// Headers from `cursor` descending, at most `count`. Descending,
     /// because every UI starts with the newest message.

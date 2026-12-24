@@ -69,6 +69,9 @@ async fn imap_with(rejected: &'static [&'static str], silent: &'static [&'static
                         )
                     } else if upper.starts_with("UID SEARCH") {
                         format!("* SEARCH 1 2 3 4 5 6 7 8 9\r\n{cursor} OK\r\n")
+                    } else if let Some(folder) = rest.strip_prefix("STATUS ") {
+                        let folder = folder.trim_end_matches(" (UNSEEN)");
+                        format!("* STATUS {folder} (UNSEEN 4)\r\n{cursor} OK\r\n")
                     } else if upper.starts_with("LOGOUT") {
                         format!("* BYE\r\n{cursor} OK\r\n")
                     } else {
@@ -169,4 +172,16 @@ async fn a_half_open_connection_is_replaced() {
         .await
         .expect("does not hang")
         .expect("logged in again");
+}
+
+/// One folder is gone or closed to us: it has no number, the others do.
+#[tokio::test]
+async fn a_rejected_folder_does_not_cost_the_other_numbers() {
+    let port = imap(&["STATUS \"GONE\""]).await;
+    let paths = ["INBOX", "Gone", "Kunden/Meier & Co"].map(String::from);
+    let unread = backend(port).unread(&paths).await.expect("numbers");
+    let mut unread: Vec<_> = unread.into_iter().collect();
+    unread.sort();
+    let expected = [("INBOX".to_owned(), 4), ("Kunden/Meier & Co".to_owned(), 4)];
+    assert_eq!(unread, expected);
 }

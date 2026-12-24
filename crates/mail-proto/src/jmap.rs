@@ -18,7 +18,7 @@
 //!    via References stays anyway — for IMAP, and so that both sides
 //!    arrive at the same result.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -560,6 +560,30 @@ impl AccountBackend for JmapBackend {
                     uidvalidity: None,
                     highestmodseq: None,
                 })
+            })
+            .collect())
+    }
+
+    async fn unread(&self, paths: &[String]) -> Result<HashMap<String, u32>> {
+        let account = self.account_id().await?;
+        let response = self
+            .call(
+                "Mailbox/get",
+                json!({
+                    "accountId": account,
+                    "ids": paths,
+                    "properties": ["id", "unreadEmails"]
+                }),
+            )
+            .await?;
+        Ok(response
+            .get("list")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| {
+                let id = entry.get("id")?.as_str()?.to_owned();
+                Some((id, entry.get("unreadEmails")?.as_u64()? as u32))
             })
             .collect())
     }
@@ -2113,6 +2137,24 @@ mod tests {
                 .iter()
                 .any(|p| p == "mailboxIds")
         );
+    }
+
+    #[tokio::test]
+    async fn unread_numbers_of_the_asked_mailboxes() {
+        let (base_url, transcript) = fake_server(Arc::new(|method, _| match method {
+            "Mailbox/get" => json!({ "list": [
+                { "id": "m1", "unreadEmails": 65 }, { "id": "m2", "unreadEmails": 0 }
+            ], "notFound": ["m3"] }),
+            _ => json!({ "type": "unknownMethod" }),
+        }))
+        .await;
+        let backend = JmapBackend::new(base_url, "u".into(), "p".into());
+        let paths = ["m1", "m2", "m3"].map(String::from);
+        let unread = backend.unread(&paths).await.expect("numbers");
+        let expected = [("m1".to_owned(), 65), ("m2".to_owned(), 0)];
+        assert_eq!(unread, HashMap::from(expected));
+        let transcript = transcript.lock().unwrap();
+        assert_eq!(transcript[0].1["ids"], json!(["m1", "m2", "m3"]));
     }
 
     #[tokio::test]

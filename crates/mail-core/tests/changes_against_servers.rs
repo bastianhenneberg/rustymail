@@ -108,6 +108,12 @@ impl Setup {
         self.core.sync(folder.to_owned()).await.expect("sync");
     }
 
+    /// The unread number at the folder, as every app reads it.
+    async fn number(&self, folder: &str) -> u32 {
+        let numbers = self.core.count_unread(self.account.clone()).await;
+        numbers.expect("count")[folder]
+    }
+
     /// (UID, seen, flagged), oldest first.
     fn contents(&self, folder: &str) -> Vec<(u32, bool, bool)> {
         let store =
@@ -209,6 +215,8 @@ async fn old_flags_and_deletions_arrive() {
         let here = setup.contents(&folder);
         assert_eq!(here, at_server(&path).await, "{what}");
         assert_eq!(here.len(), count, "{what}");
+        let unread = here.iter().filter(|(_, seen, _)| !seen).count() as u32;
+        assert_eq!(setup.number(&folder).await, unread, "{what}");
     };
 
     flag(1).await;
@@ -228,6 +236,41 @@ async fn old_flags_and_deletions_arrive() {
     setup.core.sync(folder.clone()).await.expect("sync");
     setup.everything(&folder).await;
     synced("after a long absence", 696).await;
+}
+
+/// The number at a folder is the server's, long before all of its mail is on
+/// the device; backfill does not change it (#11674).
+#[tokio::test]
+#[ignore = "needs an IMAP server"]
+async fn the_unread_number_is_the_servers() {
+    let device = other_device();
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let path = format!("Unread {}", stamp.as_nanos());
+    device.create_folder(&path).await.expect("folder");
+    append_mails(&device, &path, 1..=450).await;
+    let uids = at_server(&path).await;
+    for index in (0..450).step_by(10) {
+        device
+            .set_flags(&path, &uids[index].0.to_string(), &[], &[Flag::Seen])
+            .await
+            .expect("unread");
+    }
+    let setup = Setup::new(port()).await;
+    let folder = format!("{}/{path}", setup.account);
+    setup.core.sync(folder.clone()).await.expect("sync");
+    assert_eq!(setup.contents(&folder).len(), 200);
+    assert_eq!(setup.number(&folder).await, 45);
+    setup.everything(&folder).await;
+    assert_eq!(setup.contents(&folder).len(), 450);
+    assert_eq!(setup.number(&folder).await, 45);
+
+    // Another device reads the oldest one.
+    device
+        .set_flags(&path, &uids[0].0.to_string(), &[Flag::Seen], &[])
+        .await
+        .expect("seen");
+    setup.core.sync(folder.clone()).await.expect("sync");
+    assert_eq!(setup.number(&folder).await, 44);
 }
 
 /// What a sync costs with everything on the device. The folder is in
