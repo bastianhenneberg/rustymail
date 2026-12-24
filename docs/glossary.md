@@ -271,6 +271,10 @@ Persisted names stay byte for byte, otherwise existing devices lose their data:
 | Mailinhalt | MailContent | |
 | Zusammenfassung, zusammenfassen | Summary, summarize | |
 | Antwort vorschlagen | suggest a reply | |
+| zitiert oder weitergeleitet (in der Anfrage ans Modell) | quoted | `Message.quoted`, serde `zitat`: what stands below the sender's own words (`thread::split_quoted`) |
+| Antwortziel | reply target | the message a reply or a suggested reply answers: the last expanded one, else the last |
+| Vorschlag ändern, überarbeiten | revise | `Action::ReviseReply`, `assistant_revise_reply`; `Rephrase` is for the human's own text |
+| Anweisung (an den Assistenten) | instruction | one of a round of revising; a `hint` goes with the first request |
 | Rechtschreibung prüfen | proofread | spelling, grammar and punctuation of the own text |
 | Umformulieren, Richtung | rephrase, Tone | `Shorter`, `Friendlier`, `MoreFormal`, `MoreCasual`, `Clearer` |
 | eigener Text | own text | what the human wrote: without quote and signature |

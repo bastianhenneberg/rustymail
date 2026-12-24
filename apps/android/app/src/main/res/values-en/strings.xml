@@ -221,7 +221,6 @@
     <string name="no_drafts">No drafts.</string>
     <string name="no_fitting_folder">No fitting folder</string>
     <string name="no_flagged_in">No flagged mails in %1$s</string>
-    <string name="no_message_to_answer">There is no message from someone else in this conversation.</string>
     <string name="no_messages_in_folder">No messages in this folder.</string>
     <string name="no_mistakes_found">No mistakes found.</string>
     <string name="no_older_mails">No older mails in this folder.</string>
@@ -293,7 +292,6 @@
     <string name="reply">Reply</string>
     <string name="reply_all">Reply all</string>
     <string name="reply_suggestion">Reply suggestion</string>
-    <string name="reply_suggestion_outdated">A new message has arrived in the conversation. Please ask for a suggestion again.</string>
     <string name="reply_suggestion_ready">The suggestion is ready. It becomes a draft; it is sent only when you press “Send”.</string>
     <string name="retry">Try again</string>
     <string name="revision_applied">Applied</string>

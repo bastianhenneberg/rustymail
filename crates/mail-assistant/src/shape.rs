@@ -15,6 +15,20 @@ pub enum Action {
         #[serde(rename = "hinweis")]
         hint: Option<String>,
     },
+    /// Rework a suggested reply. An action of its own and not a
+    /// [`Self::Reply`] with a longer hint: the draft is text a model wrote
+    /// after reading foreign mail, so it goes along as data and never among
+    /// the instructions, and the task is to change it, not to write anew.
+    /// The result is a reply like any other ([`ActionKind::Reply`]).
+    #[serde(rename = "antwort_ueberarbeiten")]
+    ReviseReply {
+        #[serde(rename = "entwurf")]
+        draft: String,
+        /// The human's instructions, oldest first. The last one is new, the
+        /// others are already worked into `draft`.
+        #[serde(rename = "anweisungen")]
+        instructions: Vec<String>,
+    },
     /// Suggest one of the `folder` entries: the account's existing folders,
     /// as the human reads them ("Kunden / Müller"), each name once and
     /// none of them [`crate::NO_FOLDER`]. Any other name does not count.
@@ -51,7 +65,7 @@ impl Action {
     pub fn kind(&self) -> ActionKind {
         match self {
             Self::Summarize => ActionKind::Summarize,
-            Self::Reply { .. } => ActionKind::Reply,
+            Self::Reply { .. } | Self::ReviseReply { .. } => ActionKind::Reply,
             Self::Folder { .. } => ActionKind::Folder,
             Self::Proofread { .. } => ActionKind::Proofread,
             Self::Rephrase { .. } => ActionKind::Rephrase,
@@ -110,8 +124,13 @@ pub struct Message {
     pub date_ms: i64,
     #[serde(rename = "betreff")]
     pub subject: String,
-    /// Plain text; for HTML mails the text extracted from it.
+    /// Plain text; for HTML mails the text extracted from it. Without
+    /// [`Self::quoted`], where the core can tell the two apart.
     pub text: String,
+    /// What stands quoted or forwarded below the text: words of somebody
+    /// else. Empty where there is none or it cannot be told apart.
+    #[serde(rename = "zitat", default, skip_serializing_if = "String::is_empty")]
+    pub quoted: String,
     /// Sent by the account itself.
     #[serde(rename = "von_mir")]
     pub from_me: bool,

@@ -428,6 +428,50 @@ impl Drop for Run<'_> {
     }
 }
 
+/// An action on a thread, with what it needs.
+enum Job {
+    Summarize,
+    Reply {
+        message_id: String,
+        hint: Option<String>,
+    },
+    /// [`Action::ReviseReply`]. `instructions`: of the whole round, the new
+    /// one last.
+    ReviseReply {
+        message_id: String,
+        draft: String,
+        instructions: Vec<String>,
+    },
+    Folder,
+}
+
+impl Job {
+    fn kind(&self) -> AssistantAction {
+        match self {
+            Self::Summarize => AssistantAction::Summarize,
+            Self::Reply { .. } | Self::ReviseReply { .. } => AssistantAction::Reply,
+            Self::Folder => AssistantAction::Folder,
+        }
+    }
+}
+
+/// The thread up to and including `message_id`, the reply target. Later
+/// messages are left out, not marked: the target is then simply the last one,
+/// which a small model cannot get wrong, and nothing of what was said
+/// afterwards can slip into a reply to an earlier message.
+fn up_to<'a>(
+    messages: &'a [MessageInfo],
+    message_id: &str,
+) -> Result<&'a [MessageInfo], AssistantError> {
+    messages
+        .iter()
+        .position(|message| message.id == message_id)
+        .map(|position| &messages[..=position])
+        .ok_or_else(|| AssistantError::Mail {
+            reason: mail_texts::reason_reply_target_gone().into(),
+        })
+}
+
 /// What an action returns.
 enum Yield {
     Text(String),
@@ -436,24 +480,30 @@ enum Yield {
 
 /// The messages of the thread as the assistant sees them: sender,
 /// date, subject, text, whether from the account itself, and of the attachments only the
-/// names (inline images not).
+/// names (inline images not). What a message quotes or forwards goes apart
+/// from what its sender wrote.
 fn mail_content(messages: &[MessageInfo]) -> MailContent {
     MailContent {
         messages: messages
             .iter()
-            .map(|message| Message {
-                sender_name: message.from.name.clone(),
-                sender_address: message.from.address.clone(),
-                date_ms: message.sent_at,
-                subject: message.subject.clone(),
-                text: message.body_text(),
-                from_me: message.from_me,
-                attachments: message
-                    .attachments
-                    .iter()
-                    .filter(|attachment| !attachment.inline)
-                    .map(|attachment| attachment.file_name.clone())
-                    .collect(),
+            .map(|message| {
+                let (text, quoted) = crate::thread::split_quoted(message)
+                    .unwrap_or_else(|| (message.body_text(), String::new()));
+                Message {
+                    sender_name: message.from.name.clone(),
+                    sender_address: message.from.address.clone(),
+                    date_ms: message.sent_at,
+                    subject: message.subject.clone(),
+                    text,
+                    quoted,
+                    from_me: message.from_me,
+                    attachments: message
+                        .attachments
+                        .iter()
+                        .filter(|attachment| !attachment.inline)
+                        .map(|attachment| attachment.file_name.clone())
+                        .collect(),
+                }
             })
             .collect(),
     }
@@ -817,7 +867,7 @@ impl Core {
         thread_id: String,
     ) -> Result<String, AssistantError> {
         match self
-            .assistant_action(&folder_id, &thread_id, AssistantAction::Summarize, None)
+            .assistant_action(&folder_id, &thread_id, Job::Summarize)
             .await?
         {
             Yield::Text(text) => Ok(text),
@@ -825,16 +875,19 @@ impl Core {
         }
     }
 
-    /// Suggests the text of a reply — only the text, without recipients
-    /// and subject. What becomes of it is up to the UI (draft).
+    /// Suggests the text of a reply to `message_id` — only the text, without
+    /// recipients and subject. What becomes of it is up to the UI (draft).
+    /// The model reads the thread up to that message; what came later stays
+    /// here ([`up_to`]).
     pub async fn assistant_suggest_reply(
         &self,
         folder_id: String,
         thread_id: String,
+        message_id: String,
         hint: Option<String>,
     ) -> Result<String, AssistantError> {
         match self
-            .assistant_action(&folder_id, &thread_id, AssistantAction::Reply, hint)
+            .assistant_action(&folder_id, &thread_id, Job::Reply { message_id, hint })
             .await?
         {
             Yield::Text(text) => Ok(text),
@@ -850,7 +903,7 @@ impl Core {
         thread_id: String,
     ) -> Result<Option<FolderSuggestion>, AssistantError> {
         match self
-            .assistant_action(&folder_id, &thread_id, AssistantAction::Folder, None)
+            .assistant_action(&folder_id, &thread_id, Job::Folder)
             .await?
         {
             Yield::Folder(suggestion) => Ok(suggestion),
@@ -1045,13 +1098,37 @@ impl Core {
         Ok(result?.lines.unwrap_or_default().join("\n"))
     }
 
+    /// Reworks a suggested reply to `message_id`: the model gets the thread up
+    /// to there, `draft` and all `instructions` of the round, the new one
+    /// last. The round lives only with the caller; nothing of it is stored.
+    ///
+    /// Not exported yet: only the desktop has a field for it.
+    pub async fn assistant_revise_reply(
+        &self,
+        folder_id: String,
+        thread_id: String,
+        message_id: String,
+        draft: String,
+        instructions: Vec<String>,
+    ) -> Result<String, AssistantError> {
+        let job = Job::ReviseReply {
+            message_id,
+            draft,
+            instructions,
+        };
+        match self.assistant_action(&folder_id, &thread_id, job).await? {
+            Yield::Text(text) => Ok(text),
+            Yield::Folder(_) => unreachable!("ReviseReply returns text"),
+        }
+    }
+
     async fn assistant_action(
         &self,
         folder_id: &str,
         thread_id: &str,
-        kind: AssistantAction,
-        hint: Option<String>,
+        job: Job,
     ) -> Result<Yield, AssistantError> {
+        let kind = job.kind();
         let (account_id, _) = parse(folder_id).map_err(mail_error)?;
 
         // Permissions first, then everything else: without a source or without
@@ -1064,7 +1141,7 @@ impl Core {
         )?;
         tracing::debug!(?kind, "Assistant starting");
         let result = self
-            .assistant_run(&*source, &account_id, folder_id, thread_id, kind, hint)
+            .assistant_run(&*source, &account_id, folder_id, thread_id, job)
             .await;
         run.end(match &result {
             Ok(Yield::Text(text)) => match kind {
@@ -1089,27 +1166,41 @@ impl Core {
         account_id: &str,
         folder_id: &str,
         thread_id: &str,
-        kind: AssistantAction,
-        hint: Option<String>,
+        job: Job,
     ) -> Result<Yield, AssistantError> {
         let messages = self
             .thread(folder_id.to_owned(), thread_id.to_owned())
             .await
             .map_err(mail_error)?;
-        let mail = mail_content(&messages);
-        match kind {
-            AssistantAction::Summarize => {
+        match job {
+            Job::Summarize => {
+                let mail = mail_content(&messages);
                 let suggestion = source.run(&Action::Summarize, &mail).await?;
                 Ok(Yield::Text(suggestion.summary.unwrap_or_default()))
             }
-            AssistantAction::Reply => {
+            Job::Reply { message_id, hint } => {
+                let mail = mail_content(up_to(&messages, &message_id)?);
                 let action = Action::Reply {
                     hint: hint.filter(|hint| !hint.trim().is_empty()),
                 };
                 let suggestion = source.run(&action, &mail).await?;
                 Ok(Yield::Text(suggestion.reply.unwrap_or_default()))
             }
-            AssistantAction::Folder => {
+            Job::ReviseReply {
+                message_id,
+                draft,
+                instructions,
+            } => {
+                let mail = mail_content(up_to(&messages, &message_id)?);
+                let action = Action::ReviseReply {
+                    draft,
+                    instructions,
+                };
+                let suggestion = source.run(&action, &mail).await?;
+                Ok(Yield::Text(suggestion.reply.unwrap_or_default()))
+            }
+            Job::Folder => {
+                let mail = mail_content(&messages);
                 let folders = self
                     .folders(account_id.to_owned())
                     .await

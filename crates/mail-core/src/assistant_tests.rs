@@ -373,6 +373,46 @@ impl Setup {
         self.core.assistant_set_key(KEY.into()).expect("key");
     }
 
+    /// The one message of the thread.
+    fn message(&self) -> String {
+        format!("{}/1", self.inbox)
+    }
+
+    /// Adds a message to the thread, `minutes` after the first one.
+    fn add_message(&self, uid: &str, from: &str, minutes: i64, text: &str) -> String {
+        let id = format!("{}/{uid}", self.inbox);
+        let mut store = self.core.store().expect("store");
+        store
+            .write_messages(&[mail_store::MessageRow {
+                id: id.clone(),
+                account_id: self.account.clone(),
+                folder_id: self.inbox.clone(),
+                server_id: uid.into(),
+                message_id: Some(format!("m{uid}@beispiel.example")),
+                thread_key: THREAD.into(),
+                subject: "Re: Angebot Fenster".into(),
+                subject_normalized: "angebot fenster".into(),
+                from_name: None,
+                from_address: from.into(),
+                sent_at: 1_798_207_380_000 + minutes * 60_000,
+                size: 1,
+                flags: String::new(),
+                seen: true,
+                flagged: false,
+                has_attachment: false,
+                recipients: None,
+            }])
+            .expect("write");
+        let raw = format!(
+            "From: {from}\r\nTo: ich@beispiel.example\r\nSubject: Re: Angebot Fenster\r\n\
+             Message-ID: <m{uid}@beispiel.example>\r\n\r\n{text}\r\n"
+        );
+        store
+            .write_body(&id, Some(text), None, raw.as_bytes())
+            .expect("body");
+        id
+    }
+
     fn grant_consent(&self) {
         self.core
             .assistant_grant_consent(self.account.clone(), true)
@@ -449,7 +489,7 @@ async fn without_consent_nothing_goes_out() {
     assert_eq!(
         setup
             .core
-            .assistant_suggest_reply(setup.inbox.clone(), THREAD.into(), None)
+            .assistant_suggest_reply(setup.inbox.clone(), THREAD.into(), setup.message(), None)
             .await,
         Err(expected.clone())
     );
@@ -858,7 +898,7 @@ async fn injected_instruction_has_no_effect() {
 
     let response = setup
         .core
-        .assistant_suggest_reply(setup.inbox.clone(), THREAD.into(), None)
+        .assistant_suggest_reply(setup.inbox.clone(), THREAD.into(), setup.message(), None)
         .await
         .expect("reply");
     assert_eq!(response, "Erledigt.");
@@ -1478,4 +1518,166 @@ async fn proofread_and_rephrase_only_the_own_text() {
         .await
         .expect("drafts");
     assert!(drafts.is_empty());
+}
+
+// --- What the model gets to read --------------------------------------------
+
+fn html_message(name: &str, address: &str, from_me: bool, html: &str) -> MessageInfo {
+    MessageInfo {
+        id: address.into(),
+        thread_id: THREAD.into(),
+        // No reply prefix of its own: many programs keep the "Fw:".
+        subject: "Fw: Ihr Komfort-Abonnement wurde gekündigt".into(),
+        from: crate::Address {
+            name: Some(name.into()),
+            address: address.into(),
+        },
+        to: Vec::new(),
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        sent_at: 1_798_017_300_000,
+        unread: false,
+        body: crate::body::as_body(None, Some(html.into())),
+        attachments: Vec::new(),
+        from_me,
+        reply_to_id: None,
+        quote_fold: None,
+    }
+}
+
+/// #11902: one sentence above a long forwarded mail, and a reply quoting all
+/// of it. Unmarked, the sentence was one line in a hundred, and qwen3:8b left
+/// it out of 5 of 10 summaries.
+#[test]
+fn a_note_above_a_forward_reaches_the_model_apart_from_it() {
+    let messages = [
+        html_message(
+            "Henning Brookmann",
+            "brookmann@lindenhof.example",
+            false,
+            include_str!("assistant_fixtures/forward_with_note.html"),
+        ),
+        html_message(
+            "Jana Albers",
+            "jana@albers.example",
+            true,
+            include_str!("assistant_fixtures/reply_quoting_forward.html"),
+        ),
+    ];
+    let mail = mail_content(&messages);
+    let [note, reply] = &mail.messages[..] else {
+        panic!("two messages");
+    };
+    assert!(note.text.starts_with("Wie wechseln komplett zu Nordwatt\n"));
+    assert!(!note.text.contains("Lastschrift"), "{}", note.text);
+    assert!(note.quoted.starts_with("Von: Stromkarte Service"));
+    assert!(note.quoted.contains("Lastschrift"));
+    assert_eq!(reply.text, "Ok, ich suche die alten Karten mal raus.");
+    assert!(reply.quoted.contains("Wie wechseln komplett zu Nordwatt"));
+    // Nothing is left out, only told apart.
+    for (message, sent) in messages.iter().zip(&mail.messages) {
+        assert_eq!(
+            format!("{}\n{}", sent.text, sent.quoted),
+            message.body_text()
+        );
+    }
+
+    let request = mail_assistant::request(&Action::Summarize, &mail, "a1b2c3d4e5f6a7b8c9d0")
+        .expect("request");
+    assert!(
+        request
+            .user
+            .contains("Selbst geschrieben:\nWie wechseln komplett zu Nordwatt\n")
+    );
+}
+
+/// #11902: the reply answers the message that is asked for, also when an own
+/// one stands after it. What came later never reaches the model.
+#[tokio::test]
+async fn a_suggested_reply_answers_the_message_asked_for() {
+    let setup = setup(MAIL).await;
+    let own = setup.add_message("2", "ich@beispiel.example", 10, "Danke, ich melde mich.");
+    let newest = setup.add_message("3", "eva@beispiel.example", 20, "Nur eine Erinnerung.");
+    let fake = Fake::start(|_| ok(anthropic(r#"{"antwort":["Gern."]}"#))).await;
+    setup.set_up_anthropic(&fake);
+    setup.grant_consent();
+    let ask = async |message: String| {
+        setup
+            .core
+            .assistant_suggest_reply(setup.inbox.clone(), THREAD.into(), message, None)
+            .await
+    };
+
+    assert_eq!(ask(setup.message()).await.as_deref(), Ok("Gern."));
+    let request = fake.last();
+    assert!(request.contains("Bitte bis Freitag zusagen."));
+    assert!(request.contains("Nachricht 1 von 1"));
+    assert!(!request.contains("ich melde mich"), "{request}");
+
+    ask(own).await.expect("to the own one");
+    let request = fake.last();
+    assert!(request.contains("Bitte bis Freitag zusagen."));
+    assert!(request.contains("ich melde mich"));
+    assert!(!request.contains("Nur eine Erinnerung"), "{request}");
+
+    ask(newest).await.expect("to the newest one");
+    assert!(fake.last().contains("Nur eine Erinnerung"));
+
+    // A message that is gone: an error and no request.
+    let error = ask("weg".into()).await.expect_err("no such message");
+    assert!(matches!(error, AssistantError::Mail { .. }), "{error:?}");
+    assert_eq!(fake.count(), 3);
+}
+
+/// #11903: every instruction goes out with the thread up to the target, the
+/// draft so far and the earlier instructions — and only with consent.
+#[tokio::test]
+async fn a_suggested_reply_is_revised_round_by_round() {
+    let setup = setup(MAIL).await;
+    setup.add_message("2", "ich@beispiel.example", 10, "Danke, ich melde mich.");
+    let fake = Fake::start(|_| ok(anthropic(r#"{"antwort":["Hallo,","gern."]}"#))).await;
+    setup.set_up_anthropic(&fake);
+    let revise = async |draft: &str, instructions: &[&str]| {
+        setup
+            .core
+            .assistant_revise_reply(
+                setup.inbox.clone(),
+                THREAD.into(),
+                setup.message(),
+                draft.into(),
+                instructions.iter().map(|text| (*text).into()).collect(),
+            )
+            .await
+    };
+    assert!(matches!(
+        revise("Gern.", &["kürzer"]).await,
+        Err(AssistantError::NoConsent { .. })
+    ));
+    assert_eq!(fake.count(), 0);
+
+    setup.grant_consent();
+    let first = revise("Ich komme gern.", &["fünf Termine"]).await;
+    assert_eq!(first.as_deref(), Ok("Hallo,\n\ngern."));
+    revise("Zweiter Entwurf.", &["fünf Termine", "kürzer"])
+        .await
+        .expect("second round");
+    let request = fake.last();
+    for part in [
+        "Bitte bis Freitag zusagen.",
+        "Zweiter Entwurf.",
+        "1. fünf Termine",
+        "kürzer",
+    ] {
+        assert!(request.contains(part), "{part}: {request}");
+    }
+    assert!(!request.contains("Ich komme gern."));
+    assert!(!request.contains("ich melde mich"));
+
+    // Too long: a clear error and no request.
+    let long = "x".repeat(mail_assistant::MAX_MAIL_TEXT_CHARS);
+    assert!(matches!(
+        revise("Gern.", &[&long, "kürzer"]).await,
+        Err(AssistantError::TooLong { .. })
+    ));
+    assert_eq!(fake.count(), 2);
 }

@@ -34,7 +34,7 @@ pub fn schema(action: &Action) -> Value {
             "type": "string",
             "description": "Die Zusammenfassung des Gesprächs, reiner Text.",
         }),
-        Action::Reply { .. } => json!({
+        Action::Reply { .. } | Action::ReviseReply { .. } => json!({
             "type": "array",
             "items": { "type": "string" },
             "description": "Nur der Text der Antwort, ohne Betreff und ohne Empfänger, ein Eintrag je Absatz.",

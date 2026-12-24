@@ -3697,6 +3697,36 @@ pub fn rephrase_tooltip_in(language: Language) -> &'static str {
     }
 }
 
+/// Ergänzung zu deiner Nachricht
+///
+/// The same heading when the open message is one's own.
+pub fn reply_suggestion_own() -> &'static str {
+    reply_suggestion_own_in(crate::language())
+}
+
+/// [`reply_suggestion_own`] in a given language.
+pub fn reply_suggestion_own_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Ergänzung zu deiner Nachricht",
+        Language::English => "Addition to your message",
+    }
+}
+
+/// Antwortvorschlag an {name}
+///
+/// Heading of the card, naming whose message is answered.
+pub fn reply_suggestion_to(name: impl std::fmt::Display) -> String {
+    reply_suggestion_to_in(crate::language(), name)
+}
+
+/// [`reply_suggestion_to`] in a given language.
+pub fn reply_suggestion_to_in(language: Language, name: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("Antwortvorschlag an {name}", name = name),
+        Language::English => format!("Reply suggestion to {name}", name = name),
+    }
+}
+
 /// Fortsetzen
 pub fn resume() -> &'static str {
     resume_in(crate::language())
@@ -3707,6 +3737,75 @@ pub fn resume_in(language: Language) -> &'static str {
     match language {
         Language::German => "Fortsetzen",
         Language::English => "Resume",
+    }
+}
+
+/// Ändern
+pub fn revise_reply() -> &'static str {
+    revise_reply_in(crate::language())
+}
+
+/// [`revise_reply`] in a given language.
+pub fn revise_reply_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Ändern",
+        Language::English => "Revise",
+    }
+}
+
+/// Was soll anders sein? Zum Beispiel: fünf Termine vorschlagen
+pub fn revise_reply_placeholder() -> &'static str {
+    revise_reply_placeholder_in(crate::language())
+}
+
+/// [`revise_reply_placeholder`] in a given language.
+pub fn revise_reply_placeholder_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Was soll anders sein? Zum Beispiel: fünf Termine vorschlagen",
+        Language::English => "What should be different? For example: suggest five dates",
+    }
+}
+
+/// Gespräch, Entwurf und Anweisungen sind zusammen zu lang für den Assistenten (Zeichen: {chars}, höchstens {limit}). Fass dich kürzer oder lass die Antwort neu vorschlagen.
+pub fn revise_too_long(chars: u64, limit: u64) -> String {
+    revise_too_long_in(crate::language(), chars, limit)
+}
+
+/// [`revise_too_long`] in a given language.
+pub fn revise_too_long_in(language: Language, chars: u64, limit: u64) -> String {
+    match language {
+        Language::German => format!("Gespräch, Entwurf und Anweisungen sind zusammen zu lang für den Assistenten (Zeichen: {chars}, höchstens {limit}). Fass dich kürzer oder lass die Antwort neu vorschlagen.", chars = chars, limit = limit),
+        Language::English => format!("Conversation, draft and instructions together are too long for the assistant (characters: {chars}, at most {limit}). Be briefer or have the reply suggested anew.", chars = chars, limit = limit),
+    }
+}
+
+/// Eingearbeitet: {instructions}
+///
+/// Under the suggestion: the instructions of this round, separated by a dot.
+pub fn revised_by(instructions: impl std::fmt::Display) -> String {
+    revised_by_in(crate::language(), instructions)
+}
+
+/// [`revised_by`] in a given language.
+pub fn revised_by_in(language: Language, instructions: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("Eingearbeitet: {instructions}", instructions = instructions),
+        Language::English => format!("Worked in: {instructions}", instructions = instructions),
+    }
+}
+
+/// {who} überarbeitet den Vorschlag …
+///
+/// {who} as in summarizing.
+pub fn revising_reply(who: impl std::fmt::Display) -> String {
+    revising_reply_in(crate::language(), who)
+}
+
+/// [`revising_reply`] in a given language.
+pub fn revising_reply_in(language: Language, who: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("{who} überarbeitet den Vorschlag …", who = who),
+        Language::English => format!("{who} is revising the suggestion …", who = who),
     }
 }
 
@@ -4314,16 +4413,31 @@ pub fn suggest_folder_tooltip_in(language: Language) -> &'static str {
     }
 }
 
-/// Eine Antwort auf die letzte Nachricht der Gegenseite vorschlagen lassen. Gesendet wird nichts.
-pub fn suggest_reply_tooltip() -> &'static str {
-    suggest_reply_tooltip_in(crate::language())
+/// Eine Ergänzung zu deiner eigenen offenen Nachricht vorschlagen lassen. Für eine andere Nachricht klapp deine zu. Gesendet wird nichts.
+pub fn suggest_reply_own_tooltip() -> &'static str {
+    suggest_reply_own_tooltip_in(crate::language())
+}
+
+/// [`suggest_reply_own_tooltip`] in a given language.
+pub fn suggest_reply_own_tooltip_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Eine Ergänzung zu deiner eigenen offenen Nachricht vorschlagen lassen. Für eine andere Nachricht klapp deine zu. Gesendet wird nichts.",
+        Language::English => "Have an addition to your own open message suggested. For another message, collapse yours. Nothing is sent.",
+    }
+}
+
+/// Eine Antwort auf die offene Nachricht von {name} vorschlagen lassen. Gesendet wird nichts.
+///
+/// The same message the button “Reply” answers.
+pub fn suggest_reply_tooltip(name: impl std::fmt::Display) -> String {
+    suggest_reply_tooltip_in(crate::language(), name)
 }
 
 /// [`suggest_reply_tooltip`] in a given language.
-pub fn suggest_reply_tooltip_in(language: Language) -> &'static str {
+pub fn suggest_reply_tooltip_in(language: Language, name: impl std::fmt::Display) -> String {
     match language {
-        Language::German => "Eine Antwort auf die letzte Nachricht der Gegenseite vorschlagen lassen. Gesendet wird nichts.",
-        Language::English => "Have a reply to the other side’s last message suggested. Nothing is sent.",
+        Language::German => format!("Eine Antwort auf die offene Nachricht von {name} vorschlagen lassen. Gesendet wird nichts.", name = name),
+        Language::English => format!("Have a reply to the open message from {name} suggested. Nothing is sent.", name = name),
     }
 }
 

@@ -10,8 +10,10 @@
 //! shown, and nothing goes out.
 //!
 //! "Antwort vorschlagen" next to it works the same way. The finished
-//! suggestion opens the ordinary reply window and is a draft from then on;
-//! nothing here can send it (`writing_assistant::tests`).
+//! suggestion stands on its card, with a field below for what should be
+//! different ("schlag fünf Termine vor"), as often as one likes (#11903).
+//! "Übernehmen" puts it into the ordinary reply window, and it is a draft
+//! from then on; nothing here can send it (`writing_assistant::tests`).
 //!
 //! "Ordner vorschlagen" ends in a button "Verschieben nach …". Only a click
 //! on it moves the conversation, through the same [`Mailbox::file`] as
@@ -20,6 +22,7 @@
 use std::collections::HashMap;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
@@ -27,10 +30,11 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use mail_core::{AssistantError, AssistantSource, ComposeKind, FolderSuggestion};
 
+use crate::assistant_panel::{assistant_heading, assistant_panel, mark};
 use crate::assistant_settings::origin;
 use crate::context_menu::Target;
 use crate::settings::Section;
-use crate::{Mailbox, Symbol, quiet, tool};
+use crate::{Mailbox, Symbol, name_or_address, quiet, reply_target, tool};
 
 /// What is shown for a conversation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,11 +67,62 @@ pub(crate) struct Summaries {
     per: HashMap<(String, String), Display>,
 }
 
-/// A suggested reply per conversation, and which message it answers. Gone
-/// as soon as it is opened: then it is a draft.
+/// A suggested reply per conversation, and which message it answers: the one
+/// "Antworten" means ([`reply_target`]) at the click. The core hands the model
+/// the conversation only up to there, so newer mail does not change it. Gone
+/// as soon as it is taken over: then it is a draft. Only in memory, like the
+/// whole round of instructions.
 #[derive(Default)]
 pub(crate) struct ReplySuggestions {
-    per: HashMap<(String, String), (Display, String)>,
+    per: HashMap<(String, String), SuggestedReply>,
+    /// Counts the requests: an answer to an older one is dropped.
+    request: u64,
+}
+
+struct SuggestedReply {
+    /// The folder the conversation was opened in; the message belongs to it.
+    folder: String,
+    /// The message it answers.
+    answered: String,
+    /// The card's heading, naming whose message that is.
+    title: String,
+    /// The text so far and its source. `None` until the first one arrives.
+    draft: Option<(String, String)>,
+    /// What is worked into `draft`, oldest first.
+    instructions: Vec<String>,
+    /// Running, or why the last request failed. Never [`Display::Done`].
+    notice: Option<Display>,
+    request: u64,
+    field: Entity<InputState>,
+    _enter: Subscription,
+}
+
+impl ReplySuggestions {
+    /// The entry that waits for the answer to `request`. `None` if it was
+    /// closed in the meantime, or asked for anew: then the answer is dropped.
+    fn awaiting(&mut self, key: &(String, String), request: u64) -> Option<&mut SuggestedReply> {
+        self.per
+            .get_mut(key)
+            .filter(|entry| entry.request == request)
+    }
+}
+
+impl SuggestedReply {
+    fn running(&self) -> bool {
+        matches!(self.notice, Some(Display::Running { .. }))
+    }
+}
+
+/// The error of a revision: "too long" is about all of the round here, not
+/// about the conversation alone.
+fn revision_error(error: &AssistantError) -> Display {
+    match error {
+        AssistantError::TooLong { chars, limit } => Display::Error {
+            notice: mail_texts::revise_too_long(*chars, *limit),
+            to_settings: false,
+        },
+        other => error_display(other),
+    }
 }
 
 /// A suggested folder per conversation. Gone with the click that moves it.
@@ -135,14 +190,6 @@ impl Card {
 /// buttons with their names, in German, next to "Allen antworten". Below it
 /// they would push each other and "Schließen" out of the window.
 const BUTTONS_FIT: f32 = 800.0;
-
-/// The message a suggested reply answers: the last one that is not from the
-/// account itself. The instructions to the model say the same
-/// (`prompts/reply.txt`); taking the last expanded message instead, as the
-/// ordinary reply button does, could address the wrong person.
-fn message_to_answer(messages: &[mail_core::MessageInfo]) -> Option<&mail_core::MessageInfo> {
-    messages.iter().rev().find(|message| !message.from_me)
-}
 
 /// The account of a folder id (`account/path`).
 pub(crate) fn account_of(folder_id: &str) -> &str {
@@ -250,14 +297,17 @@ impl Mailbox {
         let key = self.summary_key()?;
         let running = |display: Option<&Display>| matches!(display, Some(Display::Running { .. }));
         let summary = running(self.summaries.per.get(&key));
-        let reply = running(self.reply_suggestions.per.get(&key).map(|entry| &entry.0));
+        let reply = self
+            .reply_suggestions
+            .per
+            .get(&key)
+            .is_some_and(SuggestedReply::running);
         let folder = running(
             self.folder_suggestions
                 .per
                 .get(&key)
                 .map(|entry| &entry.display),
         );
-        let answerable = message_to_answer(&self.messages).is_some();
         type Action = fn(&mut Mailbox, &mut Window, &mut Context<Mailbox>);
         let entries: [(&str, Symbol, bool, Action); 3] = [
             (
@@ -269,7 +319,7 @@ impl Mailbox {
             (
                 mail_texts::suggest_reply(),
                 Symbol::Reply,
-                reply || !answerable,
+                reply,
                 Self::suggest_reply,
             ),
             (
@@ -385,98 +435,180 @@ impl Mailbox {
             return None;
         }
         let key = self.summary_key()?;
-        let running = matches!(
-            self.reply_suggestions.per.get(&key),
-            Some((Display::Running { .. }, _))
-        );
-        let answerable = message_to_answer(&self.messages).is_some();
+        let running = self
+            .reply_suggestions
+            .per
+            .get(&key)
+            .is_some_and(SuggestedReply::running);
+        let target = reply_target(&self.messages, &self.expanded)?;
         Some(
             Button::new("antwort-vorschlagen") // i18n: keep — element id
                 .ghost()
                 .small()
                 .icon(Symbol::Reply)
                 .label(mail_texts::suggest_reply())
-                .tooltip(if !answerable {
-                    mail_texts::no_message_to_answer()
-                } else if self.assistant.consented(&key.0) {
-                    mail_texts::suggest_reply_tooltip()
+                .tooltip(if !self.assistant.consented(&key.0) {
+                    mail_texts::not_enabled_for_account().to_owned()
+                } else if target.from_me {
+                    mail_texts::suggest_reply_own_tooltip().to_owned()
                 } else {
-                    mail_texts::not_enabled_for_account()
+                    mail_texts::suggest_reply_tooltip(name_or_address(&target.from))
                 })
                 .loading(running)
-                .disabled(running || !answerable)
+                .disabled(running)
                 .on_click(cx.listener(|this, _, window, cx| this.suggest_reply(window, cx))),
         )
     }
 
     fn suggest_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(core), Some((folder, thread)), Some(answered)) = (
+        let (Some(core), Some((folder, thread)), Some(target)) = (
             self.core.clone(),
             self.current_thread(),
-            message_to_answer(&self.messages).map(|message| message.id.clone()),
+            reply_target(&self.messages, &self.expanded),
         ) else {
             return;
         };
+        let answered = target.id.clone();
+        let title = if target.from_me {
+            mail_texts::reply_suggestion_own().to_owned()
+        } else {
+            mail_texts::reply_suggestion_to(name_or_address(&target.from))
+        };
         // The account of the conversation is the one that replies
-        // (`open_suggested_reply`), so its consent counts.
+        // (`adopt_reply_suggestion`), so its consent counts.
         let key = (account_of(&folder).to_owned(), thread.clone());
+        let field = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(mail_texts::revise_reply_placeholder())
+        });
+        let enter = cx.subscribe_in(&field, window, |this, _, event, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                this.revise_reply(window, cx);
+            }
+        });
+        let request = self.next_reply_request();
+        let mut entry = SuggestedReply {
+            folder: folder.clone(),
+            answered: answered.clone(),
+            title,
+            draft: None,
+            instructions: Vec::new(),
+            notice: None,
+            request,
+            field,
+            _enter: enter,
+        };
         if !self.assistant.consented(&key.0) {
-            let display = error_display(&AssistantError::NoConsent {
+            entry.notice = Some(error_display(&AssistantError::NoConsent {
                 account_id: String::new(),
-            });
-            self.reply_suggestions.per.insert(key, (display, answered));
+            }));
+            self.reply_suggestions.per.insert(key, entry);
             cx.notify();
             return;
         }
-        let source = self.assistant.source.clone();
-        let origin = origin(&source).unwrap_or_default();
-        let running = Display::Running {
-            origin: origin.clone(),
-            ollama: matches!(source, AssistantSource::Ollama { .. }),
-        };
-        self.reply_suggestions
-            .per
-            .insert(key.clone(), (running, answered.clone()));
+        let (running, origin) = self.reply_running();
+        entry.notice = Some(running);
+        self.reply_suggestions.per.insert(key.clone(), entry);
         cx.notify();
         self.in_core(
             window,
             cx,
-            async move { core.assistant_suggest_reply(folder, thread, None).await },
-            move |this, result, window, cx| {
-                let here = this.summary_key().as_ref() == Some(&key);
-                let still_last =
-                    message_to_answer(&this.messages).is_some_and(|last| last.id == answered);
-                // If the display was closed in the meantime, it stays closed.
-                let Some((entry, _)) = this.reply_suggestions.per.get_mut(&key) else {
+            async move {
+                core.assistant_suggest_reply(folder, thread, answered, None)
+                    .await
+            },
+            move |this, result, _window, _cx| {
+                let Some(entry) = this.reply_suggestions.awaiting(&key, request) else {
                     return;
                 };
-                *entry = match result {
-                    // The model may have answered the newer message.
-                    Ok(_) if here && !still_last => Display::Error {
-                        notice: mail_texts::reply_suggestion_outdated().to_owned(),
-                        to_settings: false,
-                    },
-                    Ok(text) => Display::Done { text, origin },
-                    Err(error) => error_display(&error),
-                };
-                // Whoever reads or writes something else is not interrupted:
-                // the card waits in the conversation.
-                if here && this.compose.is_none() {
-                    this.open_suggested_reply(window, cx);
+                match result {
+                    Ok(text) => {
+                        entry.draft = Some((text, origin));
+                        entry.notice = None;
+                    }
+                    Err(error) => entry.notice = Some(error_display(&error)),
                 }
             },
         );
     }
 
-    /// Opens the finished suggestion as an ordinary reply. From then on it is
-    /// a draft like any other.
-    fn open_suggested_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn next_reply_request(&mut self) -> u64 {
+        self.reply_suggestions.request += 1;
+        self.reply_suggestions.request
+    }
+
+    /// The running display of a request about a reply, and its origin.
+    fn reply_running(&self) -> (Display, String) {
+        let source = &self.assistant.source;
+        let origin = origin(source).unwrap_or_default();
+        let running = Display::Running {
+            origin: origin.clone(),
+            ollama: matches!(source, AssistantSource::Ollama { .. }),
+        };
+        (running, origin)
+    }
+
+    /// Enter in the field below the suggestion, or "Ändern": the model gets
+    /// the text so far and every instruction of this round. The old text stays
+    /// until a new one is there, and after an error the instruction does too.
+    fn revise_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(core), Some(key)) = (self.core.clone(), self.summary_key()) else {
+            return;
+        };
+        let (running, origin) = self.reply_running();
+        let request = self.next_reply_request();
+        let Some(entry) = self.reply_suggestions.per.get_mut(&key) else {
+            return;
+        };
+        let instruction = entry.field.read(cx).value().trim().to_owned();
+        let Some((draft, _)) = entry.draft.clone() else {
+            return;
+        };
+        if instruction.is_empty() || entry.running() {
+            return;
+        }
+        entry.notice = Some(running);
+        entry.request = request;
+        let mut instructions = entry.instructions.clone();
+        instructions.push(instruction);
+        let (folder, answered) = (entry.folder.clone(), entry.answered.clone());
+        let (thread, sent) = (key.1.clone(), instructions.clone());
+        cx.notify();
+        self.in_core(
+            window,
+            cx,
+            async move {
+                core.assistant_revise_reply(folder, thread, answered, draft, sent)
+                    .await
+            },
+            move |this, result, window, cx| {
+                let Some(entry) = this.reply_suggestions.awaiting(&key, request) else {
+                    return;
+                };
+                match result {
+                    Ok(text) => {
+                        entry.draft = Some((text, origin));
+                        entry.instructions = instructions;
+                        entry.notice = None;
+                        entry
+                            .field
+                            .update(cx, |field, cx| field.set_value("", window, cx));
+                    }
+                    Err(error) => entry.notice = Some(revision_error(&error)),
+                }
+            },
+        );
+    }
+
+    /// "Übernehmen": puts the suggestion into an ordinary reply to the message
+    /// it answers. From then on it is a draft like any other.
+    fn adopt_reply_suggestion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(key) = self.summary_key() else {
             return;
         };
-        let Some((Display::Done { text, origin }, answered)) =
-            self.reply_suggestions.per.get(&key).cloned()
-        else {
+        let Some(entry) = self.reply_suggestions.per.get(&key) else {
+            return;
+        };
+        let (Some((text, origin)), answered) = (entry.draft.clone(), entry.answered.clone()) else {
             return;
         };
         self.open_compose_for(
@@ -653,11 +785,107 @@ impl Mailbox {
     }
 
     pub(crate) fn reply_suggestion_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (display, _) = self
+        let entry = self
             .summary_key()
-            .and_then(|key| self.reply_suggestions.per.get(&key))?
-            .clone();
-        Some(self.card(Card::Reply, display, None, cx))
+            .and_then(|key| self.reply_suggestions.per.get(&key))?;
+        let Some((text, origin)) = &entry.draft else {
+            let display = entry.notice.clone()?;
+            return Some(self.card(Card::Reply, display, None, cx));
+        };
+        let running = entry.running();
+        let theme = cx.theme();
+        let frame = card_frame(Card::Reply, cx)
+            .child(self.card_head(Card::Reply, entry.title.clone(), origin, cx))
+            .child(
+                div()
+                    .whitespace_normal()
+                    .when(running, |text| text.opacity(0.5))
+                    .child(text.clone()),
+            )
+            .when(!entry.instructions.is_empty(), |card| {
+                let list = entry.instructions.join(" · ");
+                card.child(quiet(mail_texts::revised_by(list), cx).whitespace_normal())
+            })
+            .children(entry.notice.as_ref().map(|notice| {
+                match notice {
+                    Display::Running { origin, ollama } => h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(Spinner::new().small().color(theme.muted_foreground))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .whitespace_normal()
+                                .text_color(theme.muted_foreground)
+                                .child(running_with(
+                                    mail_texts::revising_reply(who(origin)),
+                                    *ollama,
+                                )),
+                        ),
+                    Display::Error { notice, .. }
+                    | Display::Hint { notice }
+                    | Display::Done { text: notice, .. } => h_flex()
+                        .gap_2()
+                        .items_start()
+                        .child(
+                            Icon::new(Symbol::CircleX)
+                                .small()
+                                .text_color(mark(theme.danger, theme)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .whitespace_normal()
+                                .child(notice.clone()),
+                        ),
+                }
+            }))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&entry.field).small().disabled(running)),
+                    )
+                    .child(
+                        Button::new("antwortvorschlag-aendern") // i18n: keep — element id
+                            .outline()
+                            .small()
+                            .icon(Symbol::Sparkles)
+                            .label(mail_texts::revise_reply())
+                            .disabled(running)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.revise_reply(window, cx)),
+                            ),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(
+                        Button::new("antwortvorschlag-uebernehmen") // i18n: keep — element id
+                            .primary()
+                            .small()
+                            .label(mail_texts::apply())
+                            .disabled(running)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.adopt_reply_suggestion(window, cx)
+                            })),
+                    )
+                    .child(
+                        quiet(mail_texts::reply_suggestion_ready(), cx)
+                            .flex_1()
+                            .min_w_0()
+                            .whitespace_normal(),
+                    ),
+            );
+        Some(frame.into_any_element())
     }
 
     pub(crate) fn folder_suggestion_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -670,6 +898,24 @@ impl Mailbox {
         Some(self.card(Card::Folder, entry.display.clone(), to, cx))
     }
 
+    fn card_close(&self, kind: Card, cx: &Context<Self>) -> Button {
+        tool(kind.close_id(), Symbol::X, mail_texts::close())
+            .xsmall()
+            .on_click(cx.listener(move |this, _, _window, cx| match kind {
+                Card::Summary => this.close_summary(cx),
+                Card::Reply => this.close_reply_suggestion(cx),
+                Card::Folder => this.close_folder_suggestion(cx),
+            }))
+    }
+
+    fn card_head(&self, kind: Card, title: String, origin: &str, cx: &Context<Self>) -> Div {
+        assistant_heading(title, origin, cx).child(self.card_close(kind, cx))
+    }
+
+    /// A finished folder or summary, and what is running or went wrong with
+    /// any of the three. A reply that is there has its own card
+    /// ([`Self::reply_suggestion_card`]).
+    ///
     /// `move_to`: the folder's name on the button, only for [`Card::Folder`].
     fn card(
         &self,
@@ -678,31 +924,12 @@ impl Mailbox {
         move_to: Option<String>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let reply = kind == Card::Reply;
         let theme = cx.theme();
-        let frame = |color: Hsla| {
-            v_flex()
-                .id(kind.id())
-                .mt_3()
-                .p_3()
-                .gap_2()
-                .rounded_md()
-                .border_1()
-                .border_color(color)
-                .bg(theme.muted.opacity(0.5))
-                .text_sm()
-                .font_weight(FontWeight::NORMAL)
-        };
-        let close = tool(kind.close_id(), Symbol::X, mail_texts::close())
-            .xsmall()
-            .on_click(cx.listener(move |this, _, _window, cx| match kind {
-                Card::Summary => this.close_summary(cx),
-                Card::Reply => this.close_reply_suggestion(cx),
-                Card::Folder => this.close_folder_suggestion(cx),
-            }));
+        let frame = card_frame(kind, cx);
+        let close = self.card_close(kind, cx);
 
         let card = match display {
-            Display::Running { origin, ollama } => frame(theme.border).child(
+            Display::Running { origin, ollama } => frame.child(
                 h_flex()
                     .gap_2()
                     .items_center()
@@ -716,32 +943,11 @@ impl Mailbox {
                             .child(kind.running(&origin, ollama)),
                     ),
             ),
-            Display::Done { text, origin } => frame(theme.border)
-                .child(
-                    h_flex()
-                        .gap_1p5()
-                        .items_center()
-                        .child(
-                            Icon::new(Symbol::Sparkles)
-                                .small()
-                                .text_color(theme.muted_foreground),
-                        )
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(kind.title()))
-                        .child(
-                            quiet(mail_texts::suggestion_check(&origin), cx)
-                                .flex_1()
-                                .min_w_0()
-                                .truncate(),
-                        )
-                        .child(close),
-                )
+            Display::Done { text, origin } => frame
+                .child(self.card_head(kind, kind.title().to_owned(), &origin, cx))
                 // A suggested folder stands on its button.
                 .when(move_to.is_none(), |card| {
-                    card.child(div().whitespace_normal().child(if reply {
-                        mail_texts::reply_suggestion_ready().to_owned()
-                    } else {
-                        text
-                    }))
+                    card.child(div().whitespace_normal().child(text))
                 })
                 .when_some(move_to, |card, name| {
                     let label = mail_texts::move_to_folder_named(&name);
@@ -767,21 +973,8 @@ impl Mailbox {
                                 })),
                         ),
                     )
-                })
-                .when(reply, |card| {
-                    card.child(
-                        h_flex().child(
-                            Button::new("antwortvorschlag-oeffnen") // i18n: keep — element id
-                                .outline()
-                                .small()
-                                .label(mail_texts::open_as_reply())
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.open_suggested_reply(window, cx)
-                                })),
-                        ),
-                    )
                 }),
-            Display::Hint { notice } => frame(theme.border).child(
+            Display::Hint { notice } => frame.child(
                 h_flex()
                     .gap_2()
                     .items_start()
@@ -812,11 +1005,15 @@ impl Mailbox {
             Display::Error {
                 notice,
                 to_settings,
-            } => frame(theme.danger.opacity(0.5)).child(
+            } => frame.child(
                 h_flex()
                     .gap_2()
                     .items_start()
-                    .child(Icon::new(Symbol::CircleX).small().text_color(theme.danger))
+                    .child(
+                        Icon::new(Symbol::CircleX)
+                            .small()
+                            .text_color(mark(theme.danger, theme)),
+                    )
                     .child(
                         v_flex()
                             .flex_1()
@@ -843,11 +1040,15 @@ impl Mailbox {
     }
 }
 
+fn card_frame(kind: Card, cx: &App) -> Stateful<Div> {
+    assistant_panel(cx).id(kind.id()).mt_3()
+}
+
 #[cfg(test)]
 mod tests {
     // Not `super::*`: that pulls in `gpui_kit::*`, and its `test` shadows
     // `#[test]` (#7313).
-    use super::{Display, account_of, error_display, running_sentence};
+    use super::{Display, account_of, error_display, revision_error, running_sentence};
     use mail_core::AssistantError;
 
     #[test]
@@ -974,5 +1175,23 @@ mod tests {
         let ollama = running_sentence("von Ollama llama3.1:8b", true);
         assert!(ollama.starts_with("Ollama llama3.1:8b fasst zusammen …"));
         assert!(ollama.contains("lädt Ollama es zuerst"));
+    }
+
+    /// "Too long" while revising names everything that counts; other errors
+    /// read as anywhere else.
+    #[test]
+    fn revision_error_speaks_of_the_whole_round() {
+        let (sentence, to_settings) = parsed(revision_error(&AssistantError::TooLong {
+            chars: 150_001,
+            limit: 150_000,
+        }));
+        assert!(
+            sentence.starts_with("Gespräch, Entwurf und Anweisungen"),
+            "{sentence}"
+        );
+        assert!(sentence.contains("höchstens 150000"), "{sentence}");
+        assert!(!to_settings);
+        let timeout = AssistantError::Timeout { seconds: 300 };
+        assert_eq!(revision_error(&timeout), error_display(&timeout));
     }
 }

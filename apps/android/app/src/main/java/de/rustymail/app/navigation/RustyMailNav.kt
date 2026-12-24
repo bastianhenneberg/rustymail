@@ -58,7 +58,7 @@ import de.rustymail.app.lesen.ReadingLook
 import de.rustymail.app.lesen.Stapel
 import de.rustymail.app.lesen.Suggestion
 import de.rustymail.app.lesen.SummaryViewModel
-import de.rustymail.app.lesen.messageToAnswer
+import de.rustymail.app.lesen.antwortziel
 import de.rustymail.app.postfach.PostfachAktionen
 import de.rustymail.app.postfach.PostfachScreen
 import de.rustymail.app.postfach.PostfachViewModel
@@ -332,9 +332,8 @@ private fun Gespraech(
         viewModel { SummaryViewModel(graph.kern, Gespraechsort(route.ordnerId, route.threadId), texts = graph.texts) }
     val attachments = attachments(graph)
     val ort = Gespraechsort(route.ordnerId, route.threadId)
-    val toAnswer = { messageToAnswer(gespraech.zustand.value.nachrichten)?.id }
     DisposableEffect(ort) {
-        graph.suggestions.enter(ort, toAnswer)
+        graph.suggestions.enter(ort)
         onDispose { graph.suggestions.leave(ort) }
     }
     // Wieder oben im Stapel, also zurück aus der Schreibmaske — oder aus den Einstellungen des Assistenten.
@@ -402,10 +401,13 @@ private fun Gespraech(
                 }
 
                 override fun suggestReply() {
-                    toAnswer()?.let { graph.suggestions.suggestReply(ort, it, ::open) }
+                    val now = gespraech.zustand.value
+                    antwortziel(now.nachrichten, now.stapel)?.let {
+                        graph.suggestions.suggestReply(ort, it.id, ::open)
+                    }
                 }
 
-                override fun openReply() = graph.suggestions.openReply(ort, toAnswer(), ::open)
+                override fun openReply() = graph.suggestions.openReply(ort, ::open)
 
                 override fun closeReply() = graph.suggestions.closeReply(ort)
 

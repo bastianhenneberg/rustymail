@@ -172,6 +172,7 @@ pub fn test_mail(text: &str) -> MailContent {
             date_ms: 1_798_207_380_000,
             subject: "Angebot Fenster".into(),
             text: text.into(),
+            quoted: String::new(),
             from_me: false,
             attachments: vec!["angebot.pdf".into()],
         }],

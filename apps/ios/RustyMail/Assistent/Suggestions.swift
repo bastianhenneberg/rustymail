@@ -30,11 +30,6 @@ struct ConversationSuggestions: Equatable {
     var folder: Suggestion?
 }
 
-/// The message a reply answers: the last one from somebody else.
-func messageToAnswer(_ messages: [MessageInfo]) -> MessageInfo? {
-    messages.last { !$0.fromMe }
-}
-
 /// „Antwort vorschlagen“ and „Ordner vorschlagen“, as on the desktop (A1, A2).
 /// Lives as long as the app, not the screen: who leaves the conversation finds
 /// the card there on coming back. Only the core's memory and this one hold it.
@@ -48,56 +43,45 @@ final class Suggestions {
     private let quelle: any KernQuelle
     @ObservationIgnored private var replyTasks: [ConversationPlace: Task<Void, Never>] = [:]
     @ObservationIgnored private var folderTasks: [ConversationPlace: Task<Void, Never>] = [:]
-    /// The conversation in front of the person, with the message to answer there.
-    @ObservationIgnored private var inFront: (place: ConversationPlace, toAnswer: @MainActor () -> String?)?
+    /// The conversation in front of the person.
+    @ObservationIgnored private var inFront: ConversationPlace?
 
     init(quelle: any KernQuelle) {
         self.quelle = quelle
     }
 
-    /// The screen of `place` is in front; `toAnswer` is asked when a reply arrives.
-    func enter(_ place: ConversationPlace, toAnswer: @escaping @MainActor () -> String?) {
-        inFront = (place, toAnswer)
+    func enter(_ place: ConversationPlace) {
+        inFront = place
     }
 
     func leave(_ place: ConversationPlace) {
-        if inFront?.place == place { inFront = nil }
+        if inFront == place { inFront = nil }
     }
 
-    /// Asks for a reply to `answered`. If the person is still in the
+    /// Asks for a reply to `answered`, the same message „Antworten“ means
+    /// (`antwortziel`). The core hands the model the conversation only up to
+    /// there, so newer mail does not change the answer. If the person is still in the
     /// conversation when it arrives, `open` opens it; otherwise the card waits.
     @discardableResult
     func suggestReply(_ place: ConversationPlace, answered: String, open: @escaping @MainActor (SuggestedReply) -> Void) -> Task<Void, Never> {
         replyTasks[place]?.cancel()
         let task = Task {
             let result = await ask(place, \.reply, T.suggestingReply) { kern, origin in
-                let text = try await kern.assistentAntwortVorschlagen(ordnerId: place.folderId, threadId: place.threadId)
+                let text = try await kern.assistentAntwortVorschlagen(ordnerId: place.folderId, threadId: place.threadId, nachrichtId: answered)
                 return .reply(SuggestedReply(text: text, origin: origin, answered: answered))
             }
             // Closed or asked again while running: the answer is dropped.
             guard !Task.isCancelled else { return }
-            guard case let .reply(reply)? = result, let here = inFront, here.place == place else {
-                change(place) { $0.reply = result }
-                return
-            }
-            show(reply, at: place, toAnswer: here.toAnswer(), open: open)
+            change(place) { $0.reply = result }
+            if inFront == place { openReply(place, open: open) }
         }
         replyTasks[place] = task
         return task
     }
 
-    /// „Als Antwort öffnen“: opens the reply, or says that a newer message came.
-    func openReply(_ place: ConversationPlace, toAnswer: String?, open: (SuggestedReply) -> Void) {
+    /// „Als Antwort öffnen“: opens the waiting reply.
+    func openReply(_ place: ConversationPlace, open: (SuggestedReply) -> Void) {
         guard case let .reply(reply)? = shown[place]?.reply else { return }
-        show(reply, at: place, toAnswer: toAnswer, open: open)
-    }
-
-    /// The model may have answered a message that is no longer the last one.
-    private func show(_ reply: SuggestedReply, at place: ConversationPlace, toAnswer: String?, open: (SuggestedReply) -> Void) {
-        guard reply.answered == toAnswer else {
-            change(place) { $0.reply = .trouble(.failed(T.replySuggestionOutdated, settings: false)) }
-            return
-        }
         closeReply(place)
         open(reply)
     }

@@ -63,6 +63,33 @@ async fn folder_suggestion_with_enforced_schema() {
     assert!(payload.get("keep_alive").is_none());
 }
 
+/// A reply has a salutation, a paragraph and a closing; without the least
+/// number small models stop after the salutation. No other shape gets one.
+#[tokio::test]
+async fn a_reply_may_not_stop_after_the_salutation() {
+    let fake = Fake::start(|_| {
+        Response::json(
+            200,
+            chat(r#"{"antwort":["Hallo,","gern.","Gruß"]}"#, "stop"),
+        )
+    })
+    .await;
+    let source = Ollama::new(&fake.address, "llama3.1:8b").expect("source");
+    for action in [
+        Action::Reply { hint: None },
+        Action::ReviseReply {
+            draft: "Gern.".into(),
+            instructions: vec!["kürzer".into()],
+        },
+    ] {
+        source.run(&action, &test_mail(MAIL)).await.expect("reply");
+        let list = &fake.last_request().json()["format"]["properties"]["antwort"];
+        assert_eq!(list["type"], "array");
+        assert_eq!(list["minItems"], 3);
+        assert!(mail_assistant::schema(&action)["properties"]["antwort"]["minItems"].is_null());
+    }
+}
+
 #[tokio::test]
 async fn injected_folder_is_unusable() {
     let fake = Fake::start(|_| Response::json(200, chat(r#"{"ordner":"Bank"}"#, "stop"))).await;

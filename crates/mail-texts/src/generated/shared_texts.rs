@@ -1412,19 +1412,6 @@ pub fn no_fitting_folder_in(language: Language) -> &'static str {
     }
 }
 
-/// Im Gespräch gibt es keine Nachricht von jemand anderem.
-pub fn no_message_to_answer() -> &'static str {
-    no_message_to_answer_in(crate::language())
-}
-
-/// [`no_message_to_answer`] in a given language.
-pub fn no_message_to_answer_in(language: Language) -> &'static str {
-    match language {
-        Language::German => "Im Gespräch gibt es keine Nachricht von jemand anderem.",
-        Language::English => "There is no message from someone else in this conversation.",
-    }
-}
-
 /// Keine Nachrichten in diesem Ordner.
 pub fn no_messages_in_folder() -> &'static str {
     no_messages_in_folder_in(crate::language())
@@ -1610,19 +1597,6 @@ pub fn open_in(language: Language) -> &'static str {
     match language {
         Language::German => "Öffnen",
         Language::English => "Open",
-    }
-}
-
-/// Als Antwort öffnen
-pub fn open_as_reply() -> &'static str {
-    open_as_reply_in(crate::language())
-}
-
-/// [`open_as_reply`] in a given language.
-pub fn open_as_reply_in(language: Language) -> &'static str {
-    match language {
-        Language::German => "Als Antwort öffnen",
-        Language::English => "Open as reply",
     }
 }
 
@@ -1973,19 +1947,6 @@ pub fn reply_suggestion_in(language: Language) -> &'static str {
     match language {
         Language::German => "Antwortvorschlag",
         Language::English => "Reply suggestion",
-    }
-}
-
-/// Inzwischen ist eine neue Nachricht im Gespräch. Bitte noch einmal vorschlagen lassen.
-pub fn reply_suggestion_outdated() -> &'static str {
-    reply_suggestion_outdated_in(crate::language())
-}
-
-/// [`reply_suggestion_outdated`] in a given language.
-pub fn reply_suggestion_outdated_in(language: Language) -> &'static str {
-    match language {
-        Language::German => "Inzwischen ist eine neue Nachricht im Gespräch. Bitte noch einmal vorschlagen lassen.",
-        Language::English => "A new message has arrived in the conversation. Please ask for a suggestion again.",
     }
 }
 
