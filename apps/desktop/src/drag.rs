@@ -1245,22 +1245,24 @@ mod tests {
 
     #[test]
     fn after_a_block_left_the_next_row_takes_its_place() {
+        use std::slice::from_ref;
+
         let block = 179..194;
         // Selected from top to bottom, its beginning is out of sight: the row
         // after it is at the top, none of them above.
-        assert_eq!(first_after(186.0, &[block.clone()]), (194, 0.0));
-        assert_eq!(first_after(185.75, &[block.clone()]), (194, 0.0));
+        assert_eq!(first_after(186.0, from_ref(&block)), (194, 0.0));
+        assert_eq!(first_after(185.75, from_ref(&block)), (194, 0.0));
         // In the middle of what one sees, or below: nothing above it moves.
-        assert_eq!(first_after(175.5, &[block.clone()]), (175, 0.5));
-        assert_eq!(first_after(10.0, &[block.clone()]), (10, 0.0));
+        assert_eq!(first_after(175.5, from_ref(&block)), (175, 0.5));
+        assert_eq!(first_after(10.0, from_ref(&block)), (10, 0.0));
         // Scrolled past it: what one looks at stays.
-        assert_eq!(first_after(200.5, &[block]), (200, 0.5));
+        assert_eq!(first_after(200.5, from_ref(&block)), (200, 0.5));
         // With gaps: the row after the one at the edge, or the edge itself.
         let gaps = [170..175, 180..182, 186..188];
         assert_eq!(first_after(186.5, &gaps), (188, 0.0));
         assert_eq!(first_after(183.0, &gaps), (183, 0.0));
         // From the very top.
-        assert_eq!(first_after(0.0, &[0..15]), (15, 0.0));
+        assert_eq!(first_after(0.0, from_ref(&(0..15))), (15, 0.0));
     }
 
     #[test]

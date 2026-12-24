@@ -386,6 +386,10 @@ fn queue_thread_move(
         .messages_in_thread(&receipt.from_folder_id, thread_id)
         .map_err(store_error)?;
     if messages.is_empty() {
+        // Gone already, or the key is none of a thread at all (#2003: a draft
+        // was one). The receipt counts it out; if it was the only one, the
+        // caller gets an error.
+        tracing::warn!(%thread_id, folder_id = %receipt.from_folder_id, "no such thread to move");
         return Ok(());
     }
     let mut message_ids = Vec::with_capacity(messages.len());
@@ -829,6 +833,27 @@ mod tests {
         assert_eq!(left.len(), 2);
         assert!(store.jobs(&setup.account, 10).expect("read").is_empty());
         assert!(setup.server.moved.lock().unwrap().is_empty());
+    }
+
+    /// Asked to move what is no thread, the core says so instead of reporting
+    /// success (#2003). Next to a real one, the receipt counts only that.
+    #[tokio::test]
+    async fn moving_what_is_not_there_is_no_success() {
+        let setup = setup(&[("a", "a")]).await;
+        let put_away = async |threads: &[&str]| {
+            let threads = threads.iter().map(|id| (*id).to_owned()).collect();
+            setup
+                .core
+                .put_threads_away(setup.inbox.clone(), threads, FolderRole::Trash)
+                .await
+        };
+        let nothing = put_away(&["entwurf:x"]).await;
+        assert!(
+            matches!(nothing, Err(CoreError::NotFound { .. })),
+            "{nothing:?}"
+        );
+        let one = put_away(&["entwurf:x", "a"]).await.expect("the real one");
+        assert_eq!(one.threads, 1);
     }
 
     #[tokio::test]

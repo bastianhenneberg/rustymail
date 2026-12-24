@@ -447,10 +447,7 @@ impl Core {
     }
 
     async fn set_draft_aside(&self, folder_id: &str, key: String) -> Result<String> {
-        let id = match key.strip_prefix(OWN) {
-            Some(id) => id.to_owned(),
-            None => self.open_draft(folder_id.to_owned(), key).await?.id,
-        };
+        let id = self.open_draft(folder_id.to_owned(), key).await?.id;
         if self.store()?.set_draft_aside(&id).map_err(store_error)? {
             Ok(id)
         } else {
