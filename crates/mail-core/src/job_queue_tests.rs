@@ -69,6 +69,10 @@ pub(crate) struct Server {
     pub(crate) window: Mutex<Option<usize>>,
     /// How often all ids were asked for.
     pub(crate) id_questions: Mutex<usize>,
+    /// The next question for the ids fails.
+    pub(crate) ids_withheld: Mutex<bool>,
+    /// So many UIDs are counted whose mail cannot be seen yet.
+    pub(crate) counted_ahead: Mutex<u32>,
     uidvalidity: Mutex<u32>,
     /// Stops reading between the server's answer and its arrival here.
     hold: Mutex<Option<(Arc<Notify>, Arc<Notify>)>>,
@@ -85,7 +89,7 @@ impl Server {
     pub(crate) fn state(&self) -> SyncState {
         SyncState {
             uidvalidity: Some(*self.uidvalidity.lock().unwrap()),
-            uidnext: Some(1000),
+            uidnext: Some(1000 + *self.counted_ahead.lock().unwrap()),
             count: Some(self.spam.lock().unwrap().len() as u32),
             ..SyncState::default()
         }
@@ -181,6 +185,9 @@ impl AccountBackend for Server {
     ) -> mail_proto::Result<Option<mail_proto::IdList>> {
         self.reachable()?;
         *self.id_questions.lock().unwrap() += 1;
+        if std::mem::take(&mut *self.ids_withheld.lock().unwrap()) {
+            return Err(ProtocolError::Unreachable("too many requests".into()));
+        }
         let from: u32 = cursor.parse().expect("UID");
         let spam = self.spam.lock().unwrap();
         let ids = spam.iter().map(|mail| mail.id.clone());

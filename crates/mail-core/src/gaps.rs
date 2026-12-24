@@ -67,11 +67,27 @@ impl Core {
         backend: &dyn AccountBackend,
         folder_id: &str,
     ) -> Result<Closed> {
-        let nothing = Closed::default;
-        let hole = match self.gap_check_due(folder_id)? {
-            None => return Ok(nothing()),
-            Some(hole) => hole,
+        let Some(hole) = self.gap_check_due(folder_id)? else {
+            return Ok(Closed::default());
         };
+        let closed = self.close_gaps_from(backend, folder_id, hole).await;
+        if closed.is_err() {
+            // Not checked: the next sync tries again, from the same place.
+            match hole {
+                Some(uid) => self.look_again(folder_id, uid)?,
+                None => drop(self.gap_checks()?.remove(folder_id)),
+            }
+        }
+        closed
+    }
+
+    async fn close_gaps_from(
+        &self,
+        backend: &dyn AccountBackend,
+        folder_id: &str,
+        hole: Option<u32>,
+    ) -> Result<Closed> {
+        let nothing = Closed::default;
         let (account_id, path) = parse(folder_id)?;
         let (state, mut here, on_the_way, complete) = {
             let store = self.store()?;
@@ -152,10 +168,15 @@ impl Core {
         })
     }
 
-    /// The next sync looks at everything from `uid` on.
+    /// The next sync looks at everything from `uid` on, or from further down
+    /// if something is still open there.
     pub(crate) fn look_again(&self, folder_id: &str, uid: u32) -> Result<()> {
-        self.gap_checks()?
-            .insert(folder_id.to_owned(), GapCheck::From(uid));
+        let mut checks = self.gap_checks()?;
+        let from = match checks.get(folder_id) {
+            Some(GapCheck::From(open)) => uid.min(*open),
+            _ => uid,
+        };
+        checks.insert(folder_id.to_owned(), GapCheck::From(from));
         Ok(())
     }
 

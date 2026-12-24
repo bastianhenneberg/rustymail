@@ -66,6 +66,9 @@ async fn a_delete_on_its_way_is_no_gap() {
     let phone = Phone::new(4).await;
     *phone.server.moves.lock().unwrap() = Moves::Refused;
     phone.delete(&[2]).await;
+    phone.check_is_due();
+    phone.sync().await;
+    assert_eq!(phone.id_questions(), 0, "nothing is missing");
     phone.arrives_unnoticed(5);
     phone.check_is_due();
     phone.sync().await;
@@ -113,4 +116,50 @@ async fn a_block_behind_the_newest_window_is_fetched_too() {
     }
     phone.sync().await;
     assert_eq!(phone.shown(), (1..=9).collect::<Vec<_>>());
+}
+
+/// The same through the whole sync, on a day the check has already been done.
+#[tokio::test]
+async fn a_uid_the_server_only_counted_is_asked_for_again() {
+    let phone = Phone::new(3).await;
+    *phone.server.counted_ahead.lock().unwrap() = 1;
+    phone.sync().await;
+    assert_eq!(phone.shown(), [1, 2, 3]);
+    phone.arrives_unnoticed(1000);
+    phone.sync().await;
+    assert_eq!(phone.shown(), [1, 2, 3, 1000]);
+}
+
+/// More than one window is open. The rest comes with the next sync, even if
+/// something newer is noted in between.
+#[tokio::test]
+async fn the_rest_of_a_big_block_is_not_forgotten() {
+    let phone = Phone::new(3).await;
+    phone.sql("UPDATE folders SET uidnext = 4, server_count = 3");
+    *phone.server.window.lock().unwrap() = Some(2);
+    for number in 4..=300 {
+        phone.arrives_unnoticed(number);
+    }
+    phone.sync().await;
+    assert_eq!(phone.shown().len(), 3 + 2 + 200);
+    phone.sync().await;
+    assert_eq!(phone.shown(), (1..=300).collect::<Vec<_>>());
+}
+
+/// "Too many requests" at the wrong moment: what was open stays open.
+#[tokio::test]
+async fn a_check_that_failed_is_made_again() {
+    for noted in [Some(3), None] {
+        let phone = Phone::new(3).await;
+        phone.arrives_unnoticed(4);
+        match noted {
+            Some(uid) => phone.core.look_again("k1/j", uid).expect("noted"),
+            None => phone.check_is_due(),
+        }
+        *phone.server.ids_withheld.lock().unwrap() = true;
+        phone.sync().await;
+        assert_eq!(phone.shown(), [1, 2, 3]);
+        phone.sync().await;
+        assert_eq!(phone.shown(), [1, 2, 3, 4], "{noted:?}");
+    }
 }
