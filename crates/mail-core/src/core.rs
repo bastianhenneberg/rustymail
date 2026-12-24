@@ -2351,9 +2351,9 @@ pub(crate) fn role(folders: &mail_proto::Folder) -> FolderRole {
 
 /// The watcher's way into the core. Holds the core only weakly: if it is
 /// gone, the watcher ends instead of keeping it alive.
-struct CorePostOffice {
-    core: std::sync::Weak<Core>,
-    account_id: String,
+pub(crate) struct CorePostOffice {
+    pub(crate) core: std::sync::Weak<Core>,
+    pub(crate) account_id: String,
 }
 
 impl CorePostOffice {

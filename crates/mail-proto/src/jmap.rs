@@ -27,8 +27,8 @@ use crate::attachment;
 use crate::timestamp;
 use crate::{
     AccountBackend, Address, Backfill, Changes, Flag, Folder, Headers, IdList, Location, Lookup,
-    Notice, Notifier, Page, ProtocolError, RawLookup, Result, ServerHit, ServerSearch, SyncState,
-    missing_ids,
+    Notice, Notifier, Page, ProtocolError, PushSubscriptions, PushTarget, RawLookup, Result,
+    ServerHit, ServerSearch, SyncState, missing_ids,
 };
 
 /// What is needed from the session document.
@@ -44,6 +44,9 @@ struct ServerSession {
     /// `eventSourceUrl` (RFC 8620 §7.3): the template for the push stream.
     /// Without it only polling remains.
     event_source_template: Option<String>,
+    /// `applicationServerKey` (RFC 9749): the key the server signs its
+    /// pushes with.
+    vapid_key: Option<String>,
 }
 
 /// What a row of the thread list needs from an Email.
@@ -192,6 +195,10 @@ impl JmapBackend {
                     .and_then(Value::as_str)
                     .filter(|template| !template.is_empty())
                     .map(|template| self.complete_url(template));
+                let vapid_key = document
+                    .pointer("/capabilities/urn:ietf:params:jmap:webpush-vapid/applicationServerKey")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
 
                 Ok(ServerSession {
                     api_url,
@@ -200,6 +207,7 @@ impl JmapBackend {
                     account_id,
                     can_send,
                     event_source_template,
+                    vapid_key,
                 })
             })
             .await
@@ -1487,6 +1495,10 @@ impl AccountBackend for JmapBackend {
         })))
     }
 
+    fn push_subscriptions(&self) -> Option<&dyn PushSubscriptions> {
+        Some(self)
+    }
+
     async fn check_connection(&self) -> Result<()> {
         self.folders().await?;
         // Not an error if the server does not offer JMAP sending: then
@@ -1495,6 +1507,133 @@ impl AccountBackend for JmapBackend {
         if !self.session().await?.can_send {
             tracing::warn!("JMAP server does not offer sending");
         }
+        Ok(())
+    }
+}
+
+/// `PushSubscription` belongs to the login, not to an account: its methods
+/// take no `accountId` and need only the core capability (RFC 8620 §7.2).
+const CORE_CAPABILITY: &[&str] = &["urn:ietf:params:jmap:core"];
+
+/// What rings: delivered mail and nothing else (RFC 8621 §1.5). With
+/// `Email` every "seen" from another device would wake the phone.
+const PUSH_TYPES: &[&str] = &["EmailDelivery"];
+
+impl JmapBackend {
+    /// The subscriptions of `device`: id, and whether it is confirmed.
+    async fn push_subscriptions_of(&self, device: &str) -> Result<Vec<(String, bool)>> {
+        let response = self
+            .call_with(
+                CORE_CAPABILITY,
+                "PushSubscription/get",
+                json!({
+                    "ids": null,
+                    "properties": ["id", "deviceClientId", "verificationCode"],
+                }),
+            )
+            .await?;
+        Ok(list(&response, "list")?
+            .iter()
+            .filter(|entry| entry.get("deviceClientId").and_then(Value::as_str) == Some(device))
+            .filter_map(|entry| {
+                let id = entry.get("id").and_then(Value::as_str)?;
+                let confirmed = entry
+                    .get("verificationCode")
+                    .is_some_and(|code| !code.is_null());
+                Some((id.to_owned(), confirmed))
+            })
+            .collect())
+    }
+
+    async fn set_push(&self, arguments: Value) -> Result<Value> {
+        self.call_with(CORE_CAPABILITY, "PushSubscription/set", arguments)
+            .await
+    }
+}
+
+#[async_trait]
+impl PushSubscriptions for JmapBackend {
+    async fn vapid_key(&self) -> Result<Option<String>> {
+        Ok(self.session().await?.vapid_key.clone())
+    }
+
+    async fn subscribe(&self, device: &str, target: &PushTarget) -> Result<()> {
+        // Address and keys cannot be changed afterwards (RFC 8620 §7.2):
+        // a new one takes the place of the old one, in the same call.
+        let old: Vec<String> = self
+            .push_subscriptions_of(device)
+            .await?
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        let response = self
+            .set_push(json!({
+                "create": { NEW: {
+                    "deviceClientId": device,
+                    "url": target.url,
+                    "keys": { "p256dh": target.p256dh, "auth": target.auth },
+                    "types": PUSH_TYPES,
+                    // As long as the server allows: Stalwart gives 7 days.
+                    "expires": null,
+                }},
+                "destroy": old,
+            }))
+            .await?;
+        if response
+            .pointer(&format!("/created/{NEW}/id"))
+            .and_then(Value::as_str)
+            .is_some()
+        {
+            return Ok(());
+        }
+        let refused = response.pointer(&format!("/notCreated/{NEW}"));
+        let reason = refused
+            .and_then(|error| error.get("description").or_else(|| error.get("type")))
+            .and_then(Value::as_str)
+            .unwrap_or(mail_texts::proto_unknown());
+        Err(ProtocolError::Unexpected(format!(
+            "PushSubscription/set: {reason}"
+        )))
+    }
+
+    async fn confirm(&self, subscription_id: &str, code: &str) -> Result<()> {
+        let response = self
+            .set_push(json!({
+                "update": { subscription_id: { "verificationCode": code } }
+            }))
+            .await?;
+        check_not_updated(&response, subscription_id)
+    }
+
+    async fn renew(&self, device: &str) -> Result<bool> {
+        let confirmed = self
+            .push_subscriptions_of(device)
+            .await?
+            .into_iter()
+            .find(|(_, confirmed)| *confirmed);
+        let Some((id, _)) = confirmed else {
+            return Ok(false);
+        };
+        let response = self
+            .set_push(json!({ "update": { &id: { "expires": null } } }))
+            .await?;
+        check_not_updated(&response, &id)?;
+        Ok(true)
+    }
+
+    async fn unsubscribe(&self, device: &str) -> Result<()> {
+        let ids: Vec<String> = self
+            .push_subscriptions_of(device)
+            .await?
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        // Gone in between is as good as removed; a network error is already
+        // an error of the call.
+        self.set_push(json!({ "destroy": ids })).await?;
         Ok(())
     }
 }
@@ -2415,6 +2554,133 @@ mod tests {
             .await
             .expect_err("end of stream");
         assert!(matches!(error, ProtocolError::Unreachable(_)), "{error:?}");
+    }
+
+    /// A server that keeps push subscriptions like Stalwart 1.2.4 does.
+    fn push_script() -> (Script, Arc<Mutex<Vec<Value>>>) {
+        let kept: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let store = kept.clone();
+        let next = std::sync::atomic::AtomicU32::new(1);
+        let script: Script = Arc::new(move |method, arguments| {
+            // RFC 8620 §7.2: no accountId on these two methods.
+            if arguments.get("accountId").is_some() {
+                return json!({ "type": "invalidArguments" });
+            }
+            let mut kept = store.lock().unwrap();
+            if method == "PushSubscription/get" {
+                return json!({ "list": *kept, "notFound": [] });
+            }
+            let mut response = json!({});
+            for id in arguments["destroy"].as_array().into_iter().flatten() {
+                kept.retain(|entry| &entry["id"] != id);
+            }
+            for (name, new) in arguments["create"].as_object().into_iter().flatten() {
+                if !new["url"].as_str().unwrap().starts_with("https://") {
+                    response["notCreated"][name] = json!({
+                        "type": "invalidProperties", "description": "URL scheme is not permitted"
+                    });
+                    continue;
+                }
+                let id = format!(
+                    "s{}",
+                    next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                );
+                let mut entry = new.clone();
+                entry["id"] = json!(id);
+                entry["expires"] = json!("day 7");
+                kept.push(entry);
+                response["created"][name] = json!({ "id": id, "keys": null });
+            }
+            for (id, change) in arguments["update"].as_object().into_iter().flatten() {
+                let Some(entry) = kept.iter_mut().find(|entry| entry["id"] == json!(id)) else {
+                    response["notUpdated"][id] = json!({ "type": "notFound" });
+                    continue;
+                };
+                if change.get("verificationCode") == Some(&json!("wrong")) {
+                    response["notUpdated"][id] = json!({ "type": "invalidProperties" });
+                    continue;
+                }
+                for (field, value) in change.as_object().unwrap() {
+                    entry[field] = value.clone();
+                }
+                if change.get("expires") == Some(&Value::Null) {
+                    entry["expires"] = json!("day 14");
+                }
+            }
+            response
+        });
+        (script, kept)
+    }
+
+    fn target(url: &str) -> PushTarget {
+        PushTarget {
+            url: url.into(),
+            p256dh: "public".into(),
+            auth: "shared".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_push_subscription_from_beginning_to_end() {
+        let (script, kept) = push_script();
+        let (address, _) = fake_server(script).await;
+        let backend = JmapBackend::new(address, "b".into(), "x".into());
+        let push = backend.push_subscriptions().expect("JMAP has push");
+        // Another device of the same person, which nobody here may touch.
+        kept.lock().unwrap().push(json!({
+            "id": "tablet", "deviceClientId": "tablet", "verificationCode": "y"
+        }));
+
+        push.subscribe("phone", &target("https://push.example/a"))
+            .await
+            .expect("subscribe");
+        let entry = kept.lock().unwrap()[1].clone();
+        assert_eq!(entry["types"], json!(["EmailDelivery"]));
+        assert_eq!(entry["keys"], json!({ "p256dh": "public", "auth": "shared" }));
+        assert!(!push.renew("phone").await.expect("renew"), "not confirmed");
+
+        assert!(push.confirm("s1", "wrong").await.is_err());
+        push.confirm("s1", "right").await.expect("confirm");
+        assert!(push.renew("phone").await.expect("renew"));
+        assert_eq!(kept.lock().unwrap()[1]["expires"], "day 14");
+
+        // A new address replaces the old one instead of ringing twice.
+        push.subscribe("phone", &target("https://push.example/b"))
+            .await
+            .expect("again");
+        let urls: Vec<Value> = kept
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["deviceClientId"] == "phone")
+            .map(|entry| entry["url"].clone())
+            .collect();
+        assert_eq!(urls, ["https://push.example/b"]);
+
+        push.unsubscribe("phone").await.expect("unsubscribe");
+        push.unsubscribe("phone").await.expect("nothing left is fine");
+        let left = kept.lock().unwrap().clone();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0]["id"], "tablet");
+    }
+
+    /// Stalwart takes only https and no private addresses; the reason has to
+    /// arrive.
+    #[tokio::test]
+    async fn a_refused_push_address_says_why() {
+        let (script, _) = push_script();
+        let (address, _) = fake_server(script).await;
+        let backend = JmapBackend::new(address, "b".into(), "x".into());
+        let refused = backend
+            .push_subscriptions()
+            .unwrap()
+            .subscribe("phone", &target("http://push.example/a"))
+            .await
+            .expect_err("refused");
+        assert!(
+            refused.to_string().contains("URL scheme is not permitted"),
+            "{refused}"
+        );
     }
 
     #[tokio::test]
