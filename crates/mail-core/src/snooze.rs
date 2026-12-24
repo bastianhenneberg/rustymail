@@ -1011,4 +1011,57 @@ mod tests {
         assert_eq!(entry(&core), before);
         assert_eq!(server.position(), [("INBOX".to_owned(), Vec::new())]);
     }
+
+    /// If the store fails while undoing, nothing comes back, and every wake
+    /// time stays: a half undone receipt could not be undone again.
+    #[tokio::test]
+    async fn an_undo_that_fails_leaves_everything_asleep() {
+        for when in [
+            "INSERT ON queue WHEN NEW.payload_json LIKE '%b@beispiel.example%'",
+            "DELETE ON snoozed WHEN OLD.message_id = 'b@beispiel.example'",
+            "DELETE ON messages WHEN OLD.message_id = 'b@beispiel.example'",
+        ] {
+            let (server, core, account, _dir) = device_with(&["a", "b"]).await;
+            let ids = threads_by_subject(&core, &account).await;
+            let receipt = core
+                .snooze(
+                    format!("{account}/INBOX"),
+                    ["a", "b"].map(|name| ids[name].clone()).to_vec(),
+                    now_ms() + 3_600_000,
+                )
+                .await
+                .expect("snooze");
+            let position = server.position();
+            let run = |sql: &str| {
+                let store = core.store().expect("store");
+                store.connection().execute_batch(sql).expect("trigger");
+            };
+            run(&format!(
+                "CREATE TEMP TRIGGER broken BEFORE {when}
+                 BEGIN SELECT RAISE(ABORT, 'disk full'); END;"
+            ));
+
+            let result = core.undo_move(receipt.clone()).await;
+            assert!(
+                matches!(result, Err(CoreError::Store { .. })),
+                "{when}: {result:?}"
+            );
+            core.process_queue(account.clone()).await.expect("queue");
+            assert_eq!(server.position(), position, "{when}");
+            for name in [A, "b@beispiel.example"] {
+                let store = core.store().expect("store");
+                let entry = store.snooze_entry(&account, name).expect("read");
+                assert!(entry.is_some(), "{when}: {name} lost its wake time");
+            }
+
+            // With room again, the same receipt brings both back.
+            run("DROP TRIGGER broken");
+            core.undo_move(receipt).await.expect("undo");
+            assert_eq!(
+                server.position(),
+                vec![("INBOX".to_owned(), Vec::new()); 2],
+                "{when}"
+            );
+        }
+    }
 }
