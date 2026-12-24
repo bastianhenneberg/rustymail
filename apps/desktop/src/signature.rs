@@ -312,10 +312,10 @@ impl Mailbox {
         .detach();
     }
 
-    /// The drawn preview on a white sheet.
-    fn signature_preview(&self, account_id: &str, cx: &App) -> AnyElement {
+    /// The drawn preview on a white sheet, `width` wide.
+    fn signature_preview(&self, account_id: &str, width: Length, cx: &App) -> AnyElement {
         let sheet = div()
-            .w(px(PREVIEW_WIDTH + 24.0))
+            .w(width)
             .max_w_full()
             .p_3()
             .rounded_md()
@@ -553,7 +553,7 @@ impl Mailbox {
         {
             block = block
                 .child(quiet(mail_texts::signature_preview_heading(), cx))
-                .child(self.signature_preview(id, cx));
+                .child(self.signature_preview(id, px(PREVIEW_WIDTH + 24.0).into(), cx));
         }
         block.into_any_element()
     }
@@ -741,13 +741,19 @@ impl Mailbox {
                     .on_click(toggle),
             );
         let mut block = v_flex()
+            .w_full()
             .gap_1()
             .pt_2()
             .border_t_1()
             .border_color(cx.theme().border)
             .child(header);
         if on {
-            block = block.child(self.signature_preview(&compose_form.account_id, cx));
+            // As wide as the text above it (Bastian, 24.12.2026).
+            block = block.child(self.signature_preview(
+                &compose_form.account_id,
+                relative(1.0).into(),
+                cx,
+            ));
         }
         block.into_any_element()
     }
