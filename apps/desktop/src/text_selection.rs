@@ -285,9 +285,7 @@ impl Mailbox {
 
     /// Put in the newly rasterized tiles as soon as they are there — in the
     /// order they were asked for. Each answer takes its own time in the
-    /// background; when the one to the press ("nothing selected yet") came
-    /// after the one to the drag, the new selection vanished again, and
-    /// Ctrl+C copied nothing (#11905).
+    /// background, and an older one must not undo a newer one.
     fn refresh_selection(
         &mut self,
         message_id: String,
