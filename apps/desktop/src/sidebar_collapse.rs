@@ -233,6 +233,7 @@ impl Mailbox {
     /// missing ones.
     pub(crate) fn sync_other_accounts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sidebar_collapse.only(&self.accounts);
+        self.account_syncs.only(&self.accounts);
         let accounts = &self.accounts;
         self.other_accounts
             .retain(|account_id, _| accounts.iter().any(|account| account.id == *account_id));

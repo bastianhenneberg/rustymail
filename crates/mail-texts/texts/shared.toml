@@ -1568,3 +1568,29 @@ de = "Übernommen"
 en = "Applied"
 on = ["android", "ios"]
 note = "Shown for a moment after a revision, with the button Undo."
+
+# ---------------------------------------------------------------- Syncing an account
+
+[sync_now]
+de = "Jetzt abgleichen"
+en = "Sync now"
+on = ["desktop"]
+note = "Tooltip of the button at an account in the sidebar."
+
+[sync_account_now]
+de = "{account} jetzt abgleichen"
+en = "Sync {account} now"
+on = ["desktop", "android", "ios"]
+note = "What a screen reader says for the button at an account."
+
+[syncing]
+de = "Wird abgeglichen …"
+en = "Syncing …"
+on = ["desktop", "android", "ios"]
+note = "While an account syncs: at its button, on iOS also under the title of the mail list."
+
+[sync_failed]
+de = "Abgleich fehlgeschlagen"
+en = "Sync failed"
+on = ["desktop"]
+note = "Under the account in the sidebar; the reason is in the tooltip."

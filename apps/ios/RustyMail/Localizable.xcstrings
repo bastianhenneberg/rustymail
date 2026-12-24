@@ -5766,8 +5766,26 @@
         }
       }
     },
+    "sync_account_now" : {
+      "comment" : "What a screen reader says for the button at an account.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ jetzt abgleichen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sync %1$@ now"
+          }
+        }
+      }
+    },
     "syncing" : {
-      "comment" : "Under the title of the mail list while the account syncs.",
+      "comment" : "While an account syncs: at its button, on iOS also under the title of the mail list.",
       "extractionState" : "manual",
       "localizations" : {
         "de" : {

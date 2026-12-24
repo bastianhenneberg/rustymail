@@ -77,11 +77,6 @@ en = "Select all"
 de = "Keine auswählen"
 en = "Select none"
 
-[syncing]
-de = "Wird abgeglichen …"
-en = "Syncing …"
-note = "Under the title of the mail list while the account syncs."
-
 [no_connection]
 de = "Keine Verbindung: {reason}"
 en = "No connection: {reason}"

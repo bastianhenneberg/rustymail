@@ -760,6 +760,10 @@ enum T {
     static var summary: String { NSLocalizedString("summary", comment: "") }
     /// Wechselst du zu einem anderen Ziel, musst du den Assistenten für jedes Konto neu einschalten.
     static var switchTargetWarning: String { NSLocalizedString("switch_target_warning", comment: "") }
+    /// {account} jetzt abgleichen
+    static func syncAccountNow(_ account: String) -> String {
+        String.localizedStringWithFormat(NSLocalizedString("sync_account_now", comment: ""), account)
+    }
     /// Wird abgeglichen …
     static var syncing: String { NSLocalizedString("syncing", comment: "") }
     /// {count} Bild(er) von fremden Servern übernehmen / {count} Bild(er) von fremden Servern übernehmen
