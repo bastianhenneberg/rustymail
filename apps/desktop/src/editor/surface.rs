@@ -76,7 +76,11 @@ impl Element for Surface {
         };
         let (_, paginate) = collect_leaf_geometry(decoration, || kind.prepaint(window, cx));
         let field = self.field.read(cx);
-        field.geometry.borrow_mut().paginate = paginate;
+        {
+            let mut geometry = field.geometry.borrow_mut();
+            geometry.paginate = paginate;
+            geometry.scrolled = field.scroll.offset().y;
+        }
 
         let focused = field.focus_handle.is_focused(window);
         let mark = (focused && !field.has_selection())
@@ -136,6 +140,29 @@ impl Element for Surface {
             ElementInputHandler::new(bounds, self.field.clone()),
             cx,
         );
+        // Movement and release in the whole window: whoever selects drags
+        // beyond the edge of the field, and may release there. Always, not
+        // only once a drag has begun: a quick release comes before the frame
+        // that would have hooked this in.
+        window.on_mouse_event({
+            let field = self.field.clone();
+            move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase.capture() && field.read(cx).drag.is_some() {
+                    field.update(cx, |field, cx| field.mouse_moved(event, cx));
+                }
+            }
+        });
+        window.on_mouse_event({
+            let field = self.field.clone();
+            move |event: &MouseUpEvent, phase, _, cx| {
+                if phase.capture()
+                    && event.button == MouseButton::Left
+                    && field.read(cx).drag.is_some()
+                {
+                    field.update(cx, |field, cx| field.end_drag(cx));
+                }
+            }
+        });
         kind.paint(window, cx);
         for quad in prepared.preserved.drain(..) {
             window.paint_quad(quad);

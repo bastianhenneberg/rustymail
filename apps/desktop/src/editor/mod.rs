@@ -14,6 +14,7 @@
 
 mod boundary;
 mod clipboard;
+pub(crate) mod pointer;
 mod revision;
 mod surface;
 mod toolbar;
@@ -29,7 +30,9 @@ use gpui_kit::base::text::editor_host::{
     BlockNode, Caret, CaretAffinity, FlowPosition, ImageNode, InlineNode, LeafGeometry, LinkMark,
     Paragraph, RenderContext, TextMark,
 };
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{Escape, InputState};
+use gpui_kit::component::menu::ContextMenuExt;
+use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{ActiveTheme, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -178,12 +181,13 @@ pub(crate) fn keys() -> Vec<KeyBinding> {
         KeyBinding::new("shift-enter", LineBreak, k),
         KeyBinding::new("tab", Indent, k),
         KeyBinding::new("shift-tab", Outdent, k),
-        KeyBinding::new(ctrl!("c"), Copy, k),
+        // The menu shows the last shortcut of an action: the common one.
         KeyBinding::new("ctrl-insert", Copy, k),
-        KeyBinding::new(ctrl!("x"), Cut, k),
+        KeyBinding::new(ctrl!("c"), Copy, k),
         KeyBinding::new("shift-delete", Cut, k),
-        KeyBinding::new(ctrl!("v"), Paste, k),
+        KeyBinding::new(ctrl!("x"), Cut, k),
         KeyBinding::new("shift-insert", Paste, k),
+        KeyBinding::new(ctrl!("v"), Paste, k),
         KeyBinding::new(ctrl!("shift-v"), PasteAsText, k),
         KeyBinding::new(ctrl!("z"), Undo, k),
         KeyBinding::new(ctrl!("shift-z"), Redo, k),
@@ -299,6 +303,8 @@ pub(super) struct Geometry {
     paginate: HashMap<u64, LeafGeometry>,
     /// Per block the line it takes up.
     lines: Vec<Bounds<Pixels>>,
+    /// How far the text was scrolled in that frame.
+    scrolled: Pixels,
 }
 
 /// A rendered block, as long as it does not change.
@@ -344,7 +350,7 @@ pub(crate) struct ComposeField {
     /// Bring the caret into view with the next frame.
     show: bool,
     /// The mouse is dragging out a selection.
-    drag: bool,
+    drag: Option<pointer::Drag>,
     plain_text: bool,
     placeholder: SharedString,
     pub(crate) dropdown: Option<Dropdown>,
@@ -393,7 +399,7 @@ impl ComposeField {
             scroll: ScrollHandle::new(),
             column: None,
             show: false,
-            drag: false,
+            drag: None,
             plain_text,
             placeholder: mail_texts::message_placeholder().into(),
             dropdown: None,
@@ -565,6 +571,9 @@ impl ComposeField {
         let anchor = if select { self.anchor } else { target };
         self.page = CaretAffinity::Downstream;
         self.set_selection(anchor, target, cx);
+        if select {
+            self.offer_selection(cx);
+        }
     }
 
     // ----- Changing ------------------------------------------------------
@@ -1183,6 +1192,10 @@ impl ComposeField {
         if keeps_scroll(delta, self.scroll.max_offset()) {
             cx.stop_propagation();
         }
+        // The wheel while dragging: the pointer now stands over other text.
+        if self.drag.is_some() {
+            cx.on_next_frame(window, |field, _, cx| field.follow_pointer(cx));
+        }
     }
 
     fn page_rows(&self) -> f32 {
@@ -1294,9 +1307,7 @@ impl ComposeField {
     }
 
     fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
-        let doc_end = end(&self.document);
-        self.set_selection(Position::default(), doc_end, cx);
-        self.show = false;
+        self.select_everything(cx);
     }
 
     fn backspace(&mut self, _: &Backspace, _: &mut Window, cx: &mut Context<Self>) {
@@ -1429,66 +1440,6 @@ impl ComposeField {
         self.dropdown = None;
         self.focus(window, cx);
         cx.notify();
-    }
-
-    // ----- Mouse ---------------------------------------------------------
-
-    fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        self.focus(window, cx);
-        let position = self.position_at(event.position);
-        self.column = None;
-        match event.click_count {
-            2 => {
-                let (a, b) = self.word_at(position);
-                self.set_selection(a, b, cx);
-            }
-            3.. => {
-                let doc_end = self.block_text(position.block).map_or(0, length);
-                self.set_selection(
-                    Position::new(position.block, 0),
-                    Position::new(position.block, doc_end),
-                    cx,
-                );
-            }
-            _ => {
-                let anchor = if event.modifiers.shift {
-                    self.anchor
-                } else {
-                    position
-                };
-                self.page = self.page_at(position, event.position);
-                self.set_selection(anchor, position, cx);
-                self.drag = true;
-            }
-        }
-        self.show = false;
-    }
-
-    fn page_at(&self, position: Position, dot: Point<Pixels>) -> CaretAffinity {
-        let geometry = self.geometry.borrow();
-        geometry
-            .paginate
-            .get(&(position.block as u64))
-            .map_or(CaretAffinity::Downstream, |sheet| {
-                sheet.caret_for_position(dot).affinity
-            })
-    }
-
-    fn mouse_moved(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.drag || event.pressed_button != Some(MouseButton::Left) {
-            self.drag = false;
-            return;
-        }
-        let position = self.position_at(event.position);
-        if position != self.header {
-            self.header = clamp(&self.document, position);
-            self.tip = None;
-            cx.notify();
-        }
-    }
-
-    fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
-        self.drag = false;
     }
 
     // ----- Drawing -------------------------------------------------------
@@ -1635,6 +1586,7 @@ impl Render for ComposeField {
                 geometry.borrow_mut().lines = boundary::rows_only(bounds, &extra);
             })
             .children(children);
+        let menu_for = cx.entity().downgrade();
         let context = if self.dropdown.is_some() {
             "ComposeFrame Dropdown"
         } else {
@@ -1644,76 +1596,104 @@ impl Render for ComposeField {
             .size_full()
             .key_context(context)
             .on_action(cx.listener(Self::close))
+            // Escape in the link field is the input's own action. In the
+            // mailbox the main view would take it (it ends a search with it)
+            // before `Close` has its turn.
+            .on_action(cx.listener(|field, _: &Escape, window, cx| {
+                if field.dropdown.is_some() {
+                    field.close(&Close, window, cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
             .when(!self.plain_text, |this| {
                 this.child(self.toolbar(window, cx))
             })
-            .when(self.plain_text, |this| this.children(self.plain_toolbar(cx)))
+            .when(self.plain_text, |this| {
+                this.children(self.plain_toolbar(cx))
+            })
             .children(self.dropdown_row(window, cx))
             .children(self.panel_slot.clone())
             .child(
                 div()
-                    .id("schreibfeld")
+                    .id("schreibfeld-rahmen")
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .on_scroll(cx.listener(Self::keep_scroll))
-                    .track_focus(&self.focus_handle)
-                    // The keys apply only here, not in the link field above:
-                    // Enter there must not put a paragraph into the text.
-                    .key_context(CONTEXT)
-                    .on_action(cx.listener(Self::left))
-                    .on_action(cx.listener(Self::right))
-                    .on_action(cx.listener(Self::up))
-                    .on_action(cx.listener(Self::down))
-                    .on_action(cx.listener(Self::page_up))
-                    .on_action(cx.listener(Self::page_down))
-                    .on_action(cx.listener(Self::word_left_))
-                    .on_action(cx.listener(Self::word_right_))
-                    .on_action(cx.listener(Self::line_start))
-                    .on_action(cx.listener(Self::line_end))
-                    .on_action(cx.listener(Self::start))
-                    .on_action(cx.listener(Self::end_))
-                    .on_action(cx.listener(Self::select_left))
-                    .on_action(cx.listener(Self::select_right))
-                    .on_action(cx.listener(Self::select_up))
-                    .on_action(cx.listener(Self::select_down))
-                    .on_action(cx.listener(Self::select_word_left))
-                    .on_action(cx.listener(Self::select_word_right))
-                    .on_action(cx.listener(Self::select_to_line_start))
-                    .on_action(cx.listener(Self::select_to_line_end))
-                    .on_action(cx.listener(Self::select_to_start))
-                    .on_action(cx.listener(Self::select_to_end))
-                    .on_action(cx.listener(Self::select_all))
-                    .on_action(cx.listener(Self::backspace))
-                    .on_action(cx.listener(Self::remove))
-                    .on_action(cx.listener(Self::delete_word_back))
-                    .on_action(cx.listener(Self::delete_word))
-                    .on_action(cx.listener(Self::input))
-                    .on_action(cx.listener(Self::line_break))
-                    .on_action(cx.listener(Self::indent_))
-                    .on_action(cx.listener(Self::outdent))
-                    .on_action(cx.listener(Self::copy))
-                    .on_action(cx.listener(Self::cut))
-                    .on_action(cx.listener(Self::paste))
-                    .on_action(cx.listener(Self::paste_as_text))
-                    .on_action(cx.listener(Self::undo_))
-                    .on_action(cx.listener(Self::redo_))
-                    .on_action(cx.listener(Self::bold))
-                    .on_action(cx.listener(Self::italic))
-                    .on_action(cx.listener(Self::underline))
-                    .on_action(cx.listener(Self::link))
-                    .cursor(CursorStyle::IBeam)
-                    .px_3()
-                    .py_2()
-                    .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
-                    .on_mouse_move(cx.listener(Self::mouse_moved))
-                    .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
-                    .child(surface::Surface::new(
-                        cx.entity(),
-                        column.into_any_element(),
-                    )),
+                    .child(
+                        div()
+                            .id("schreibfeld")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .on_scroll(cx.listener(Self::keep_scroll))
+                            .track_focus(&self.focus_handle)
+                            // The keys apply only here, not in the link field above:
+                            // Enter there must not put a paragraph into the text.
+                            .key_context(CONTEXT)
+                            .on_action(cx.listener(Self::left))
+                            .on_action(cx.listener(Self::right))
+                            .on_action(cx.listener(Self::up))
+                            .on_action(cx.listener(Self::down))
+                            .on_action(cx.listener(Self::page_up))
+                            .on_action(cx.listener(Self::page_down))
+                            .on_action(cx.listener(Self::word_left_))
+                            .on_action(cx.listener(Self::word_right_))
+                            .on_action(cx.listener(Self::line_start))
+                            .on_action(cx.listener(Self::line_end))
+                            .on_action(cx.listener(Self::start))
+                            .on_action(cx.listener(Self::end_))
+                            .on_action(cx.listener(Self::select_left))
+                            .on_action(cx.listener(Self::select_right))
+                            .on_action(cx.listener(Self::select_up))
+                            .on_action(cx.listener(Self::select_down))
+                            .on_action(cx.listener(Self::select_word_left))
+                            .on_action(cx.listener(Self::select_word_right))
+                            .on_action(cx.listener(Self::select_to_line_start))
+                            .on_action(cx.listener(Self::select_to_line_end))
+                            .on_action(cx.listener(Self::select_to_start))
+                            .on_action(cx.listener(Self::select_to_end))
+                            .on_action(cx.listener(Self::select_all))
+                            .on_action(cx.listener(Self::backspace))
+                            .on_action(cx.listener(Self::remove))
+                            .on_action(cx.listener(Self::delete_word_back))
+                            .on_action(cx.listener(Self::delete_word))
+                            .on_action(cx.listener(Self::input))
+                            .on_action(cx.listener(Self::line_break))
+                            .on_action(cx.listener(Self::indent_))
+                            .on_action(cx.listener(Self::outdent))
+                            .on_action(cx.listener(Self::copy))
+                            .on_action(cx.listener(Self::cut))
+                            .on_action(cx.listener(Self::paste))
+                            .on_action(cx.listener(Self::paste_as_text))
+                            .on_action(cx.listener(Self::undo_))
+                            .on_action(cx.listener(Self::redo_))
+                            .on_action(cx.listener(Self::bold))
+                            .on_action(cx.listener(Self::italic))
+                            .on_action(cx.listener(Self::underline))
+                            .on_action(cx.listener(Self::link))
+                            .cursor(CursorStyle::IBeam)
+                            .px_3()
+                            .py_2()
+                            .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+                            .on_mouse_down(MouseButton::Right, cx.listener(Self::secondary_down))
+                            .map(|this| {
+                                #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+                                let this = this.on_mouse_down(
+                                    MouseButton::Middle,
+                                    cx.listener(Self::middle_down),
+                                );
+                                this
+                            })
+                            // Moving and releasing: `Surface::paint`, for the whole window.
+                            .child(surface::Surface::new(
+                                cx.entity(),
+                                column.into_any_element(),
+                            )),
+                    )
+                    .vertical_scrollbar(&self.scroll)
+                    .context_menu(move |menu, _, cx| pointer::text_menu(&menu_for, menu, cx)),
             )
     }
 }

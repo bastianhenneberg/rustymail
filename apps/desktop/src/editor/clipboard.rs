@@ -6,6 +6,10 @@
 //! HTML from the browser or another mail program is fetched by `wl-paste`,
 //! with a time limit and off the UI thread. If it is missing, pasting quietly
 //! stays with the text (noted once in the log).
+//!
+//! Linux has a second clipboard, the primary selection: whatever is selected
+//! goes in by itself, the middle mouse button inserts it. It takes the same
+//! ways here (`Source`).
 
 use std::io::Read as _;
 use std::process::{Command, Stdio};
@@ -23,6 +27,26 @@ const TIME_LIMIT: Duration = Duration::from_millis(500);
 /// Marker in the metadata: the HTML comes from this editor.
 const OWN_TEXT: &str = "rustymail-dokument:";
 
+/// Which of the two clipboards.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Source {
+    /// Ctrl+C and Ctrl+V.
+    Clipboard,
+    /// Selecting and the middle mouse button.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    Primary,
+}
+
+impl Source {
+    fn read(self, cx: &App) -> Option<ClipboardItem> {
+        match self {
+            Self::Clipboard => cx.read_from_clipboard(),
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+            Self::Primary => cx.read_from_primary(),
+        }
+    }
+}
+
 static MISSING_REPORTED: AtomicBool = AtomicBool::new(false);
 
 impl ComposeField {
@@ -39,21 +63,43 @@ impl ComposeField {
     }
 
     fn copy_to_clipboard(&mut self, cx: &mut Context<Self>) {
+        if let Some(entry) = self.selection_as_entry() {
+            cx.write_to_clipboard(entry);
+        }
+    }
+
+    /// The selection as text, with the document in the metadata.
+    fn selection_as_entry(&self) -> Option<ClipboardItem> {
         if !self.has_selection() {
-            return;
+            return None;
         }
         let (from, until) = self.ordered();
         let part = snippet(&self.document, from, until);
-        let text = part.as_text();
         let html = sd::as_html_body(&part);
-        cx.write_to_clipboard(ClipboardItem::new_string_with_metadata(
-            text,
+        Some(ClipboardItem::new_string_with_metadata(
+            part.as_text(),
             format!("{OWN_TEXT}{html}"),
-        ));
+        ))
+    }
+
+    /// Puts what was just selected into the primary selection (Linux). Only
+    /// once the selection stands: after a drag, not during it.
+    pub(super) fn offer_selection(&self, cx: &mut Context<Self>) {
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        if let Some(entry) = self.selection_as_entry() {
+            cx.write_to_primary(entry);
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+        let _ = cx;
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    pub(super) fn paste_primary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.paste_from(Source::Primary, false, window, cx);
     }
 
     pub(super) fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
-        self.paste_from_clipboard(false, window, cx);
+        self.paste_from(Source::Clipboard, false, window, cx);
     }
 
     pub(super) fn paste_as_text(
@@ -62,23 +108,25 @@ impl ComposeField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.paste_from_clipboard(true, window, cx);
+        self.paste_from(Source::Clipboard, true, window, cx);
     }
 
-    fn paste_from_clipboard(
+    fn paste_from(
         &mut self,
+        source: Source,
         plain_text: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(entry) = cx.read_from_clipboard() else {
-            return;
-        };
+        // `None` does not mean empty: GPUI only knows text and images, and
+        // some programs offer nothing but HTML. That is fetched below.
+        let entry = source.read(cx);
         // From this editor: the document from the metadata.
         if !plain_text
             && !self.plain_text
             && let Some(html) = entry
-                .metadata()
+                .as_ref()
+                .and_then(ClipboardItem::metadata)
                 .and_then(|data| data.strip_prefix(OWN_TEXT))
         {
             // This editor already knows its images; their bytes are not in
@@ -86,11 +134,14 @@ impl ComposeField {
             self.insert_document(sd::from_html(html), Vec::new(), cx);
             return;
         }
-        let text = entry.text();
-        let image = entry.entries().iter().find_map(|entry| match entry {
-            ClipboardEntry::Image(image) => Some(image.clone()),
-            _ => None,
-        });
+        let text = entry.as_ref().and_then(ClipboardItem::text);
+        let image = entry
+            .iter()
+            .flat_map(ClipboardItem::entries)
+            .find_map(|entry| match entry {
+                ClipboardEntry::Image(image) => Some(image.clone()),
+                _ => None,
+            });
         if plain_text || self.plain_text {
             if let Some(text) = text {
                 self.insert_document(ComposeDocument::from_plain_text(&text), Vec::new(), cx);
@@ -98,7 +149,7 @@ impl ComposeField {
             return;
         }
         // From outside: HTML if there is any, otherwise an image or text.
-        let html = cx.background_spawn(async move { read_html() });
+        let html = cx.background_spawn(async move { read_html(source) });
         cx.spawn_in(window, async move |field, cx| {
             let html = html.await;
             field
@@ -150,12 +201,13 @@ impl ComposeField {
     }
 }
 
-/// The HTML in the clipboard, via `wl-paste`. `None` if there is none, the
+/// The HTML in one of the clipboards, via `wl-paste`. `None` if there is none, the
 /// program is missing or it takes longer than `TIME_LIMIT`.
-fn read_html() -> Option<String> {
+fn read_html(source: Source) -> Option<String> {
     std::env::var_os("WAYLAND_DISPLAY")?;
     let mut kind = match Command::new("wl-paste")
         .args(["--no-newline", "--type", "text/html"])
+        .args((source != Source::Clipboard).then_some("--primary"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

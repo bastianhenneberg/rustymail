@@ -27,10 +27,12 @@
 
 mod edit;
 mod html;
+mod link_suggestion;
 mod own_text;
 mod revision;
 
 pub use edit::*;
+pub use link_suggestion::suggest_link;
 pub use own_text::{
     DocumentGap, DocumentRange, OwnText, RevisedDocument, document_gaps, own_text, revise_document,
 };
