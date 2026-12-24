@@ -56,14 +56,15 @@ pub fn suggest_link(text: &str) -> Option<String> {
 
 /// Without what surrounds an address in a sentence: quotation marks, brackets,
 /// the punctuation at the end. A closing bracket stays if it belongs to the
-/// address (`…/Rust_(Sprache)`).
+/// address (`…/Rust_(Sprache)`). `\u{22}` is the straight quotation mark.
 fn bare(text: &str) -> &str {
     let mut text = text
         .trim()
-        .trim_start_matches(['<', '(', '[', '"', '\'', '„', '“', '»', '«', '‚', '‘']);
+        .trim_start_matches(['<', '(', '[', '\u{22}', '\'', '„', '“', '»', '«', '‚', '‘']);
     loop {
         let shorter = text.trim_end_matches([
-            '.', ',', ';', ':', '!', '?', '…', '>', ']', '"', '\'', '“', '”', '«', '»', '‘', '’',
+            '.', ',', ';', ':', '!', '?', '…', '>', ']', '\u{22}', '\'', '“', '”', '«', '»', '‘',
+            '’',
         ]);
         let shorter = match shorter.strip_suffix(')') {
             Some(inside) if !inside.contains('(') => inside,
