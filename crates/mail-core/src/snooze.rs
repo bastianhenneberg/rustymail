@@ -61,6 +61,9 @@ impl Core {
     ///
     /// The result is a receipt as when moving:
     /// `undo_move` cancels the snooze again.
+    ///
+    /// If the store fails halfway, the receipt covers the threads that sleep
+    /// and says why the rest stayed (`failure`). An error means: nothing moved.
     pub async fn snooze(
         &self,
         folder_id: String,
@@ -152,60 +155,20 @@ impl Core {
             }
 
             for (thread_id, messages) in threads {
-                receipt.threads += 1;
-                for message in messages {
-                    let message_id = message.message_id.clone().unwrap_or_default();
-                    let old = store
-                        .snooze_entry(&account_id, &message_id)
-                        .map_err(store_error)?;
-
-                    // Snoozed again: the old keyword must go, otherwise
-                    // the message carries two times.
-                    if let Some(old) =
-                        old.filter(|old| !old.keyword.is_empty() && old.keyword != word)
-                    {
-                        let gone = mail_sync::PendingOperation::SetFlag {
-                            local_id: message.id.clone(),
-                            flag: old.keyword,
-                            set: false,
-                        };
-                        store
-                            .create_job(&account_id, "flagge", &job_text(&gone)?)
-                            .map_err(store_error)?;
+                if let Err(error) = queue_thread_snooze(
+                    &store,
+                    &account_id,
+                    &thread_id,
+                    messages,
+                    until,
+                    &mut receipt,
+                ) {
+                    if receipt.threads == 0 {
+                        return Err(error);
                     }
-                    if !word.is_empty() {
-                        let set = mail_sync::PendingOperation::SetFlag {
-                            local_id: message.id.clone(),
-                            flag: word.clone(),
-                            set: true,
-                        };
-                        store
-                            .create_job(&account_id, "flagge", &job_text(&set)?)
-                            .map_err(store_error)?;
-                    }
-
-                    if !already_there {
-                        let move_job = mail_sync::PendingOperation::Move {
-                            local_id: message.id.clone(),
-                            to_folder_id: snooze_id.clone(),
-                        };
-                        store
-                            .create_job(&account_id, "verschieben", &job_text(&move_job)?)
-                            .map_err(store_error)?;
-                        store.forget_message(&message.id).map_err(store_error)?;
-                    }
-
-                    store
-                        .save_snooze(&mail_store::SnoozeRow {
-                            account_id: account_id.clone(),
-                            message_id: message_id.clone(),
-                            thread_key: thread_id.clone(),
-                            until,
-                            keyword: word.clone(),
-                            woken_at: None,
-                        })
-                        .map_err(store_error)?;
-                    receipt.message_ids.push(message_id);
+                    tracing::warn!(%error, snoozed = receipt.threads, "snooze stopped halfway");
+                    receipt.failure = Some(error.to_string());
+                    break;
                 }
             }
         }
@@ -361,6 +324,86 @@ impl Core {
     }
 }
 
+/// Puts one thread to sleep: the jobs for the server, the messages out of the
+/// folder, and the wake time. All in one transaction, and only after it is the
+/// thread on the receipt. A move without its wake time would be a thread that
+/// never comes back; if any step fails, the whole thread stays where it is.
+fn queue_thread_snooze(
+    store: &mail_store::Store,
+    account_id: &str,
+    thread_id: &str,
+    messages: Vec<mail_store::MessageDetail>,
+    until: i64,
+    receipt: &mut MoveReceipt,
+) -> Result<()> {
+    let word = receipt.keyword.clone().unwrap_or_default();
+    let already_there = receipt.from_folder_id == receipt.to_folder_id;
+    let mut message_ids = Vec::with_capacity(messages.len());
+
+    // Rolls back when dropped, so on every `?` below.
+    let transaction = store
+        .connection()
+        .unchecked_transaction()
+        .map_err(store_error)?;
+    for message in messages {
+        let message_id = message.message_id.unwrap_or_default();
+        let old = store
+            .snooze_entry(account_id, &message_id)
+            .map_err(store_error)?;
+
+        // Snoozed again: the old keyword must go, otherwise
+        // the message carries two times.
+        if let Some(old) = old.filter(|old| !old.keyword.is_empty() && old.keyword != word) {
+            let gone = mail_sync::PendingOperation::SetFlag {
+                local_id: message.id.clone(),
+                flag: old.keyword,
+                set: false,
+            };
+            store
+                .create_job(account_id, "flagge", &job_text(&gone)?)
+                .map_err(store_error)?;
+        }
+        if !word.is_empty() {
+            let set = mail_sync::PendingOperation::SetFlag {
+                local_id: message.id.clone(),
+                flag: word.clone(),
+                set: true,
+            };
+            store
+                .create_job(account_id, "flagge", &job_text(&set)?)
+                .map_err(store_error)?;
+        }
+
+        if !already_there {
+            let move_job = mail_sync::PendingOperation::Move {
+                local_id: message.id.clone(),
+                to_folder_id: receipt.to_folder_id.clone(),
+            };
+            store
+                .create_job(account_id, "verschieben", &job_text(&move_job)?)
+                .map_err(store_error)?;
+            store.forget_message(&message.id).map_err(store_error)?;
+        }
+
+        store
+            .save_snooze(&mail_store::SnoozeRow {
+                account_id: account_id.to_owned(),
+                message_id: message_id.clone(),
+                thread_key: thread_id.to_owned(),
+                until,
+                keyword: word.clone(),
+                woken_at: None,
+            })
+            .map_err(store_error)?;
+        message_ids.push(message_id);
+    }
+    transaction.commit().map_err(store_error)?;
+
+    receipt.threads += 1;
+    receipt.message_ids.extend(message_ids);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -405,6 +448,16 @@ mod tests {
     /// silently, like a server without `\*` in PERMANENTFLAGS.
     /// A message at the server: (path, id, Message-ID, flags).
     type ServerCopy = (String, String, String, Vec<Flag>);
+
+    /// The Message-ID up to the first dot or `@`: "c.1" and "c.2" are one
+    /// thread with the subject "c".
+    fn subject_of(message_id: &str) -> String {
+        message_id
+            .split(['.', '@'])
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    }
 
     struct FakeServer {
         own: bool,
@@ -462,13 +515,15 @@ mod tests {
                     id: id.clone(),
                     message_id: Some(message_id.clone()),
                     in_reply_to: None,
-                    references: Vec::new(),
-                    subject: "Angebot".into(),
+                    // All refer to the first: that is what makes them one thread.
+                    references: vec![format!("{}.1@beispiel.example", subject_of(message_id))],
+                    subject: subject_of(message_id),
                     from_name: None,
                     from: "Kunde <kunde@beispiel.example>".into(),
                     to: Vec::new(),
                     cc: Vec::new(),
-                    sent_at: 1_000,
+                    // In the order of their ids.
+                    sent_at: 1_000 + id.parse::<i64>().unwrap_or_default(),
                     size: 1,
                     flags: flags.clone(),
                 })
@@ -714,5 +769,161 @@ mod tests {
         until_it_is_due().await;
         assert_eq!(a.wake_snoozed(account_a).await.expect("A"), 1);
         assert_eq!(server.position(), [("INBOX".to_owned(), Vec::new())]);
+    }
+
+    /// A device whose inbox holds these messages (the part before the `@`)
+    /// instead of the one, already synced.
+    async fn device_with(
+        names: &[&str],
+    ) -> (Arc<FakeServer>, Arc<Core>, String, tempfile::TempDir) {
+        let server = FakeServer::new(true);
+        *server.contents.lock().unwrap() = names
+            .iter()
+            .enumerate()
+            .map(|(number, name)| {
+                (
+                    "INBOX".to_owned(),
+                    (number + 1).to_string(),
+                    format!("{name}@beispiel.example"),
+                    Vec::new(),
+                )
+            })
+            .collect();
+        *server.next.lock().unwrap() = 100;
+        let (core, account, dir) = device(&server).await;
+        core.sync(format!("{account}/INBOX")).await.expect("sync");
+        (server, core, account, dir)
+    }
+
+    /// The threads of the inbox by subject.
+    async fn threads_by_subject(core: &Core, account: &str) -> HashMap<String, String> {
+        core.threads(format!("{account}/INBOX"), None, 10)
+            .await
+            .expect("list")
+            .rows
+            .into_iter()
+            .map(|row| (row.subject, row.thread_id))
+            .collect()
+    }
+
+    /// Where the store gives up on a message, as a full disk would: at one of
+    /// its jobs, at taking it out of the folder, or at the wake time.
+    fn break_at(core: &Core, step: &str, name: &str) {
+        let number = {
+            let store = core.store().expect("store");
+            store
+                .connection()
+                .query_row(
+                    "SELECT id FROM messages WHERE message_id = ?1",
+                    [format!("{name}@beispiel.example")],
+                    |row| row.get::<_, String>(0),
+                )
+                .expect("the message")
+        };
+        let when = match step {
+            "keyword" => format!(
+                "INSERT ON queue WHEN NEW.kind = 'flagge' AND NEW.payload_json LIKE '%{number}\"%'"
+            ),
+            "move" => format!(
+                "INSERT ON queue WHEN NEW.kind = 'verschieben' AND NEW.payload_json LIKE '%{number}\"%'"
+            ),
+            "forget" => format!("DELETE ON messages WHEN OLD.id = '{number}'"),
+            "wake time" => {
+                format!("INSERT ON snoozed WHEN NEW.message_id = '{name}@beispiel.example'")
+            }
+            other => panic!("unknown step {other}"),
+        };
+        core.store()
+            .expect("store")
+            .connection()
+            .execute_batch(&format!(
+                "CREATE TEMP TRIGGER broken BEFORE {when}
+                 BEGIN SELECT RAISE(ABORT, 'disk full'); END;"
+            ))
+            .expect("trigger");
+    }
+
+    const STEPS: [&str; 4] = ["keyword", "move", "forget", "wake time"];
+
+    /// #11863: what was asleep before the store failed can be undone, and the
+    /// thread it failed on stays where it is — whichever step failed.
+    #[tokio::test]
+    async fn a_snooze_that_stops_halfway_returns_a_receipt_for_what_sleeps() {
+        for step in STEPS {
+            let (server, core, account, _dir) = device_with(&["a", "b", "c.1", "c.2"]).await;
+            let inbox = format!("{account}/INBOX");
+            let ids = threads_by_subject(&core, &account).await;
+            let threads = ["a", "b", "c"].map(|name| ids[name].clone()).to_vec();
+            // The second message of the third thread.
+            break_at(&core, step, "c.2");
+
+            let receipt = core
+                .snooze(inbox.clone(), threads, now_ms() + 3_600_000)
+                .await
+                .unwrap_or_else(|error| panic!("{step}: no receipt, only {error}"));
+            assert_eq!(receipt.threads, 2, "{step}");
+            assert_eq!(
+                receipt.message_ids,
+                ["a@beispiel.example", "b@beispiel.example"],
+                "{step}"
+            );
+            let failure = receipt.failure.clone().expect("the reason");
+            assert!(failure.contains("disk full"), "{step}: {failure}");
+
+            // At the server the two sleep with their keyword; the third lies
+            // untouched in the inbox, here and there.
+            let word = Flag::Keyword(receipt.keyword.clone().expect("keyword"));
+            let asleep = ("Schlummern".to_owned(), vec![word]);
+            let untouched = ("INBOX".to_owned(), Vec::new());
+            assert_eq!(
+                server.position(),
+                [asleep.clone(), asleep, untouched.clone(), untouched.clone()],
+                "{step}"
+            );
+            {
+                let store = core.store().expect("store");
+                let left = store.messages_in_thread(&inbox, &ids["c"]).expect("read");
+                assert_eq!(left.len(), 2, "{step}");
+                for name in ["c.1", "c.2"] {
+                    let entry = store
+                        .snooze_entry(&account, &format!("{name}@beispiel.example"))
+                        .expect("read");
+                    assert_eq!(entry, None, "{step}: {name}");
+                }
+            }
+
+            core.undo_move(receipt).await.expect("undo");
+            assert_eq!(server.position(), vec![untouched; 4], "{step}");
+            assert_eq!(core.next_wake_at(account).await.expect("read"), None);
+        }
+    }
+
+    /// If the first thread already fails, it is an error — and it means that
+    /// nothing moves, not even with the next run of the queue.
+    #[tokio::test]
+    async fn a_snooze_that_fails_at_once_moves_nothing() {
+        for step in STEPS {
+            let (server, core, account, _dir) = device_with(&["a.1", "a.2"]).await;
+            let thread = threads_by_subject(&core, &account).await["a"].clone();
+            break_at(&core, step, "a.2");
+            let result = core
+                .snooze(
+                    format!("{account}/INBOX"),
+                    vec![thread],
+                    now_ms() + 3_600_000,
+                )
+                .await;
+            assert!(
+                matches!(result, Err(CoreError::Store { .. })),
+                "{step}: {result:?}"
+            );
+            core.process_queue(account.clone()).await.expect("queue");
+            assert_eq!(
+                server.position(),
+                vec![("INBOX".to_owned(), Vec::new()); 2],
+                "{step}"
+            );
+            assert_eq!(core.next_wake_at(account).await.expect("read"), None);
+        }
     }
 }
