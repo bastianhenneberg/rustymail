@@ -107,6 +107,38 @@ pub fn fold(messages: &[MessageInfo]) -> Vec<QuoteFold> {
     result
 }
 
+/// The text of a message in two parts: what its sender wrote, and what stands
+/// quoted or forwarded below it. `None` where the two cannot be told apart
+/// for certain: nothing quoted, replies between the lines, or nothing written
+/// above the quote.
+///
+/// Unlike [`fold`] this hides nothing, so it needs no proof and also takes
+/// forwards: both parts together are always the whole [`MessageInfo::body_text`].
+pub(crate) fn split_quoted(message: &MessageInfo) -> Option<(String, String)> {
+    let part = ParsedMessage::from_message(message);
+    let start = part.history.or_else(|| {
+        part.markers
+            .first()
+            .filter(|(_, marker)| *marker == Marker::Forward)
+            .map(|(start, _)| *start)
+    })?;
+    if !part.own_text_before(start) {
+        return None;
+    }
+    let above = part.until(start);
+    let own = match &message.body {
+        Body::Html { .. } => crate::body::as_body(None, Some(above)).text(),
+        Body::Text { .. } => above,
+    };
+    let own = own.trim_end();
+    // Taken from the whole text instead of read a second time: this way no
+    // line can get lost between the two.
+    let whole = message.body_text();
+    let quoted = whole.strip_prefix(own)?.trim();
+    (!own.trim().is_empty() && !quoted.is_empty())
+        .then(|| (own.trim_start().to_owned(), quoted.to_owned()))
+}
+
 /// "WG:", "Fwd:" … — there the quote is the content.
 pub(crate) fn is_forward(subject: &str) -> bool {
     let lower = subject.trim_start().to_lowercase();

@@ -214,7 +214,14 @@ impl MessageInfo {
     /// rebuilds the case distinction, and one of them forgets the HTML case
     /// — for newsletters the display there would stay empty.
     pub fn body_text(&self) -> String {
-        match &self.body {
+        self.body.text()
+    }
+}
+
+impl Body {
+    /// Plain text, whichever variant it is.
+    pub(crate) fn text(&self) -> String {
+        match self {
             Body::Text { content } => content.clone(),
             Body::Html { text_fallback, .. } => text_fallback.clone(),
         }

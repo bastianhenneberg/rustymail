@@ -436,24 +436,30 @@ enum Yield {
 
 /// The messages of the thread as the assistant sees them: sender,
 /// date, subject, text, whether from the account itself, and of the attachments only the
-/// names (inline images not).
+/// names (inline images not). What a message quotes or forwards goes apart
+/// from what its sender wrote.
 fn mail_content(messages: &[MessageInfo]) -> MailContent {
     MailContent {
         messages: messages
             .iter()
-            .map(|message| Message {
-                sender_name: message.from.name.clone(),
-                sender_address: message.from.address.clone(),
-                date_ms: message.sent_at,
-                subject: message.subject.clone(),
-                text: message.body_text(),
-                from_me: message.from_me,
-                attachments: message
-                    .attachments
-                    .iter()
-                    .filter(|attachment| !attachment.inline)
-                    .map(|attachment| attachment.file_name.clone())
-                    .collect(),
+            .map(|message| {
+                let (text, quoted) = crate::thread::split_quoted(message)
+                    .unwrap_or_else(|| (message.body_text(), String::new()));
+                Message {
+                    sender_name: message.from.name.clone(),
+                    sender_address: message.from.address.clone(),
+                    date_ms: message.sent_at,
+                    subject: message.subject.clone(),
+                    text,
+                    quoted,
+                    from_me: message.from_me,
+                    attachments: message
+                        .attachments
+                        .iter()
+                        .filter(|attachment| !attachment.inline)
+                        .map(|attachment| attachment.file_name.clone())
+                        .collect(),
+                }
             })
             .collect(),
     }

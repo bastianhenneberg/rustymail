@@ -89,7 +89,11 @@ pub fn request(action: &Action, mail: &MailContent, id: &str) -> Result<Request,
     let char_count = mail
         .messages
         .iter()
-        .map(|message| message.text.chars().count() + message.subject.chars().count())
+        .map(|message| {
+            message.text.chars().count()
+                + message.quoted.chars().count()
+                + message.subject.chars().count()
+        })
         .sum::<usize>()
         + hint.as_ref().map_or(0, |text| text.chars().count());
     if char_count > MAX_MAIL_TEXT_CHARS {
@@ -223,8 +227,17 @@ fn message_as_text(message: &Message, number: usize, total: usize) -> String {
             message.attachments.join(", ")
         ));
     }
-    text.push_str("Text:\n");
-    text.push_str(message.text.trim_end());
+    if message.quoted.is_empty() {
+        text.push_str("Text:\n");
+        text.push_str(message.text.trim_end());
+    } else {
+        // Without the two headings a small model takes a long forwarded mail
+        // for the message and the one sentence above it for nothing.
+        text.push_str("Selbst geschrieben:\n");
+        text.push_str(message.text.trim_end());
+        text.push_str("\n\nDarunter zitiert oder weitergeleitet:\n");
+        text.push_str(message.quoted.trim_end());
+    }
     // i18n: keep-end
     text
 }
@@ -274,6 +287,7 @@ mod tests {
                     date_ms: 1_798_207_380_000,
                     subject: "Angebot".into(),
                     text: text.into(),
+                    quoted: String::new(),
                     from_me: false,
                     attachments: vec!["angebot.pdf".into()],
                 },
@@ -283,6 +297,7 @@ mod tests {
                     date_ms: 1_798_210_000_000,
                     subject: "Re: Angebot".into(),
                     text: "Danke, ich sehe es mir an.".into(),
+                    quoted: String::new(),
                     from_me: true,
                     attachments: vec![],
                 },
@@ -367,6 +382,27 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn quoted_text_has_its_own_heading_and_counts() {
+        let mut mail = mail("Wir nehmen das andere.");
+        mail.messages[0].quoted = "Von: Shop\nIhr Angebot".into();
+        let user = request(&Action::Summarize, &mail, ID)
+            .expect("request")
+            .user;
+        assert!(user.contains(
+            "\nSelbst geschrieben:\nWir nehmen das andere.\n\n\
+             Darunter zitiert oder weitergeleitet:\nVon: Shop\nIhr Angebot\n"
+        ));
+        // Nothing quoted, no heading about it.
+        assert!(user.contains("\nText:\nDanke, ich sehe es mir an."));
+
+        mail.messages[0].quoted = "x".repeat(MAX_MAIL_TEXT_CHARS);
+        assert!(matches!(
+            request(&Action::Summarize, &mail, ID),
+            Err(ShapeError::TooLong { .. })
+        ));
     }
 
     #[test]

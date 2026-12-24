@@ -110,8 +110,13 @@ pub struct Message {
     pub date_ms: i64,
     #[serde(rename = "betreff")]
     pub subject: String,
-    /// Plain text; for HTML mails the text extracted from it.
+    /// Plain text; for HTML mails the text extracted from it. Without
+    /// [`Self::quoted`], where the core can tell the two apart.
     pub text: String,
+    /// What stands quoted or forwarded below the text: words of somebody
+    /// else. Empty where there is none or it cannot be told apart.
+    #[serde(rename = "zitat", default, skip_serializing_if = "String::is_empty")]
+    pub quoted: String,
     /// Sent by the account itself.
     #[serde(rename = "von_mir")]
     pub from_me: bool,

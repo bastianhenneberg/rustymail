@@ -1479,3 +1479,74 @@ async fn proofread_and_rephrase_only_the_own_text() {
         .expect("drafts");
     assert!(drafts.is_empty());
 }
+
+// --- What the model gets to read --------------------------------------------
+
+fn html_message(name: &str, address: &str, from_me: bool, html: &str) -> MessageInfo {
+    MessageInfo {
+        id: address.into(),
+        thread_id: THREAD.into(),
+        // No reply prefix of its own: many programs keep the "Fw:".
+        subject: "Fw: Ihr Komfort-Abonnement wurde gekündigt".into(),
+        from: crate::Address {
+            name: Some(name.into()),
+            address: address.into(),
+        },
+        to: Vec::new(),
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        sent_at: 1_798_017_300_000,
+        unread: false,
+        body: crate::body::as_body(None, Some(html.into())),
+        attachments: Vec::new(),
+        from_me,
+        reply_to_id: None,
+        quote_fold: None,
+    }
+}
+
+/// #11902: one sentence above a long forwarded mail, and a reply quoting all
+/// of it. Unmarked, the sentence was one line in a hundred, and qwen3:8b left
+/// it out of 5 of 10 summaries.
+#[test]
+fn a_note_above_a_forward_reaches_the_model_apart_from_it() {
+    let messages = [
+        html_message(
+            "Henning Brookmann",
+            "brookmann@lindenhof.example",
+            false,
+            include_str!("assistant_fixtures/forward_with_note.html"),
+        ),
+        html_message(
+            "Jana Albers",
+            "jana@albers.example",
+            true,
+            include_str!("assistant_fixtures/reply_quoting_forward.html"),
+        ),
+    ];
+    let mail = mail_content(&messages);
+    let [note, reply] = &mail.messages[..] else {
+        panic!("two messages");
+    };
+    assert!(note.text.starts_with("Wie wechseln komplett zu Nordwatt\n"));
+    assert!(!note.text.contains("Lastschrift"), "{}", note.text);
+    assert!(note.quoted.starts_with("Von: Stromkarte Service"));
+    assert!(note.quoted.contains("Lastschrift"));
+    assert_eq!(reply.text, "Ok, ich suche die alten Karten mal raus.");
+    assert!(reply.quoted.contains("Wie wechseln komplett zu Nordwatt"));
+    // Nothing is left out, only told apart.
+    for (message, sent) in messages.iter().zip(&mail.messages) {
+        assert_eq!(
+            format!("{}\n{}", sent.text, sent.quoted),
+            message.body_text()
+        );
+    }
+
+    let request = mail_assistant::request(&Action::Summarize, &mail, "a1b2c3d4e5f6a7b8c9d0")
+        .expect("request");
+    assert!(
+        request
+            .user
+            .contains("Selbst geschrieben:\nWie wechseln komplett zu Nordwatt\n")
+    );
+}

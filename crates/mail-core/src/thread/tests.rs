@@ -497,3 +497,53 @@ fn a_new_text_signature_stays_even_with_delimiter() {
     ]);
     assert_eq!(folds[1].without_signature, None);
 }
+
+// --- Own words and quoted ones, for the assistant ---------------------------
+
+#[test]
+fn split_takes_forwards_and_plain_quotes_apart() {
+    let gmail = html(
+        "1",
+        JANA,
+        "Fwd: Rechnung",
+        "<div>Bitte bezahlen.</div><div>---------- Forwarded message ---------<br>Von: Shop</div><div>Rechnung 7</div>",
+    );
+    let (own, quoted) = split_quoted(&gmail).expect("a forward with a note");
+    assert_eq!(own, "Bitte bezahlen.");
+    assert!(quoted.starts_with("---------- Forwarded message"));
+    assert!(quoted.ends_with("Rechnung 7"));
+
+    let plain = text(
+        "2",
+        JANA,
+        "Re: Termin",
+        "Passt mir.\n\nAm 14.12.2026 schrieb Tobias:\n> Geht Dienstag?\n",
+    );
+    assert_eq!(
+        split_quoted(&plain),
+        Some((
+            "Passt mir.".into(),
+            "Am 14.12.2026 schrieb Tobias:\n> Geht Dienstag?".into()
+        ))
+    );
+}
+
+/// Where it is not certain who wrote what, everything stays one text.
+#[test]
+fn split_leaves_alone_what_is_not_clear() {
+    let between = text(
+        "1",
+        JANA,
+        "Re: Termin",
+        "Hallo,\n> Geht Dienstag?\nJa.\n> Und wo?\nBei uns.",
+    );
+    assert_eq!(split_quoted(&between), None);
+    let without_note = text(
+        "2",
+        JANA,
+        "Fwd: Rechnung",
+        "---------- Forwarded message ---------\nVon: Shop\nRechnung 7",
+    );
+    assert_eq!(split_quoted(&without_note), None);
+    assert_eq!(split_quoted(&text("3", JANA, "Termin", "Nur Text.")), None);
+}
