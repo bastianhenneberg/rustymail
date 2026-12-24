@@ -130,25 +130,44 @@ fn server_role(role: &FolderRole) -> Option<&'static str> {
     }
 }
 
-#[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
+/// Not exported: only the desktop files into several folders at once.
 impl Core {
-    /// Moves threads from `folder_id` to `to_folder_id` (a
-    /// folder id of the same account, as `folders` returns it).
+    /// Moves threads from one folder into several others, one result per
+    /// entry of `moves` (target folder, threads). One that fails does not
+    /// stop the others.
     ///
-    /// Locally they are gone at once, the server gets it through the
-    /// queue. The result is the receipt for
-    /// `undo_move`.
-    ///
-    /// If the store fails halfway, the receipt covers what has moved and
-    /// says why the rest stayed (`failure`). An error means: nothing moved.
-    pub async fn move_threads(
+    /// Not the same as [`Self::move_threads`] in a loop: here all of them are
+    /// gone locally before the server hears of the first. In a loop, a sync in
+    /// between shows the ones that wait for their turn again.
+    pub async fn move_threads_apart(
         &self,
         folder_id: String,
-        thread_ids: Vec<String>,
-        to_folder_id: String,
+        moves: Vec<(String, Vec<String>)>,
+    ) -> Vec<Result<MoveReceipt>> {
+        let results: Vec<_> = moves
+            .iter()
+            .map(|(to_folder_id, thread_ids)| self.queue_move(&folder_id, thread_ids, to_folder_id))
+            .collect();
+        if results.iter().any(Result::is_ok)
+            && let Ok((account_id, _)) = parse(&folder_id)
+            // As in `move_threads`: the next sync takes it along.
+            && let Err(error) = self.process_queue(account_id).await
+        {
+            tracing::debug!(%error, "Queue not empty yet");
+        }
+        results
+    }
+
+    /// The local half of a move: the threads are gone from the folder and
+    /// wait in the queue. Asks no server.
+    fn queue_move(
+        &self,
+        folder_id: &str,
+        thread_ids: &[String],
+        to_folder_id: &str,
     ) -> Result<MoveReceipt> {
-        let (account_id, _) = parse(&folder_id)?;
-        let (target_account, _) = parse(&to_folder_id)?;
+        let (account_id, _) = parse(folder_id)?;
+        let (target_account, _) = parse(to_folder_id)?;
         if account_id != target_account {
             return Err(CoreError::InvalidInput {
                 reason: mail_texts::move_between_accounts().to_owned(),
@@ -161,8 +180,8 @@ impl Core {
         }
 
         let mut receipt = MoveReceipt {
-            from_folder_id: folder_id.clone(),
-            to_folder_id: to_folder_id.clone(),
+            from_folder_id: folder_id.to_owned(),
+            to_folder_id: to_folder_id.to_owned(),
             threads: 0,
             message_ids: Vec::new(),
             without_id: 0,
@@ -174,7 +193,7 @@ impl Core {
 
         {
             let store = self.store()?;
-            for thread_id in &thread_ids {
+            for thread_id in thread_ids {
                 if let Err(error) = queue_thread_move(&store, &account_id, thread_id, &mut receipt)
                 {
                     if receipt.threads == 0 {
@@ -193,9 +212,33 @@ impl Core {
             });
         }
         // Dragged back into the inbox is not new mail.
-        if self.new_mail_ledger.is_inbox(&to_folder_id) {
+        if self.new_mail_ledger.is_inbox(to_folder_id) {
             self.new_mail_ledger.self_filed(&receipt.message_ids);
         }
+
+        Ok(receipt)
+    }
+}
+
+#[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
+impl Core {
+    /// Moves threads from `folder_id` to `to_folder_id` (a
+    /// folder id of the same account, as `folders` returns it).
+    ///
+    /// Locally they are gone at once, the server gets it through the
+    /// queue. The result is the receipt for
+    /// `undo_move`.
+    ///
+    /// If the store fails halfway, the receipt covers what has moved and
+    /// says why the rest stayed (`failure`). An error means: nothing moved.
+    pub async fn move_threads(
+        &self,
+        folder_id: String,
+        thread_ids: Vec<String>,
+        to_folder_id: String,
+    ) -> Result<MoveReceipt> {
+        let (account_id, _) = parse(&folder_id)?;
+        let receipt = self.queue_move(&folder_id, &thread_ids, &to_folder_id)?;
 
         // Try right away. If it fails, that is no error for the
         // caller: locally everything is right, the next sync takes it along.
@@ -461,6 +504,8 @@ mod tests {
     #[derive(Default)]
     struct NameOnlyServer {
         moved: Mutex<Vec<(String, String, String)>>,
+        /// Runs whenever it is asked to move something.
+        at_move: Mutex<Option<Box<dyn Fn() + Send>>>,
         /// The Message-IDs it was asked to find (the way back).
         looked_for: Mutex<Vec<String>>,
     }
@@ -505,6 +550,9 @@ mod tests {
             Ok(())
         }
         async fn move_message(&self, from: &str, id: &str, to: &str) -> mail_proto::Result<()> {
+            if let Some(look) = &*self.at_move.lock().unwrap() {
+                look();
+            }
             self.moved
                 .lock()
                 .unwrap()
@@ -669,6 +717,58 @@ mod tests {
         assert_eq!(
             *setup.server.looked_for.lock().unwrap(),
             ["a@beispiel.example", "b@beispiel.example"]
+        );
+    }
+
+    /// Into several folders at once (#11904): a target that is none does not
+    /// stop the others, and when the server hears of the first, the others are
+    /// gone locally too. Otherwise a sync in between shows them again.
+    #[tokio::test]
+    async fn moving_apart_empties_the_folder_before_the_server_is_asked() {
+        let setup = setup(&[("a", "a"), ("b", "b"), ("c", "c")]).await;
+        let left = |core: &Core, inbox: &str| -> Vec<&'static str> {
+            let store = core.store().expect("store");
+            ["a", "b", "c"]
+                .into_iter()
+                .filter(|thread| !store.messages_in_thread(inbox, thread).unwrap().is_empty())
+                .collect()
+        };
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        *setup.server.at_move.lock().unwrap() = Some(Box::new({
+            let (core, inbox) = (Arc::downgrade(&setup.core), setup.inbox.clone());
+            let seen = seen.clone();
+            move || {
+                let core = core.upgrade().expect("core");
+                seen.lock().unwrap().push(left(&core, &inbox));
+            }
+        }));
+        let archive = format!("{}/Archive", setup.account);
+        let trash = format!("{}/Trash", setup.account);
+        let results = setup
+            .core
+            .move_threads_apart(
+                setup.inbox.clone(),
+                vec![
+                    (archive.clone(), vec!["a".into()]),
+                    ("other/INBOX".into(), vec!["b".into()]),
+                    (trash.clone(), vec!["c".into()]),
+                ],
+            )
+            .await;
+        assert_eq!(*seen.lock().unwrap(), [["b"], ["b"]]);
+        assert!(matches!(results[1], Err(CoreError::InvalidInput { .. })));
+        let receipts: Vec<_> = results.into_iter().flatten().collect();
+        assert_eq!(receipts.len(), 2);
+        assert_eq!(receipts[0].to_folder_id, archive);
+        assert_eq!(receipts[1].to_folder_id, trash);
+
+        // Each receipt brings its own back.
+        for receipt in receipts {
+            setup.core.undo_move(receipt).await.expect("undo");
+        }
+        assert_eq!(
+            *setup.server.looked_for.lock().unwrap(),
+            ["a@beispiel.example", "c@beispiel.example"]
         );
     }
 
