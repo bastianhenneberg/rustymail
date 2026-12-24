@@ -65,7 +65,11 @@ pub(crate) struct State {
     pub(crate) archive: Option<String>,
     /// Id and display name — the name appears in the confirmation.
     pub(crate) spam: Option<(String, String)>,
-    pub(crate) trash: Option<String>,
+    /// There is a trash to go to — or it is a draft, which needs none.
+    pub(crate) trash: bool,
+    /// The target is rows of "Entwürfe". They are drafts, not threads: all
+    /// one can do with them from the list is delete them.
+    pub(crate) drafts: bool,
     /// Where "Verschieben nach" can lead: (id, display name).
     pub(crate) filing_places: Vec<(String, String)>,
 }
@@ -133,6 +137,14 @@ impl Mailbox {
         } else {
             &[]
         };
+        let drafts = self.is_drafts(&target.folder_id);
+        if drafts {
+            return State {
+                trash: true,
+                drafts,
+                ..State::default()
+            };
+        }
         State {
             unread: rows.iter().any(|row| row.unread),
             flagged: !rows.is_empty() && rows.iter().all(|row| row.flagged),
@@ -144,7 +156,8 @@ impl Mailbox {
                     .map(crate::folder_display_name)?;
                 Some((id, name))
             }),
-            trash: elsewhere(folder, FolderRole::Trash, &target.folder_id),
+            trash: elsewhere(folder, FolderRole::Trash, &target.folder_id).is_some(),
+            drafts,
             filing_places: filing_places(folder, &target.folder_id),
         }
     }
@@ -257,6 +270,19 @@ fn build_menu(
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
+    if state.drafts {
+        return menu.min_w(px(220.0)).item(
+            entry(
+                mail_texts::delete(),
+                Symbol::Trash,
+                &mailbox,
+                move |this, window, cx| {
+                    this.clear_away(FolderRole::Trash, target.clone(), window, cx)
+                },
+            )
+            .danger(),
+        );
+    }
     let single = target.thread_ids.len() == 1;
     let reply = |label: &'static str, symbol: Symbol, kind: ComposeKind| {
         let target = target.clone();
@@ -386,9 +412,9 @@ fn build_menu(
             mail_texts::delete(),
             Symbol::Trash,
             FolderRole::Trash,
-            state.trash.is_some(),
+            state.trash,
         )
-        .when(state.trash.is_some(), PopupMenuItem::danger),
+        .when(state.trash, PopupMenuItem::danger),
     )
 }
 

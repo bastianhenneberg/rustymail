@@ -380,6 +380,30 @@ async fn draft_round_trip(core: &Core, account: &str, username: &str, tag: &str,
         "the old version is at the server"
     );
 
+    // Deleted from the list and undone (#2003).
+    let key = core
+        .drafts(drafts.clone())
+        .await
+        .expect("list")
+        .into_iter()
+        .find(|row| row.subject == subject)
+        .expect("in the list")
+        .thread_id;
+    let deleted = core.discard_drafts(drafts.clone(), vec![key]).await;
+    assert_eq!(*deleted[0].as_ref().expect("deleted"), id);
+    assert!(
+        at_server(core, &drafts, &subject).await.is_empty(),
+        "deleted from the list, but still at the server"
+    );
+    core.restore_drafts(drafts.clone(), vec![id.clone()])
+        .await
+        .expect("undo");
+    assert_eq!(
+        at_server(core, &drafts, &subject).await.len(),
+        1,
+        "undone, it is at the server again"
+    );
+
     core.send_draft(id).await.expect("send");
     core.sync_drafts(account.to_owned())
         .await

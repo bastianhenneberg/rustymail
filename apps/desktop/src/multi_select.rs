@@ -142,7 +142,7 @@ impl Mailbox {
         let Some(target) = key_target(self.target_open(), self.selection_target()) else {
             return;
         };
-        if self.menu_state(&target).trash.is_none() {
+        if !self.menu_state(&target).trash {
             self.hint = Some(mail_texts::no_trash_here().to_owned());
             cx.notify();
             return;
@@ -243,7 +243,7 @@ impl Mailbox {
                 Symbol::Trash,
                 mail_texts::delete_with_key(),
             )
-            .disabled(state.trash.is_none())
+            .disabled(!state.trash)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.clear_away(FolderRole::Trash, target.clone(), window, cx)
             }))
@@ -347,13 +347,16 @@ impl Mailbox {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(mail_texts::selected_count(count as u64)),
                 )
-                .child(archive)
+                .when(!state.drafts, |bar| bar.child(archive))
                 .child(delete)
-                .child(move_to)
-                .child(spam)
-                .child(read)
-                .child(flagged)
-                .child(self.snooze_button("schlummern-auswahl", false, cx))
+                .when(!state.drafts, |bar| {
+                    bar.child(move_to)
+                        .children(self.suggest_folders_button(cx))
+                        .child(spam)
+                        .child(read)
+                        .child(flagged)
+                        .child(self.snooze_button("schlummern-auswahl", false, cx))
+                })
                 .into_any_element(),
         )
     }

@@ -25,7 +25,7 @@ use mail_core::{FolderInfo, FolderRole, MoveReceipt, ThreadSummary};
 
 use crate::context_menu::Target;
 use crate::timeline::{month_name, weekday_short};
-use crate::{Mailbox, Symbol};
+use crate::{LINE_HEIGHT, Mailbox, Symbol};
 
 /// How long "Rückgängig" stays below the list.
 const UNDO_VISIBLE: Duration = Duration::from_secs(15);
@@ -94,16 +94,109 @@ impl Render for DragImage {
     }
 }
 
+/// What "Rückgängig" needs from the core's answer.
+enum WayBack {
+    /// One per target folder, all from the same one; never empty.
+    Moves(Vec<MoveReceipt>),
+    /// Deleted drafts, by id, and their folder.
+    Drafts {
+        folder_id: String,
+        draft_ids: Vec<String>,
+    },
+}
+
+impl WayBack {
+    /// The folder the rows come back to.
+    fn folder_id(&self) -> Option<&str> {
+        match self {
+            Self::Moves(receipts) => receipts
+                .first()
+                .map(|receipt| receipt.from_folder_id.as_str()),
+            Self::Drafts { folder_id, .. } => Some(folder_id),
+        }
+    }
+
+    async fn go(self, core: &mail_core::Core) -> Result<(), String> {
+        match self {
+            Self::Moves(receipts) => {
+                // One that cannot come back does not hold up the others.
+                let mut outcome = Ok(());
+                for receipt in receipts {
+                    if let Err(error) = core.undo_move(receipt).await {
+                        outcome = outcome.and(Err(error.to_string()));
+                    }
+                }
+                outcome
+            }
+            Self::Drafts {
+                folder_id,
+                draft_ids,
+            } => core
+                .restore_drafts(folder_id, draft_ids)
+                .await
+                .map_err(|error| error.to_string()),
+        }
+    }
+}
+
 /// The latest move, as long as it can be undone.
 pub(crate) struct Latest {
     /// Comes with the core's answer; until then "Rückgängig" is off.
-    receipt: Option<MoveReceipt>,
+    way_back: Option<WayBack>,
     /// The rows as they stood before — on undo they come back right away,
     /// not only after the sync.
-    rows: Vec<ThreadSummary>,
+    taken_out: TakenOut,
     text: String,
-    /// How many conversations were asked for; the receipt may count fewer.
-    requested: usize,
+    /// The conversations asked for; the receipts may count fewer.
+    thread_ids: Vec<String>,
+}
+
+/// One target folder of a move and the conversations that go there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Part {
+    pub to_folder_id: String,
+    pub name: String,
+    pub thread_ids: Vec<String>,
+}
+
+/// Rows taken out of the list, and where the list stood before.
+#[derive(Default)]
+struct TakenOut {
+    rows: Vec<ThreadSummary>,
+    /// The row at the top edge, and how much of it was scrolled away.
+    top: Option<(String, f32)>,
+}
+
+/// Where the list stands (pixels from its start) once the rows marked in
+/// `gone` have left it: what stays in sight does not move, and the first row
+/// after a removed block takes the place of the block — also when the block
+/// began above the visible part (#2002).
+fn top_after_removal(top: f32, gone: &[bool]) -> f32 {
+    let first = (top / LINE_HEIGHT) as usize;
+    let above = gone.iter().take(first).filter(|gone| **gone).count();
+    // Half a row at the edge that is gone leaves no half row behind.
+    let top = match gone.get(first) {
+        Some(true) => first as f32 * LINE_HEIGHT,
+        _ => top,
+    };
+    top - above as f32 * LINE_HEIGHT
+}
+
+/// The conversations that stayed although they were asked for: all of a part
+/// that failed, and of one that stopped halfway those from there on.
+fn stayed(parts: &[Part], results: &[Result<MoveReceipt, String>]) -> Vec<String> {
+    parts
+        .iter()
+        .zip(results)
+        .flat_map(|(part, result)| {
+            let moved = match result {
+                Err(_) => 0,
+                Ok(receipt) if receipt.failure.is_some() => receipt.threads as usize,
+                Ok(_) => part.thread_ids.len(),
+            };
+            part.thread_ids.iter().skip(moved).cloned()
+        })
+        .collect()
 }
 
 #[derive(Default)]
@@ -113,6 +206,9 @@ pub(crate) struct Drag {
     /// Where a Shift-click starts the range.
     pub(crate) anchor: Option<String>,
     latest: Option<Latest>,
+    /// Steps the core has not answered yet: number, folder, conversations.
+    /// The store may still have them, the list does not show them again.
+    leaving: Vec<(u64, String, Vec<String>)>,
     last_state: u64,
     _hide: Option<Task<()>>,
     /// The month the calendar for "Datum wählen…" shows (its first day),
@@ -187,6 +283,10 @@ impl Mailbox {
             folder_id,
             thread_ids,
         } = self.target_row(position)?;
+        // A draft is no conversation: no folder could take it.
+        if self.is_drafts(&folder_id) {
+            return None;
+        }
         let row = self.threads.get(position)?;
         let label = match thread_ids.len() {
             1 => row.subject.clone(),
@@ -228,15 +328,44 @@ impl Mailbox {
         }))
     }
 
+    /// Pixels from the start of the list to its top edge in sight.
+    fn list_top(&self) -> f32 {
+        -f32::from(self.list_scroll.0.borrow().base_handle.offset().y)
+    }
+
+    fn set_list_top(&self, top: f32) {
+        let handle = &self.list_scroll.0.borrow().base_handle;
+        handle.set_offset(point(handle.offset().x, px(-top)));
+    }
+
+    /// Is this row of the folder shown on its way out?
+    pub(crate) fn is_leaving(&self, thread_id: &str) -> bool {
+        self.filing.leaving.iter().any(|(_, folder_id, ids)| {
+            self.selected_folder.as_ref() == Some(folder_id) && ids.iter().any(|id| id == thread_id)
+        })
+    }
+
     /// Takes the rows out of the list right away and returns them.
-    fn take_out_rows(&mut self, folder_id: &str, thread_ids: &[String]) -> Vec<ThreadSummary> {
-        let mut out = Vec::new();
+    fn take_out_rows(&mut self, folder_id: &str, thread_ids: &[String]) -> TakenOut {
+        let mut out = TakenOut::default();
         if self.selected_folder.as_deref() == Some(folder_id) {
+            let top = self.list_top();
+            let first = (top / LINE_HEIGHT) as usize;
+            out.top = self
+                .threads
+                .get(first)
+                .map(|row| (row.thread_id.clone(), top - first as f32 * LINE_HEIGHT));
+            let gone: Vec<bool> = self
+                .threads
+                .iter()
+                .map(|row| thread_ids.contains(&row.thread_id))
+                .collect();
+            self.set_list_top(top_after_removal(top, &gone));
             let (gone, stay): (Vec<_>, Vec<_>) = std::mem::take(&mut self.threads)
                 .into_iter()
                 .partition(|row| thread_ids.contains(&row.thread_id));
             self.threads = stay;
-            out = gone;
+            out.rows = gone;
         }
         if self
             .selected_thread
@@ -250,6 +379,7 @@ impl Mailbox {
         self.filing
             .selection
             .retain(|choice| !thread_ids.contains(choice));
+        self.folder_review_left(folder_id, thread_ids);
         out
     }
 
@@ -263,29 +393,62 @@ impl Mailbox {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let part = Part {
+            to_folder_id: after,
+            name,
+            thread_ids: dragged.thread_ids,
+        };
+        self.file_parts(dragged.folder_id, vec![part], window, cx);
+    }
+
+    /// Moves conversations from one folder into several others, as one step:
+    /// one notice, and one "Rückgängig" that brings all of them back. A part
+    /// that fails does not stop the others.
+    pub(crate) fn file_parts(
+        &mut self,
+        folder_id: String,
+        parts: Vec<Part>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(core) = self.core.clone() else {
             return;
         };
-        let count = dragged.thread_ids.len();
-        let rows = self.take_out_rows(&dragged.folder_id, &dragged.thread_ids);
-        let text = mail_texts::moved_to_folder(count as u64, &name);
+        let thread_ids: Vec<String> = parts
+            .iter()
+            .flat_map(|part| part.thread_ids.iter().cloned())
+            .collect();
+        let count = thread_ids.len() as u64;
+        let text = match parts.as_slice() {
+            [] => return,
+            [part] => mail_texts::moved_to_folder(count, &part.name),
+            several => mail_texts::moved_to_folders(count, several.len() as u64),
+        };
+        let taken_out = self.take_out_rows(&folder_id, &thread_ids);
+        self.folder_review_moved(&folder_id, &parts);
         self.hint = None;
-        let state = self.start_last(rows, text, count);
+        let state = self.start_last(&folder_id, taken_out, text, thread_ids);
         cx.notify();
 
-        let Target {
-            folder_id,
-            thread_ids,
-        } = dragged;
+        let from = folder_id.clone();
+        let moves = parts
+            .iter()
+            .map(|part| (part.to_folder_id.clone(), part.thread_ids.clone()))
+            .collect();
         self.in_core(
             window,
             cx,
             async move {
-                core.move_threads(folder_id, thread_ids, after)
+                core.move_threads_apart(from, moves)
                     .await
-                    .map_err(|error| error.to_string())
+                    .into_iter()
+                    .map(|result| result.map_err(|error| error.to_string()))
+                    .collect::<Vec<_>>()
             },
-            move |this, result, window, cx| this.last_acknowledged(state, result, window, cx),
+            move |this, results, window, cx| {
+                this.folder_review_reopen(&folder_id, &stayed(&parts, &results));
+                this.last_acknowledged(state, results, window, cx)
+            },
         );
     }
 
@@ -301,6 +464,13 @@ impl Mailbox {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_drafts(&threads.folder_id) {
+            // The menus offer nothing but deleting there.
+            if target == FolderRole::Trash {
+                self.delete_drafts(threads, window, cx);
+            }
+            return;
+        }
         let Some(core) = self.core.clone() else {
             return;
         };
@@ -317,14 +487,14 @@ impl Mailbox {
                 !(hits.folder_id == folder_id && thread_ids.contains(&hits.row.thread_id))
             });
         }
-        let rows = self.take_out_rows(&folder_id, &thread_ids);
+        let taken_out = self.take_out_rows(&folder_id, &thread_ids);
         let count = thread_ids.len() as u64;
         let text = match target {
             FolderRole::Archive => mail_texts::archived_desktop(count),
             _ => mail_texts::put_in_trash(count),
         };
         self.hint = None;
-        let state = self.start_last(rows, text, thread_ids.len());
+        let state = self.start_last(&folder_id, taken_out, text, thread_ids.clone());
         cx.notify();
 
         self.in_core(
@@ -335,7 +505,62 @@ impl Mailbox {
                     .await
                     .map_err(|error| error.to_string())
             },
-            move |this, result, window, cx| this.last_acknowledged(state, result, window, cx),
+            move |this, result, window, cx| this.last_acknowledged(state, vec![result], window, cx),
+        );
+    }
+
+    /// Rows of "Entwürfe": they are drafts, not conversations, so nothing can
+    /// be moved into the trash. They are gone at the server too, with undo.
+    fn delete_drafts(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
+        // One of them is open: what is in the form belongs to it, otherwise
+        // undo would bring back less than was there.
+        if target.thread_ids.iter().any(|id| self.row_is_form(id))
+            && !self.close_compose(window, cx)
+        {
+            return;
+        }
+        let Some(core) = self.core.clone() else {
+            return;
+        };
+        let Target {
+            folder_id,
+            thread_ids,
+        } = target;
+        if let Some(result) = self.search_result.as_mut() {
+            result.hits.retain(|hits| {
+                !(hits.folder_id == folder_id && thread_ids.contains(&hits.row.thread_id))
+            });
+        }
+        let taken_out = self.take_out_rows(&folder_id, &thread_ids);
+        let text = mail_texts::drafts_deleted(thread_ids.len() as u64);
+        self.hint = None;
+        let state = self.start_last(&folder_id, taken_out, text, thread_ids.clone());
+        cx.notify();
+
+        let asked = folder_id.clone();
+        self.in_core(
+            window,
+            cx,
+            async move { core.discard_drafts(asked, thread_ids).await },
+            move |this, results, window, cx| {
+                let mut draft_ids = Vec::new();
+                let mut failure = None;
+                for result in results {
+                    match result {
+                        Ok(id) => draft_ids.push(id),
+                        Err(error) => {
+                            tracing::warn!(%error, "draft not deleted");
+                            failure.get_or_insert(error.to_string());
+                        }
+                    }
+                }
+                let deleted = draft_ids.len();
+                let way_back = (deleted > 0).then_some(WayBack::Drafts {
+                    folder_id,
+                    draft_ids,
+                });
+                this.settle_last(state, way_back, deleted, 0, failure, window, cx);
+            },
         );
     }
 
@@ -373,10 +598,10 @@ impl Mailbox {
         self.filing.calendar = None;
         self.filing.calendar_target = None;
 
-        let rows = self.take_out_rows(&folder_id, &thread_ids);
+        let taken_out = self.take_out_rows(&folder_id, &thread_ids);
         let text = mail_texts::snoozed_until_notice(thread_ids.len() as u64, &when);
         self.hint = None;
-        let state = self.start_last(rows, text, thread_ids.len());
+        let state = self.start_last(&folder_id, taken_out, text, thread_ids.clone());
         cx.notify();
 
         self.in_core(
@@ -387,58 +612,106 @@ impl Mailbox {
                     .await
                     .map_err(|error| error.to_string())
             },
-            move |this, result, window, cx| this.last_acknowledged(state, result, window, cx),
+            move |this, result, window, cx| this.last_acknowledged(state, vec![result], window, cx),
         );
     }
 
-    fn start_last(&mut self, rows: Vec<ThreadSummary>, text: String, requested: usize) -> u64 {
+    fn start_last(
+        &mut self,
+        folder_id: &str,
+        taken_out: TakenOut,
+        text: String,
+        thread_ids: Vec<String>,
+    ) -> u64 {
         self.filing.last_state += 1;
+        self.filing.leaving.push((
+            self.filing.last_state,
+            folder_id.to_owned(),
+            thread_ids.clone(),
+        ));
         self.filing.latest = Some(Latest {
-            receipt: None,
-            rows,
+            way_back: None,
+            taken_out,
             text,
-            requested,
+            thread_ids,
         });
         self.filing._hide = None;
         self.filing.last_state
     }
 
-    /// The core's answer to a move or a snooze.
+    /// The core's answer to a move or a snooze, one result per target folder.
     fn last_acknowledged(
         &mut self,
         state: u64,
-        result: Result<MoveReceipt, String>,
+        results: Vec<Result<MoveReceipt, String>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let current = self.filing.last_state == state;
-        match result {
-            Ok(receipt) => {
-                // Stopped halfway: the notice counts what moved and undoes it,
-                // the reason stands beside it, and what stayed comes back.
-                if let Some(reason) = receipt.failure.clone() {
-                    self.hint = Some(reason);
-                    self.reload_list(window, cx);
-                    cx.notify();
+        let mut receipts = Vec::new();
+        let mut failure = None;
+        for result in results {
+            match result {
+                Ok(receipt) => {
+                    if let Some(reason) = receipt.failure.clone() {
+                        failure.get_or_insert(reason);
+                    }
+                    receipts.push(receipt);
                 }
-                if !current {
-                    return;
+                Err(reason) => {
+                    tracing::warn!(%reason, "move or snooze failed");
+                    failure.get_or_insert(reason);
                 }
+            }
+        }
+        let moved = receipts
+            .iter()
+            .map(|receipt| receipt.threads as usize)
+            .sum();
+        let without_id = receipts
+            .iter()
+            .map(|receipt| u64::from(receipt.without_id))
+            .sum();
+        let way_back = (!receipts.is_empty()).then_some(WayBack::Moves(receipts));
+        self.settle_last(state, way_back, moved, without_id, failure, window, cx);
+    }
+
+    /// The core is done with step `state`: `done` rows are gone, `way_back`
+    /// undoes that (`None`: nothing happened).
+    #[allow(clippy::too_many_arguments)]
+    fn settle_last(
+        &mut self,
+        state: u64,
+        way_back: Option<WayBack>,
+        done: usize,
+        without_id: u64,
+        failure: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.filing.leaving.retain(|(step, ..)| *step != state);
+        if let Some(reason) = failure {
+            // What was already gone locally, the list brings back from the
+            // store. What did move, the notice below counts and undoes.
+            self.hint = Some(reason);
+            self.reload_list(window, cx);
+        }
+        if self.filing.last_state == state {
+            if way_back.is_none() {
+                self.filing.latest = None;
+            } else {
                 if let Some(latest) = self.filing.latest.as_mut() {
                     // The core skips what is gone already: „2 von 3 …“.
                     latest.text = crate::multi_select::partial_text(
                         &latest.text,
-                        receipt.threads as usize,
-                        latest.requested,
+                        done,
+                        latest.thread_ids.len(),
                     );
-                    if receipt.without_id > 0 {
+                    if without_id > 0 {
                         latest
                             .text
-                            .push_str(&mail_texts::without_message_id_not_undoable(
-                                receipt.without_id.into(),
-                            ));
+                            .push_str(&mail_texts::without_message_id_not_undoable(without_id));
                     }
-                    latest.receipt = Some(receipt);
+                    latest.way_back = way_back;
                 }
                 // The counts in the sidebar: unread mail has moved.
                 self.refresh_folders(window, cx);
@@ -454,15 +727,6 @@ impl Mailbox {
                     .ok();
                 }));
             }
-            Err(reason) => {
-                tracing::warn!(%reason, "move or snooze failed");
-                self.hint = Some(reason);
-                if current {
-                    self.filing.latest = None;
-                }
-                // What was already gone locally, the list brings back from the store.
-                self.reload_list(window, cx);
-            }
         }
         cx.notify();
     }
@@ -472,22 +736,32 @@ impl Mailbox {
         let Some(core) = self.core.clone() else {
             return;
         };
-        let Some(latest) = self.filing.latest.take_if(|z| z.receipt.is_some()) else {
+        let Some(latest) = self.filing.latest.take_if(|z| z.way_back.is_some()) else {
             return;
         };
-        let Some(receipt) = latest.receipt else {
+        let Some(way_back) = latest.way_back else {
+            return;
+        };
+        let Some(from) = way_back.folder_id().map(str::to_owned) else {
             return;
         };
         self.filing._hide = None;
         self.filing.last_state += 1;
 
-        if self.selected_folder.as_deref() == Some(receipt.from_folder_id.as_str()) {
-            for row in latest.rows {
+        self.folder_review_reopen(&from, &latest.thread_ids);
+        if self.selected_folder.as_deref() == Some(from.as_str()) {
+            for row in latest.taken_out.rows {
                 if !self.threads.iter().any(|z| z.thread_id == row.thread_id) {
                     self.threads.push(row);
                 }
             }
             self.list_options.sort_into(&mut self.threads);
+            // Back to where one was, not only the rows.
+            if let Some((id, rest)) = latest.taken_out.top
+                && let Some(position) = self.threads.iter().position(|z| z.thread_id == id)
+            {
+                self.set_list_top(position as f32 * LINE_HEIGHT + rest);
+            }
         }
         self.hint = None;
         cx.notify();
@@ -495,11 +769,7 @@ impl Mailbox {
         self.in_core(
             window,
             cx,
-            async move {
-                core.undo_move(receipt)
-                    .await
-                    .map_err(|error| error.to_string())
-            },
+            async move { way_back.go(&core).await },
             |this, result, window, cx| {
                 if let Err(reason) = result {
                     tracing::warn!(%reason, "undo failed");
@@ -515,7 +785,7 @@ impl Mailbox {
     /// Below the list: "Verschoben nach … · Rückgängig".
     pub(crate) fn undo_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let latest = self.filing.latest.as_ref()?;
-        let ready = latest.receipt.is_some();
+        let ready = latest.way_back.is_some();
         let theme = cx.theme();
         Some(
             h_flex()
@@ -926,6 +1196,73 @@ mod tests {
         assert!(may_file("a/INBOX", "a/Archiv/2026"));
         assert!(!may_file("a/INBOX", "a/INBOX"));
         assert!(!may_file("a/INBOX", "b/INBOX"));
+    }
+
+    /// "Alle übernehmen" into three folders: the failed part and the rest of
+    /// the one that stopped halfway are still there, what was gone is not.
+    #[test]
+    fn what_stayed_after_a_move_into_several_folders() {
+        let part = |folder: &str, ids: &[&str]| Part {
+            to_folder_id: format!("k/{folder}"),
+            name: folder.into(),
+            thread_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+        };
+        let receipt = |threads: u32, failure: Option<&str>| MoveReceipt {
+            from_folder_id: "k/INBOX".into(),
+            to_folder_id: "k/x".into(),
+            threads,
+            message_ids: Vec::new(),
+            without_id: 0,
+            keyword: None,
+            snoozed: false,
+            failure: failure.map(str::to_owned),
+            previous_snoozes: Vec::new(),
+        };
+        let parts = [
+            part("Bank", &["a", "b"]),
+            part("Reisen", &["c", "d"]),
+            part("Server", &["e", "f", "g"]),
+        ];
+        let results = [
+            // "b" was gone already: no failure, nothing to bring back.
+            Ok(receipt(1, None)),
+            Err("Speicher voll".to_owned()),
+            Ok(receipt(1, Some("Speicher voll"))),
+        ];
+        assert_eq!(stayed(&parts, &results), ["c", "d", "f", "g"]);
+    }
+
+    /// #2002, in rows: the list of 300, `gone` left it, `top` was the first
+    /// one in sight. Returns the row that is at the top edge afterwards.
+    fn first_after(top: f32, gone: &[std::ops::Range<usize>]) -> (usize, f32) {
+        let marked: Vec<bool> = (0..300)
+            .map(|row| gone.iter().any(|range| range.contains(&row)))
+            .collect();
+        let after = top_after_removal(top * LINE_HEIGHT, &marked) / LINE_HEIGHT;
+        let left: Vec<usize> = (0..300).filter(|row| !marked[*row]).collect();
+        (left[after as usize], after.fract())
+    }
+
+    #[test]
+    fn after_a_block_left_the_next_row_takes_its_place() {
+        use std::slice::from_ref;
+
+        let block = 179..194;
+        // Selected from top to bottom, its beginning is out of sight: the row
+        // after it is at the top, none of them above.
+        assert_eq!(first_after(186.0, from_ref(&block)), (194, 0.0));
+        assert_eq!(first_after(185.75, from_ref(&block)), (194, 0.0));
+        // In the middle of what one sees, or below: nothing above it moves.
+        assert_eq!(first_after(175.5, from_ref(&block)), (175, 0.5));
+        assert_eq!(first_after(10.0, from_ref(&block)), (10, 0.0));
+        // Scrolled past it: what one looks at stays.
+        assert_eq!(first_after(200.5, from_ref(&block)), (200, 0.5));
+        // With gaps: the row after the one at the edge, or the edge itself.
+        let gaps = [170..175, 180..182, 186..188];
+        assert_eq!(first_after(186.5, &gaps), (188, 0.0));
+        assert_eq!(first_after(183.0, &gaps), (183, 0.0));
+        // From the very top.
+        assert_eq!(first_after(0.0, from_ref(&(0..15))), (15, 0.0));
     }
 
     #[test]
