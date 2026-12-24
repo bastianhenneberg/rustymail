@@ -623,6 +623,9 @@ German; see "What is NOT renamed".
 | Zeile der Vorschlagsliste: Antwort / Entscheidung | `Answer` / `Decision` | what the assistant said / what the person did with it |
 | Übernehmen / Überspringen (eines Vorschlags) | accept / skip | |
 | Verschiebung in mehrere Ordner, je Ordner ein Teil | `Part` | one click, one undo, one `MoveReceipt` per part |
+| Rückweg (was „Rückgängig“ braucht) | `WayBack` | moves by receipt, deleted drafts by id |
+| Entwurf beiseitelegen, zurückholen | `set_draft_aside`, `bring_draft_back` | deleted from the list with undo; "discard" from the form has no way back in the store (`finish_draft`) |
+| unterwegs (Zeile, die gerade verschoben wird) | `leaving` | the store may still have it, the list does not show it |
 | `Links`, `Eingabe` (editor actions) | `Left`, `Enter` | not `Input`: that is gpui-kit's key context |
 | `Quellwahl::ClaudeAbo` | `SourceChoice::ClaudeSubscription` | the core's `AssistantSource::ClaudeAbo` is `ClaudeSubscription` since R5 |
 

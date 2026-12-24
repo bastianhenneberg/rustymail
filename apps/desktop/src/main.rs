@@ -2263,6 +2263,7 @@ impl Mailbox {
         };
         let also = new
             .iter()
+            .filter(|row| !self.is_leaving(&row.thread_id))
             .position(|row| row.thread_id == first_old.thread_id)
             .unwrap_or(0);
         let status = self.list_scroll.0.borrow();

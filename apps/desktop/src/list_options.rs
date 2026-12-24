@@ -205,7 +205,13 @@ impl Mailbox {
         self.list_options.sorting = list.sorting;
         self.list_options.older_on_server = list.page.older_at_server;
         self.list_options.paging.list_ready(list.page.next_cursor);
-        self.threads = list.page.rows;
+        // The store may be behind what one just did.
+        self.threads = list
+            .page
+            .rows
+            .into_iter()
+            .filter(|row| !self.is_leaving(&row.thread_id))
+            .collect();
     }
 
     pub(crate) fn filter(

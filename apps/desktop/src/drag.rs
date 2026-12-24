@@ -25,7 +25,7 @@ use mail_core::{FolderInfo, FolderRole, MoveReceipt, ThreadSummary};
 
 use crate::context_menu::Target;
 use crate::timeline::{month_name, weekday_short};
-use crate::{Mailbox, Symbol};
+use crate::{LINE_HEIGHT, Mailbox, Symbol};
 
 /// How long "Rückgängig" stays below the list.
 const UNDO_VISIBLE: Duration = Duration::from_secs(15);
@@ -145,7 +145,7 @@ pub(crate) struct Latest {
     way_back: Option<WayBack>,
     /// The rows as they stood before — on undo they come back right away,
     /// not only after the sync.
-    rows: Vec<ThreadSummary>,
+    taken_out: TakenOut,
     text: String,
     /// The conversations asked for; the receipts may count fewer.
     thread_ids: Vec<String>,
@@ -157,6 +157,29 @@ pub(crate) struct Part {
     pub to_folder_id: String,
     pub name: String,
     pub thread_ids: Vec<String>,
+}
+
+/// Rows taken out of the list, and where the list stood before.
+#[derive(Default)]
+struct TakenOut {
+    rows: Vec<ThreadSummary>,
+    /// The row at the top edge, and how much of it was scrolled away.
+    top: Option<(String, f32)>,
+}
+
+/// Where the list stands (pixels from its start) once the rows marked in
+/// `gone` have left it: what stays in sight does not move, and the first row
+/// after a removed block takes the place of the block — also when the block
+/// began above the visible part (#2002).
+fn top_after_removal(top: f32, gone: &[bool]) -> f32 {
+    let first = (top / LINE_HEIGHT) as usize;
+    let above = gone.iter().take(first).filter(|gone| **gone).count();
+    // Half a row at the edge that is gone leaves no half row behind.
+    let top = match gone.get(first) {
+        Some(true) => first as f32 * LINE_HEIGHT,
+        _ => top,
+    };
+    top - above as f32 * LINE_HEIGHT
 }
 
 /// The conversations that stayed although they were asked for: all of a part
@@ -183,6 +206,9 @@ pub(crate) struct Drag {
     /// Where a Shift-click starts the range.
     pub(crate) anchor: Option<String>,
     latest: Option<Latest>,
+    /// Steps the core has not answered yet: number, folder, conversations.
+    /// The store may still have them, the list does not show them again.
+    leaving: Vec<(u64, String, Vec<String>)>,
     last_state: u64,
     _hide: Option<Task<()>>,
     /// The month the calendar for "Datum wählen…" shows (its first day),
@@ -302,15 +328,44 @@ impl Mailbox {
         }))
     }
 
+    /// Pixels from the start of the list to its top edge in sight.
+    fn list_top(&self) -> f32 {
+        -f32::from(self.list_scroll.0.borrow().base_handle.offset().y)
+    }
+
+    fn set_list_top(&self, top: f32) {
+        let handle = &self.list_scroll.0.borrow().base_handle;
+        handle.set_offset(point(handle.offset().x, px(-top)));
+    }
+
+    /// Is this row of the folder shown on its way out?
+    pub(crate) fn is_leaving(&self, thread_id: &str) -> bool {
+        self.filing.leaving.iter().any(|(_, folder_id, ids)| {
+            self.selected_folder.as_ref() == Some(folder_id) && ids.iter().any(|id| id == thread_id)
+        })
+    }
+
     /// Takes the rows out of the list right away and returns them.
-    fn take_out_rows(&mut self, folder_id: &str, thread_ids: &[String]) -> Vec<ThreadSummary> {
-        let mut out = Vec::new();
+    fn take_out_rows(&mut self, folder_id: &str, thread_ids: &[String]) -> TakenOut {
+        let mut out = TakenOut::default();
         if self.selected_folder.as_deref() == Some(folder_id) {
+            let top = self.list_top();
+            let first = (top / LINE_HEIGHT) as usize;
+            out.top = self
+                .threads
+                .get(first)
+                .map(|row| (row.thread_id.clone(), top - first as f32 * LINE_HEIGHT));
+            let gone: Vec<bool> = self
+                .threads
+                .iter()
+                .map(|row| thread_ids.contains(&row.thread_id))
+                .collect();
+            self.set_list_top(top_after_removal(top, &gone));
             let (gone, stay): (Vec<_>, Vec<_>) = std::mem::take(&mut self.threads)
                 .into_iter()
                 .partition(|row| thread_ids.contains(&row.thread_id));
             self.threads = stay;
-            out = gone;
+            out.rows = gone;
         }
         if self
             .selected_thread
@@ -369,10 +424,10 @@ impl Mailbox {
             [part] => mail_texts::moved_to_folder(count, &part.name),
             several => mail_texts::moved_to_folders(count, several.len() as u64),
         };
-        let rows = self.take_out_rows(&folder_id, &thread_ids);
+        let taken_out = self.take_out_rows(&folder_id, &thread_ids);
         self.folder_review_moved(&folder_id, &parts);
         self.hint = None;
-        let state = self.start_last(rows, text, thread_ids);
+        let state = self.start_last(&folder_id, taken_out, text, thread_ids);
         cx.notify();
 
         let from = folder_id.clone();
@@ -432,14 +487,14 @@ impl Mailbox {
                 !(hits.folder_id == folder_id && thread_ids.contains(&hits.row.thread_id))
             });
         }
-        let rows = self.take_out_rows(&folder_id, &thread_ids);
+        let taken_out = self.take_out_rows(&folder_id, &thread_ids);
         let count = thread_ids.len() as u64;
         let text = match target {
             FolderRole::Archive => mail_texts::archived_desktop(count),
             _ => mail_texts::put_in_trash(count),
         };
         self.hint = None;
-        let state = self.start_last(rows, text, thread_ids.clone());
+        let state = self.start_last(&folder_id, taken_out, text, thread_ids.clone());
         cx.notify();
 
         self.in_core(
@@ -476,10 +531,10 @@ impl Mailbox {
                 !(hits.folder_id == folder_id && thread_ids.contains(&hits.row.thread_id))
             });
         }
-        let rows = self.take_out_rows(&folder_id, &thread_ids);
+        let taken_out = self.take_out_rows(&folder_id, &thread_ids);
         let text = mail_texts::drafts_deleted(thread_ids.len() as u64);
         self.hint = None;
-        let state = self.start_last(rows, text, thread_ids.clone());
+        let state = self.start_last(&folder_id, taken_out, text, thread_ids.clone());
         cx.notify();
 
         let asked = folder_id.clone();
@@ -543,10 +598,10 @@ impl Mailbox {
         self.filing.calendar = None;
         self.filing.calendar_target = None;
 
-        let rows = self.take_out_rows(&folder_id, &thread_ids);
+        let taken_out = self.take_out_rows(&folder_id, &thread_ids);
         let text = mail_texts::snoozed_until_notice(thread_ids.len() as u64, &when);
         self.hint = None;
-        let state = self.start_last(rows, text, thread_ids.clone());
+        let state = self.start_last(&folder_id, taken_out, text, thread_ids.clone());
         cx.notify();
 
         self.in_core(
@@ -563,14 +618,20 @@ impl Mailbox {
 
     fn start_last(
         &mut self,
-        rows: Vec<ThreadSummary>,
+        folder_id: &str,
+        taken_out: TakenOut,
         text: String,
         thread_ids: Vec<String>,
     ) -> u64 {
         self.filing.last_state += 1;
+        self.filing.leaving.push((
+            self.filing.last_state,
+            folder_id.to_owned(),
+            thread_ids.clone(),
+        ));
         self.filing.latest = Some(Latest {
             way_back: None,
-            rows,
+            taken_out,
             text,
             thread_ids,
         });
@@ -627,6 +688,7 @@ impl Mailbox {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.filing.leaving.retain(|(step, ..)| *step != state);
         if let Some(reason) = failure {
             // What was already gone locally, the list brings back from the
             // store. What did move, the notice below counts and undoes.
@@ -688,12 +750,18 @@ impl Mailbox {
 
         self.folder_review_reopen(&from, &latest.thread_ids);
         if self.selected_folder.as_deref() == Some(from.as_str()) {
-            for row in latest.rows {
+            for row in latest.taken_out.rows {
                 if !self.threads.iter().any(|z| z.thread_id == row.thread_id) {
                     self.threads.push(row);
                 }
             }
             self.list_options.sort_into(&mut self.threads);
+            // Back to where one was, not only the rows.
+            if let Some((id, rest)) = latest.taken_out.top
+                && let Some(position) = self.threads.iter().position(|z| z.thread_id == id)
+            {
+                self.set_list_top(position as f32 * LINE_HEIGHT + rest);
+            }
         }
         self.hint = None;
         cx.notify();
@@ -1162,6 +1230,37 @@ mod tests {
             Ok(receipt(1, Some("Speicher voll"))),
         ];
         assert_eq!(stayed(&parts, &results), ["c", "d", "f", "g"]);
+    }
+
+    /// #2002, in rows: the list of 300, `gone` left it, `top` was the first
+    /// one in sight. Returns the row that is at the top edge afterwards.
+    fn first_after(top: f32, gone: &[std::ops::Range<usize>]) -> (usize, f32) {
+        let marked: Vec<bool> = (0..300)
+            .map(|row| gone.iter().any(|range| range.contains(&row)))
+            .collect();
+        let after = top_after_removal(top * LINE_HEIGHT, &marked) / LINE_HEIGHT;
+        let left: Vec<usize> = (0..300).filter(|row| !marked[*row]).collect();
+        (left[after as usize], after.fract())
+    }
+
+    #[test]
+    fn after_a_block_left_the_next_row_takes_its_place() {
+        let block = 179..194;
+        // Selected from top to bottom, its beginning is out of sight: the row
+        // after it is at the top, none of them above.
+        assert_eq!(first_after(186.0, &[block.clone()]), (194, 0.0));
+        assert_eq!(first_after(185.75, &[block.clone()]), (194, 0.0));
+        // In the middle of what one sees, or below: nothing above it moves.
+        assert_eq!(first_after(175.5, &[block.clone()]), (175, 0.5));
+        assert_eq!(first_after(10.0, &[block.clone()]), (10, 0.0));
+        // Scrolled past it: what one looks at stays.
+        assert_eq!(first_after(200.5, &[block]), (200, 0.5));
+        // With gaps: the row after the one at the edge, or the edge itself.
+        let gaps = [170..175, 180..182, 186..188];
+        assert_eq!(first_after(186.5, &gaps), (188, 0.0));
+        assert_eq!(first_after(183.0, &gaps), (183, 0.0));
+        // From the very top.
+        assert_eq!(first_after(0.0, &[0..15]), (15, 0.0));
     }
 
     #[test]
