@@ -617,11 +617,12 @@ mod tests {
             &b"hello"[..],
             br#"{"@type":"PushVerification","pushSubscriptionId":"c","verificationCode":"x"}"#,
         ] {
-            probe
+            let outcome = probe
                 .core
                 .push_received(probe.account.clone(), content.to_vec())
                 .await
                 .expect("ignored");
+            assert_eq!(outcome, crate::PushOutcome::Ignored);
         }
         assert!(probe.listener.new_mail().is_empty());
         let account = probe.account.clone();

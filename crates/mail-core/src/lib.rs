@@ -83,7 +83,7 @@ pub use keyring::Keyring;
 pub use language::{Language, language, set_language};
 pub use login::{BrowserLogin, LoginResult};
 pub use loopback::LoopbackListener;
-pub use push::{PushServer, PushTarget};
+pub use push::{PushOutcome, PushServer, PushTarget};
 pub use registration::Provider;
 pub use remote_content::{RemoteContentPermission, RemoteContentState};
 pub use sender_avatar::{SenderAvatar, sender_avatar};

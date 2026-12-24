@@ -1551,6 +1551,14 @@ impl JmapBackend {
     }
 }
 
+/// base64url with its padding. Devices give the keys without, and Stalwart
+/// before 0.16.14 then refuses them ("Failed to decode keys", measured with
+/// 0.16.13); 1.2.4 takes both.
+fn padded(key: &str) -> String {
+    let key = key.trim_end_matches('=');
+    format!("{key}{}", "=".repeat((4 - key.len() % 4) % 4))
+}
+
 #[async_trait]
 impl PushSubscriptions for JmapBackend {
     async fn vapid_key(&self) -> Result<Option<String>> {
@@ -1571,7 +1579,7 @@ impl PushSubscriptions for JmapBackend {
                 "create": { NEW: {
                     "deviceClientId": device,
                     "url": target.url,
-                    "keys": { "p256dh": target.p256dh, "auth": target.auth },
+                    "keys": { "p256dh": padded(&target.p256dh), "auth": padded(&target.auth) },
                     "types": PUSH_TYPES,
                     // As long as the server allows: Stalwart gives 7 days.
                     "expires": null,
@@ -1596,13 +1604,22 @@ impl PushSubscriptions for JmapBackend {
         )))
     }
 
-    async fn confirm(&self, subscription_id: &str, code: &str) -> Result<()> {
+    async fn confirm(&self, subscription_id: &str, code: &str) -> Result<bool> {
         let response = self
             .set_push(json!({
                 "update": { subscription_id: { "verificationCode": code } }
             }))
             .await?;
-        check_not_updated(&response, subscription_id)
+        let gone = response
+            .get("notUpdated")
+            .and_then(|refused| refused.get(subscription_id))
+            .and_then(|error| error.get("type"))
+            .is_some_and(|kind| kind == "notFound");
+        if gone {
+            return Ok(false);
+        }
+        check_not_updated(&response, subscription_id)?;
+        Ok(true)
     }
 
     async fn renew(&self, device: &str) -> Result<bool> {
@@ -2615,8 +2632,21 @@ mod tests {
     fn target(url: &str) -> PushTarget {
         PushTarget {
             url: url.into(),
-            p256dh: "public".into(),
-            auth: "shared".into(),
+            p256dh: "cHVibGlj".into(),
+            auth: "c2hhcmVk".into(),
+        }
+    }
+
+    #[test]
+    fn push_keys_are_padded() {
+        // 65 bytes and 16 bytes, the sizes of p256dh and auth.
+        for (key, expected) in [
+            ("A".repeat(87), format!("{}=", "A".repeat(87))),
+            ("A".repeat(22), format!("{}==", "A".repeat(22))),
+            (format!("{}==", "A".repeat(22)), format!("{}==", "A".repeat(22))),
+            ("AAAA".to_owned(), "AAAA".to_owned()),
+        ] {
+            assert_eq!(padded(&key), expected);
         }
     }
 
@@ -2636,11 +2666,12 @@ mod tests {
             .expect("subscribe");
         let entry = kept.lock().unwrap()[1].clone();
         assert_eq!(entry["types"], json!(["EmailDelivery"]));
-        assert_eq!(entry["keys"], json!({ "p256dh": "public", "auth": "shared" }));
+        assert_eq!(entry["keys"], json!({ "p256dh": "cHVibGlj", "auth": "c2hhcmVk" }));
         assert!(!push.renew("phone").await.expect("renew"), "not confirmed");
 
         assert!(push.confirm("s1", "wrong").await.is_err());
-        push.confirm("s1", "right").await.expect("confirm");
+        assert!(push.confirm("s1", "right").await.expect("confirm"));
+        assert!(!push.confirm("s0", "right").await.expect("replaced"));
         assert!(push.renew("phone").await.expect("renew"));
         assert_eq!(kept.lock().unwrap()[1]["expires"], "day 14");
 

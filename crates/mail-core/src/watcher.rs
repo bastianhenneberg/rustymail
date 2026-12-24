@@ -9,8 +9,9 @@
 //! **The platform starts and stops it.** On the desktop it runs as long as
 //! the window is open. iOS and Android do not let an app in the background
 //! keep a connection open; there the shell ends the `Watch` when the app
-//! goes into the background, and starts it again when it comes back (push
-//! via APNs/FCM is a separate task). Android lets it keep running as long as
+//! goes into the background, and starts it again when it comes back (what
+//! arrives meanwhile rings through `push`, where server and platform can).
+//! Android lets it keep running as long as
 //! notifications are on — until the system cuts the process off from the
 //! network (from Android 15 after seconds, `docs/MOBIL.md`). That is why the
 //! watcher carries no state that would have to survive being ended: started

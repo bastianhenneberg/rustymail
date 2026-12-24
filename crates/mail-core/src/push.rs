@@ -44,6 +44,18 @@ impl std::fmt::Debug for PushTarget {
     }
 }
 
+/// What `push_received` did with a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+pub enum PushOutcome {
+    /// The subscription is confirmed: from now on the server rings.
+    Confirmed,
+    /// The server rang, and the inbox is synced.
+    Synced,
+    /// Nothing the core knows, or the verification of a replaced subscription.
+    Ignored,
+}
+
 /// What the server sent through the push service.
 #[derive(Debug, PartialEq, Eq)]
 enum PushMessage {
@@ -87,7 +99,10 @@ impl Core {
 
     /// Asks the server to ring at `target` when mail is delivered. It
     /// replaces what this device had there. The server answers with a
-    /// verification through the push service, for `push_received`.
+    /// verification through the push service, for `push_received`; it rings
+    /// only after that. The verification may fail to come: Stalwart sends
+    /// one per account and minute, and may drop a second one (measured with
+    /// 0.16.13 and 1.2.4). Then subscribe again, minutes later.
     pub async fn push_subscribe(
         &self,
         account_id: String,
@@ -130,22 +145,29 @@ impl Core {
     /// decrypted. A verification goes back to the server; a ring syncs the
     /// inbox, and new mail is reported as `Event::NewMail` before this
     /// returns — also if the app was started only by this push.
-    pub async fn push_received(&self, account_id: String, content: Vec<u8>) -> Result<()> {
+    pub async fn push_received(&self, account_id: String, content: Vec<u8>) -> Result<PushOutcome> {
         match read_message(&content) {
             Some(PushMessage::Verification {
                 subscription_id,
                 code,
             }) => {
                 let backend = self.backend(&account_id)?;
-                match backend.push_subscriptions() {
-                    Some(push) => Ok(push.confirm(&subscription_id, &code).await?),
-                    None => Ok(()),
+                let Some(push) = backend.push_subscriptions() else {
+                    return Ok(PushOutcome::Ignored);
+                };
+                if push.confirm(&subscription_id, &code).await? {
+                    Ok(PushOutcome::Confirmed)
+                } else {
+                    Ok(PushOutcome::Ignored)
                 }
             }
-            Some(PushMessage::StateChange) => self.sync_after_push(account_id).await,
+            Some(PushMessage::StateChange) => {
+                self.sync_after_push(account_id).await?;
+                Ok(PushOutcome::Synced)
+            }
             None => {
                 tracing::info!(%account_id, "push message of an unknown kind");
-                Ok(())
+                Ok(PushOutcome::Ignored)
             }
         }
     }

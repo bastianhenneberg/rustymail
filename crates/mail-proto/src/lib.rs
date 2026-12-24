@@ -371,8 +371,9 @@ pub trait PushSubscriptions: Send + Sync {
     /// [`confirm`]: PushSubscriptions::confirm
     async fn subscribe(&self, device: &str, target: &PushTarget) -> Result<()>;
 
-    /// Sends the code of a verification back.
-    async fn confirm(&self, subscription_id: &str, code: &str) -> Result<()>;
+    /// Sends the code of a verification back. `false`: this subscription is
+    /// gone, usually because a newer one has replaced it meanwhile.
+    async fn confirm(&self, subscription_id: &str, code: &str) -> Result<bool>;
 
     /// Extends the subscription of `device` for as long as the server lets
     /// it. `false`: there is no confirmed one (expired, or removed because
