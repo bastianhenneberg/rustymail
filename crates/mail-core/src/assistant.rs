@@ -435,6 +435,13 @@ enum Job {
         message_id: String,
         hint: Option<String>,
     },
+    /// [`Action::ReviseReply`]. `instructions`: of the whole round, the new
+    /// one last.
+    ReviseReply {
+        message_id: String,
+        draft: String,
+        instructions: Vec<String>,
+    },
     Folder,
 }
 
@@ -442,7 +449,7 @@ impl Job {
     fn kind(&self) -> AssistantAction {
         match self {
             Self::Summarize => AssistantAction::Summarize,
-            Self::Reply { .. } => AssistantAction::Reply,
+            Self::Reply { .. } | Self::ReviseReply { .. } => AssistantAction::Reply,
             Self::Folder => AssistantAction::Folder,
         }
     }
@@ -1091,6 +1098,30 @@ impl Core {
         Ok(result?.lines.unwrap_or_default().join("\n"))
     }
 
+    /// Reworks a suggested reply to `message_id`: the model gets the thread up
+    /// to there, `draft` and all `instructions` of the round, the new one
+    /// last. The round lives only with the caller; nothing of it is stored.
+    ///
+    /// Not exported yet: only the desktop has a field for it.
+    pub async fn assistant_revise_reply(
+        &self,
+        folder_id: String,
+        thread_id: String,
+        message_id: String,
+        draft: String,
+        instructions: Vec<String>,
+    ) -> Result<String, AssistantError> {
+        let job = Job::ReviseReply {
+            message_id,
+            draft,
+            instructions,
+        };
+        match self.assistant_action(&folder_id, &thread_id, job).await? {
+            Yield::Text(text) => Ok(text),
+            Yield::Folder(_) => unreachable!("ReviseReply returns text"),
+        }
+    }
+
     async fn assistant_action(
         &self,
         folder_id: &str,
@@ -1151,6 +1182,19 @@ impl Core {
                 let mail = mail_content(up_to(&messages, &message_id)?);
                 let action = Action::Reply {
                     hint: hint.filter(|hint| !hint.trim().is_empty()),
+                };
+                let suggestion = source.run(&action, &mail).await?;
+                Ok(Yield::Text(suggestion.reply.unwrap_or_default()))
+            }
+            Job::ReviseReply {
+                message_id,
+                draft,
+                instructions,
+            } => {
+                let mail = mail_content(up_to(&messages, &message_id)?);
+                let action = Action::ReviseReply {
+                    draft,
+                    instructions,
                 };
                 let suggestion = source.run(&action, &mail).await?;
                 Ok(Yield::Text(suggestion.reply.unwrap_or_default()))

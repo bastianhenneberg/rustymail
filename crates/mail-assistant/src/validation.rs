@@ -74,12 +74,14 @@ pub fn validate(action: &Action, reply: &str) -> Result<Suggestion, ShapeError> 
     }
     let raw = match (action, content) {
         // One entry per paragraph; a source that sends one string is fine too.
-        (Action::Reply { .. }, content @ Value::Array(_)) => texts(content, field)?
-            .iter()
-            .map(|paragraph| paragraph.trim())
-            .filter(|paragraph| !paragraph.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n\n"),
+        (Action::Reply { .. } | Action::ReviseReply { .. }, content @ Value::Array(_)) => {
+            texts(content, field)?
+                .iter()
+                .map(|paragraph| paragraph.trim())
+                .filter(|paragraph| !paragraph.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        }
         (_, Value::String(raw)) => raw,
         _ => return Err(unusable(mail_texts::shape_field_not_text(field))),
     };
@@ -96,7 +98,7 @@ pub fn validate(action: &Action, reply: &str) -> Result<Suggestion, ShapeError> 
             }
             suggestion.summary = Some(text);
         }
-        Action::Reply { .. } => {
+        Action::Reply { .. } | Action::ReviseReply { .. } => {
             let text = clean_text(&raw, field)?;
             if text.len() > MAX_REPLY_BYTES {
                 return Err(unusable(mail_texts::shape_reply_too_long(

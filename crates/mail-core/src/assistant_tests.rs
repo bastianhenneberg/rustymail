@@ -1628,3 +1628,56 @@ async fn a_suggested_reply_answers_the_message_asked_for() {
     assert!(matches!(error, AssistantError::Mail { .. }), "{error:?}");
     assert_eq!(fake.count(), 3);
 }
+
+/// #11903: every instruction goes out with the thread up to the target, the
+/// draft so far and the earlier instructions — and only with consent.
+#[tokio::test]
+async fn a_suggested_reply_is_revised_round_by_round() {
+    let setup = setup(MAIL).await;
+    setup.add_message("2", "ich@beispiel.example", 10, "Danke, ich melde mich.");
+    let fake = Fake::start(|_| ok(anthropic(r#"{"antwort":["Hallo,","gern."]}"#))).await;
+    setup.set_up_anthropic(&fake);
+    let revise = async |draft: &str, instructions: &[&str]| {
+        setup
+            .core
+            .assistant_revise_reply(
+                setup.inbox.clone(),
+                THREAD.into(),
+                setup.message(),
+                draft.into(),
+                instructions.iter().map(|text| (*text).into()).collect(),
+            )
+            .await
+    };
+    assert!(matches!(
+        revise("Gern.", &["kürzer"]).await,
+        Err(AssistantError::NoConsent { .. })
+    ));
+    assert_eq!(fake.count(), 0);
+
+    setup.grant_consent();
+    let first = revise("Ich komme gern.", &["fünf Termine"]).await;
+    assert_eq!(first.as_deref(), Ok("Hallo,\n\ngern."));
+    revise("Zweiter Entwurf.", &["fünf Termine", "kürzer"])
+        .await
+        .expect("second round");
+    let request = fake.last();
+    for part in [
+        "Bitte bis Freitag zusagen.",
+        "Zweiter Entwurf.",
+        "1. fünf Termine",
+        "kürzer",
+    ] {
+        assert!(request.contains(part), "{part}: {request}");
+    }
+    assert!(!request.contains("Ich komme gern."));
+    assert!(!request.contains("ich melde mich"));
+
+    // Too long: a clear error and no request.
+    let long = "x".repeat(mail_assistant::MAX_MAIL_TEXT_CHARS);
+    assert!(matches!(
+        revise("Gern.", &[&long, "kürzer"]).await,
+        Err(AssistantError::TooLong { .. })
+    ));
+    assert_eq!(fake.count(), 2);
+}

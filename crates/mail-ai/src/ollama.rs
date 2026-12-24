@@ -57,6 +57,9 @@ const MIN_CONTEXT: u32 = 8_192;
 /// roughly 85,000 characters pay that; ordinary mails stay at 8,192.
 const MAX_CONTEXT: u32 = 49_152;
 
+/// Salutation, one paragraph, closing: what the prompts ask a reply to have.
+const MIN_REPLY_PARTS: u32 = 3;
+
 /// Room for the answer, including what the model thinks before it.
 const ANSWER_TOKENS: usize = 4_096;
 
@@ -340,6 +343,14 @@ impl Source for Ollama {
             ActionKind::Proofread | ActionKind::Rephrase | ActionKind::Folder
         ) {
             payload["think"] = json!(false);
+        }
+        // Small models often close the list after the salutation, and what
+        // comes back looks like a finished reply (qwen3:8b, 24.12.2026: 6 of
+        // 33 replies). Ollama enforces the least number of entries while
+        // generating; Anthropic's schema does not know it, hence only here.
+        if action.kind() == ActionKind::Reply {
+            let field = action.kind().field();
+            payload["format"]["properties"][field]["minItems"] = json!(MIN_REPLY_PARTS);
         }
         let char_count = request.system.chars().count() + request.user.chars().count();
         let prompt_tokens = char_count / CHARS_PER_TOKEN;

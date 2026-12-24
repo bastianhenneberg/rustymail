@@ -1600,19 +1600,6 @@ pub fn open_in(language: Language) -> &'static str {
     }
 }
 
-/// Als Antwort öffnen
-pub fn open_as_reply() -> &'static str {
-    open_as_reply_in(crate::language())
-}
-
-/// [`open_as_reply`] in a given language.
-pub fn open_as_reply_in(language: Language) -> &'static str {
-    match language {
-        Language::German => "Als Antwort öffnen",
-        Language::English => "Open as reply",
-    }
-}
-
 /// Im Browser öffnen
 pub fn open_in_browser() -> &'static str {
     open_in_browser_in(crate::language())

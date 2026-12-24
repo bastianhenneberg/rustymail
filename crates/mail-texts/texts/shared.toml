@@ -1368,7 +1368,7 @@ on = ["desktop", "android", "ios"]
 [open_as_reply]
 de = "Als Antwort öffnen"
 en = "Open as reply"
-on = ["desktop", "android", "ios"]
+on = ["android", "ios"]
 
 [suggest_folder]
 de = "Ordner vorschlagen"
