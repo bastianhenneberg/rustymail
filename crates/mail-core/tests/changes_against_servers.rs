@@ -63,12 +63,16 @@ struct Setup {
 
 impl Setup {
     async fn new(port: u16) -> Self {
+        Self::with_keyring(port, Arc::new(PocketKeyring::default())).await
+    }
+
+    async fn with_keyring(port: u16, keyring: Arc<PocketKeyring>) -> Self {
         let dir = tempfile::tempdir().expect("directory");
         let core = Core::new(
             CoreConfig {
                 data_dir: dir.path().to_string_lossy().into_owned(),
             },
-            Arc::new(PocketKeyring::default()),
+            keyring,
             Arc::new(Recorder::default()),
         )
         .expect("core");
@@ -320,6 +324,40 @@ async fn measure_changes() {
         results.sort_by(|a, b| a.partial_cmp(b).expect("number"));
         let (ms, bytes) = results[results.len() / 2];
         println!("{what}: median {ms:.1} ms, {bytes} bytes; all {results:?}");
+    }
+}
+
+/// What the first sync after a start of the app costs, and a later one, when
+/// nothing has changed: once with the newest 200 on the device, once with
+/// everything. The check for gaps (#2006) is in the first one.
+#[tokio::test]
+#[ignore = "a measurement, no verdict"]
+async fn measure_a_quiet_start() {
+    let device = other_device();
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let path = format!("Quiet{}", stamp.as_nanos());
+    device.create_folder(&path).await.expect("folder");
+    append_mails(&device, &path, 1..=1000).await;
+    let (stream, bytes) = counting_stream(port()).await;
+    for everything in [false, true] {
+        let keyring = Arc::new(PocketKeyring::default());
+        let setup = Setup::with_keyring(stream, keyring.clone()).await;
+        let folder = format!("{}/{path}", setup.account);
+        if everything {
+            setup.everything(&folder).await;
+        } else {
+            setup.core.sync(folder.clone()).await.expect("sync");
+        }
+        let here = setup.contents(&folder).len();
+        let config = CoreConfig {
+            data_dir: setup.dir.path().to_string_lossy().into_owned(),
+        };
+        let started = Core::new(config, keyring, Arc::new(Recorder::default())).expect("core");
+        let mut costs = Vec::new();
+        for _ in 0..4 {
+            costs.push(cost(&bytes, started.sync(folder.clone())).await.1);
+        }
+        println!("{here} mails here, bytes per sync after a start: {costs:?}");
     }
 }
 
