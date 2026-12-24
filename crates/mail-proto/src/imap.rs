@@ -621,6 +621,7 @@ impl ImapBackend {
         let mailbox = session.examine(path).await.map_err(convert_error)?;
         let sync_state = sync_state_from(&mailbox);
         let mut uids = find_uids(session, "ALL").await?;
+        not_suddenly_empty(sync_state.count, &uids)?;
         uids.sort_unstable_by(|left, right| right.cmp(left));
         Ok((uids, sync_state))
     }
@@ -1003,6 +1004,13 @@ impl AccountBackend for ImapBackend {
                     highestmodseq: None,
                 });
             }
+            // There is always an inbox. Nothing at all is a rejected LIST,
+            // which async-imap does not tell from an empty one.
+            if folders.is_empty() {
+                return Err(ProtocolError::Unexpected(
+                    mail_texts::proto_folders_withheld().to_owned(),
+                ));
+            }
 
             Ok(folders)
         })
@@ -1066,6 +1074,10 @@ impl AccountBackend for ImapBackend {
                     headers.push(line);
                 }
             }
+            drop(stream);
+            // Without this a rejected FETCH counts as an empty folder, and
+            // the core clears it on the device.
+            complete_headers(session, &window, &mut headers).await?;
 
             // The server delivers in any order; the UI wants
             // newest first.
@@ -1316,7 +1328,7 @@ impl AccountBackend for ImapBackend {
 
         with_session!(self, RetryPolicy::Retry, |session| {
             let mailbox = session.examine(path).await.map_err(convert_error)?;
-            let now = sync_state_from(&mailbox);
+            let mut now = sync_state_from(&mailbox);
             // A different folder under the same name: every known UID may
             // point to a foreign message. The full path decides that,
             // and it also cleans up.
@@ -1349,6 +1361,10 @@ impl AccountBackend for ImapBackend {
                     }
                 }
                 drop(stream);
+                // From now on nobody asks below `uidnext` again: whatever
+                // the FETCH left out would be missing for good (#2006).
+                let new_ones: Vec<u32> = (old_uidnext..uidnext).collect();
+                complete_headers(session, &new_ones, &mut headers).await?;
                 headers.sort_by_key(|line| std::cmp::Reverse(line.id.parse::<u32>().unwrap_or(0)));
             }
 
@@ -1383,9 +1399,23 @@ impl AccountBackend for ImapBackend {
                     } else {
                         no_longer_there(session, &known_uids).await?
                     };
+                    // Rejected halfway: compare all of them again next time.
+                    if answered.len() + removed.len() < known_uids.len() {
+                        now.highestmodseq = None;
+                    }
                     (flags, removed)
                 }
             };
+            // Everything here is gone, nothing new came, and yet there are
+            // mails in the folder: possible if older ones were never fetched.
+            // Then the server has to name at least one.
+            if headers.is_empty() && removed.len() == known_uids.len() {
+                let all = match now.count {
+                    Some(0) => Vec::new(),
+                    _ => find_uids(session, "ALL").await?,
+                };
+                not_suddenly_empty(now.count, &all)?;
+            }
             let flags = flags
                 .into_iter()
                 .map(|(uid, flags)| (uid.to_string(), flags))
@@ -1455,6 +1485,22 @@ impl AccountBackend for ImapBackend {
                 .uid_mv(id.to_owned(), destination)
                 .await
                 .map_err(convert_error)
+        })
+    }
+
+    async fn move_located(&self, from: &str, location: &Location, to: &str) -> Result<bool> {
+        with_session!(self, RetryPolicy::NoRetry, |session| {
+            let mailbox = session.select(from).await.map_err(convert_error)?;
+            if let (Some(known), Some(now)) = (location.uidvalidity, mailbox.uid_validity)
+                && known != now
+            {
+                return Ok(false);
+            }
+            session
+                .uid_mv(&location.id, to)
+                .await
+                .map_err(convert_error)?;
+            Ok(true)
         })
     }
 
@@ -1919,6 +1965,24 @@ fn role_from_attributes(attributes: &[NameAttribute<'_>]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rejection_reads_like_the_server_said_it() {
+        use async_imap::error::Error;
+        let words = |code: Option<&str>, info: Option<&str>| {
+            convert_error(Error::No(format!("code: {code:?}, info: {info:?}")))
+        };
+        let refused = words(Some("TryCreate"), Some("No folder \"Trash\""));
+        assert!(
+            matches!(refused, ProtocolError::Unexpected(text) if text == "No folder \"Trash\"")
+        );
+        let later = words(None, Some("[LIMIT] Too many requests"));
+        assert!(matches!(later, ProtocolError::Unreachable(text) if text.starts_with("[LIMIT]")));
+        let silent = words(None, None);
+        assert!(
+            matches!(silent, ProtocolError::Unexpected(text) if text == "code: None, info: None")
+        );
+    }
 
     #[test]
     fn the_sender_has_name_and_address() {
@@ -2399,6 +2463,108 @@ fn to_uid(id: &str) -> Result<u32> {
         .map_err(|_| ProtocolError::Unexpected(mail_texts::proto_not_a_uid(id)))
 }
 
+/// The server has just counted mails in this folder and now names none.
+/// Whoever believed that would clear the folder on the device.
+fn not_suddenly_empty(exists: Option<u32>, uids: &[u32]) -> Result<()> {
+    if uids.is_empty() && exists.is_some_and(|count| count > 0) {
+        return Err(ProtocolError::Unexpected(
+            mail_texts::proto_messages_withheld().to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// Adds to `headers` those of `wanted` that are missing there although the
+/// server has them.
+///
+/// async-imap does not tell a rejected FETCH from an empty one (Stalwart:
+/// "[LIMIT] Too many requests"), and GreenMail may name a UID in UIDNEXT
+/// before the message can be fetched. Costs nothing if none is missing, and
+/// one small SEARCH if some were deleted.
+///
+/// An error if the server rejects. A single message it accepts the question
+/// for but never answers must not stop the folder: it is left out.
+async fn complete_headers(
+    session: &mut ServerSession,
+    wanted: &[u32],
+    headers: &mut Vec<Headers>,
+) -> Result<()> {
+    let mut withheld = still_missing(session, wanted, headers).await?;
+    if withheld.is_empty() {
+        return Ok(());
+    }
+    tracing::debug!(count = withheld.len(), "FETCH left messages out, once more");
+    let again = fetch_headers(session, &withheld).await?;
+    headers.extend(again.into_iter().filter(|line| {
+        line.id
+            .parse()
+            .is_ok_and(|uid: u32| withheld.binary_search(&uid).is_ok())
+    }));
+    withheld = still_missing(session, &withheld, headers).await?;
+    if withheld.is_empty() {
+        return Ok(());
+    }
+    if !fetch_accepted(session, &withheld).await? {
+        return Err(ProtocolError::Unexpected(
+            mail_texts::proto_messages_withheld().to_owned(),
+        ));
+    }
+    tracing::warn!(uids = ?withheld, "the server lists messages it does not hand out");
+    Ok(())
+}
+
+/// Those of `wanted` that are not in `headers`, but in the open folder.
+async fn still_missing(
+    session: &mut ServerSession,
+    wanted: &[u32],
+    headers: &[Headers],
+) -> Result<Vec<u32>> {
+    let here: HashSet<&str> = headers.iter().map(|line| line.id.as_str()).collect();
+    let mut missing: Vec<u32> = wanted
+        .iter()
+        .copied()
+        .filter(|uid| !here.contains(uid.to_string().as_str()))
+        .collect();
+    missing.sort_unstable();
+    let gone: HashSet<u32> = no_longer_there(session, &missing)
+        .await?
+        .into_iter()
+        .collect();
+    missing.retain(|uid| !gone.contains(uid));
+    Ok(missing)
+}
+
+/// Whether the server answers a FETCH on these UIDs with OK.
+async fn fetch_accepted(session: &mut ServerSession, uids: &[u32]) -> Result<bool> {
+    use async_imap::imap_proto::{Response, Status};
+
+    for set in uid_sets(uids) {
+        let tag = session
+            .run_command(format!("UID FETCH {set} (UID)"))
+            .await
+            .map_err(convert_error)?;
+        loop {
+            let response = session
+                .read_response()
+                .await
+                .map_err(|error| ProtocolError::Unreachable(error.to_string()))?
+                .ok_or_else(connection_lost)?;
+            match response.parsed() {
+                Response::Done {
+                    tag: done, status, ..
+                } if *done == tag => {
+                    if *status != Status::Ok {
+                        return Ok(false);
+                    }
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(true)
+}
+
 /// A FETCH brought nothing. With async-imap a rejected one looks exactly like
 /// one on deleted messages; the search knows the difference.
 async fn not_rejected(session: &mut ServerSession, uids: &[u32]) -> Result<()> {
@@ -2726,6 +2892,17 @@ async fn read_structures(
     Ok(())
 }
 
+/// What the server said, without async-imap's packaging (`code: Some(TryCreate),
+/// info: Some("No such folder")`): a person reads this. If there is nothing in
+/// it, or it looks different some day, all of it.
+fn server_words(text: &str) -> String {
+    text.split_once("info: Some(\"")
+        .and_then(|(_, rest)| rest.strip_suffix("\")"))
+        .map(|words| words.replace("\\\"", "\"").replace("\\\\", "\\"))
+        .filter(|words| !words.trim().is_empty())
+        .unwrap_or_else(|| text.to_owned())
+}
+
 fn convert_error(error: async_imap::error::Error) -> ProtocolError {
     use async_imap::error::Error;
     match error {
@@ -2733,7 +2910,19 @@ fn convert_error(error: async_imap::error::Error) -> ProtocolError {
         Error::ConnectionLost => {
             ProtocolError::Unreachable(mail_texts::proto_connection_lost().to_owned())
         }
-        Error::No(text) | Error::Bad(text) => ProtocolError::Unexpected(format!("{text:?}")),
+        Error::No(text) | Error::Bad(text) => {
+            let text = server_words(&text);
+            // RFC 5530: not now, but later. That is no refusal. Stalwart says
+            // "[LIMIT] Too many requests, retry in 16 seconds".
+            if ["[UNAVAILABLE]", "[INUSE]", "[LIMIT]"]
+                .iter()
+                .any(|code| text.to_uppercase().contains(code))
+            {
+                ProtocolError::Unreachable(text)
+            } else {
+                ProtocolError::Unexpected(text)
+            }
+        }
         other_value => ProtocolError::Unexpected(other_value.to_string()),
     }
 }

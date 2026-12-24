@@ -22,6 +22,16 @@ struct Mailbox {
     /// Commands without their tag, from the first EXAMINE on.
     log: Vec<String>,
     reject_log_questions: bool,
+    /// The next FETCHes for headers get a NO.
+    reject_headers: usize,
+    /// UIDs the next FETCH for headers leaves out, answering OK all the same.
+    leave_out_once: Vec<u32>,
+    /// UIDs no FETCH ever returns.
+    never_handed_out: Vec<u32>,
+    /// `UID FETCH … (UID)` gets a NO.
+    reject_uid_questions: bool,
+    /// SEARCH finds nothing, and the log says all are deleted.
+    names_nothing: bool,
 }
 
 impl Mailbox {
@@ -36,7 +46,18 @@ impl Mailbox {
         self.vanished.push((uid, self.modseq));
     }
 
-    fn answer(&self, command: &str, enabled: &str) -> Option<String> {
+    fn answer(&mut self, command: &str, enabled: &str) -> Option<String> {
+        if self.reject_uid_questions && command.ends_with(" (UID)") {
+            return None;
+        }
+        let mut left_out = self.never_handed_out.clone();
+        if command.starts_with("UID FETCH") && command.contains("BODY.PEEK[HEADER") {
+            if self.reject_headers > 0 {
+                self.reject_headers -= 1;
+                return None;
+            }
+            left_out.append(&mut self.leave_out_once);
+        }
         if command.starts_with("EXAMINE") {
             let next = self.mails.keys().max().unwrap_or(&0) + 1;
             let modseq = match enabled {
@@ -49,7 +70,10 @@ impl Mailbox {
             ));
         }
         if command.starts_with("UID SEARCH") {
-            let uids: Vec<String> = self.mails.keys().map(u32::to_string).collect();
+            let uids: Vec<String> = match self.names_nothing {
+                true => Vec::new(),
+                false => self.mails.keys().map(u32::to_string).collect(),
+            };
             return Some(format!("* SEARCH {}\r\n", uids.join(" ")));
         }
         if !command.starts_with("UID FETCH") {
@@ -78,7 +102,7 @@ impl Mailbox {
             }
         }
         for (index, (uid, (flags, modseq))) in self.mails.iter().enumerate() {
-            if *modseq > since {
+            if *modseq > since && !left_out.contains(uid) {
                 answer += &format!("* {} FETCH (UID {uid} FLAGS ({flags}))\r\n", index + 1);
             }
         }
@@ -270,5 +294,102 @@ async fn otherwise_all_flags_are_compared() {
                 .flags
                 .contains(&("2".to_owned(), vec![Flag::Flagged]))
         );
+    }
+}
+
+fn ids(headers: &[mail_proto::Headers]) -> Vec<&str> {
+    headers.iter().map(|line| line.id.as_str()).collect()
+}
+
+/// #2006: whatever the FETCH leaves out is asked for again before the state
+/// moves on; nobody would ever ask for it later.
+#[tokio::test]
+async fn a_new_mail_left_out_is_fetched_after_all() {
+    for (reject, leave_out) in [(0, vec![10]), (0, vec![10, 11]), (1, vec![])] {
+        let (backend, mailbox) = server(ALL).await;
+        let state = synced(&backend, &mailbox).await;
+        {
+            let mut mailbox = mailbox.lock().unwrap();
+            mailbox.flag(10, "");
+            mailbox.flag(11, "");
+            mailbox.reject_headers = reject;
+            mailbox.leave_out_once = leave_out.clone();
+        }
+        let (changes, _) = sync(&backend, &mailbox, &state).await;
+        assert_eq!(
+            ids(&changes.headers),
+            ["11", "10"],
+            "{reject} {leave_out:?}"
+        );
+        assert_eq!(changes.sync_state.uidnext, Some(12));
+    }
+}
+
+/// Stalwart: "NO [LIMIT] Too many requests". No state may come of it.
+#[tokio::test]
+async fn a_rejected_fetch_is_an_error_and_not_an_empty_answer() {
+    let (backend, mailbox) = server(ALL).await;
+    let state = synced(&backend, &mailbox).await;
+    mailbox.lock().unwrap().flag(10, "");
+    mailbox.lock().unwrap().reject_headers = usize::MAX;
+    mailbox.lock().unwrap().never_handed_out = vec![10];
+    mailbox.lock().unwrap().reject_uid_questions = true;
+    let known: Vec<String> = (1..=9).map(|uid: u32| uid.to_string()).collect();
+    assert!(backend.changes("INBOX", &state, &known).await.is_err());
+    // The full sync would clear the folder on the device.
+    assert!(backend.headers("INBOX", None, 200).await.is_err());
+}
+
+/// One damaged message must not stop the folder.
+#[tokio::test]
+async fn a_mail_the_server_never_hands_out_does_not_stop_the_others() {
+    let (backend, mailbox) = server(ALL).await;
+    let state = synced(&backend, &mailbox).await;
+    {
+        let mut mailbox = mailbox.lock().unwrap();
+        mailbox.flag(10, "");
+        mailbox.flag(11, "");
+        mailbox.never_handed_out = vec![10];
+    }
+    let (changes, _) = sync(&backend, &mailbox, &state).await;
+    assert_eq!(ids(&changes.headers), ["11"]);
+}
+
+/// The usual case costs nothing more, deleted ones in between one SEARCH.
+#[tokio::test]
+async fn new_mail_costs_one_fetch() {
+    let (backend, mailbox) = server(ALL).await;
+    let state = synced(&backend, &mailbox).await;
+    mailbox.lock().unwrap().flag(10, "");
+    mailbox.lock().unwrap().flag(11, "");
+    let (_, asked) = sync(&backend, &mailbox, &state).await;
+    let searches = |asked: &[String]| asked.iter().filter(|c| c.contains("SEARCH")).count();
+    assert_eq!((asked.len(), searches(&asked)), (2, 0), "{asked:?}");
+    mailbox.lock().unwrap().delete(10);
+    let (changes, asked) = sync(&backend, &mailbox, &state).await;
+    assert_eq!(ids(&changes.headers), ["11"]);
+    assert_eq!((asked.len(), searches(&asked)), (3, 1), "{asked:?}");
+}
+
+/// The server counts mails (EXISTS) and names none: nothing may be deleted on
+/// the device, and no state may be remembered.
+#[tokio::test]
+async fn a_folder_that_is_suddenly_empty_is_not_believed() {
+    for capabilities in [ALL, FLAGS_ONLY, "IDLE"] {
+        let (backend, mailbox) = server(capabilities).await;
+        let state = synced(&backend, &mailbox).await;
+        {
+            let mut mailbox = mailbox.lock().unwrap();
+            for uid in 1..=9 {
+                mailbox.delete(uid);
+            }
+            mailbox.flag(4, "");
+            mailbox.never_handed_out = vec![4];
+            mailbox.names_nothing = true;
+        }
+        let known: Vec<String> = (1..=9).map(|uid: u32| uid.to_string()).collect();
+        let changes = backend.changes("INBOX", &state, &known).await;
+        assert!(changes.is_err(), "{capabilities}: {changes:?}");
+        assert!(backend.headers("INBOX", None, 200).await.is_err());
     }
 }

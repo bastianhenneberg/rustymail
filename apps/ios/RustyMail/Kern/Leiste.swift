@@ -12,6 +12,8 @@ final class Leiste {
         let id = UUID()
         let text: String
         let verschiebung: MoveReceipt?
+        /// The server refused it: the bar offers „Erneut versuchen“.
+        var refused: RefusedMoves?
     }
 
     private(set) var eintrag: Eintrag?
@@ -34,6 +36,22 @@ final class Leiste {
         setzen(Eintrag(text: text, verschiebung: nil))
     }
 
+    func show(_ text: String, refused: RefusedMoves) {
+        setzen(Eintrag(text: text, verschiebung: nil, refused: refused))
+    }
+
+    /// Moves or deletes once more what the server refused.
+    func retryMove() async {
+        guard let refused = eintrag?.refused else { return }
+        schliessen()
+        do {
+            try await quelle.kern().retryMove(refused: refused)
+        } catch {
+            zeigen(errorText(error))
+        }
+        bestand += 1
+    }
+
     func schliessen() {
         ausblenden?.cancel()
         eintrag = nil
@@ -54,6 +72,8 @@ final class Leiste {
     private func setzen(_ neu: Eintrag) {
         ausblenden?.cancel()
         eintrag = neu
+        // A refusal stays until the person has seen it: the mails are back.
+        guard neu.refused == nil else { return }
         let dauer = anzeigedauer
         ausblenden = Task { [weak self] in
             try? await Task.sleep(for: dauer)

@@ -37,9 +37,11 @@ import de.rustymail.app.konto
 import de.rustymail.app.materialDismiss
 import de.rustymail.app.ordner
 import de.rustymail.app.zeile
+import de.rustymail.core.Event
 import de.rustymail.core.FolderRole
 import de.rustymail.core.ListFilter
 import de.rustymail.core.MoveReceipt
+import de.rustymail.core.RefusedMoves
 import de.rustymail.core.SortOrder
 import de.rustymail.core.ThreadSummary
 import org.junit.Assert.assertEquals
@@ -62,6 +64,7 @@ class PostfachScreenTest {
     private val verschoben = mutableListOf<Pair<List<String>, String>>()
     private val marked = mutableListOf<String>()
     private val syncPressed = mutableListOf<String>()
+    private val retried = mutableListOf<RefusedMoves>()
 
     private val aktionen =
         object : PostfachAktionen {
@@ -155,6 +158,12 @@ class PostfachScreenTest {
             override fun quittungGezeigt() {
                 quittungen++
             }
+
+            override fun retryMove(refused: RefusedMoves) {
+                retried += refused
+            }
+
+            override fun refusedShown() = Unit
         }
 
     private val gefiltert = mutableListOf<ListFilter>()
@@ -248,6 +257,18 @@ class PostfachScreenTest {
         compose.onNodeWithText("Alt 1").assertIsDisplayed()
         stand = stand.copy(zeilen = listOf(zeile("neu", betreff = "Gerade gekommen")) + alte)
         compose.onNodeWithText("Gerade gekommen").assertIsDisplayed()
+    }
+
+    /** Bug #2005: the sentence of the core, and the button that tries again. */
+    @Test
+    fun a_refused_delete_offers_to_try_again() {
+        val refused = RefusedMoves("k1/Spam", "k1/Trash", listOf("k1/Spam/1"), 1u)
+        val notice = Event.MoveRefused("Nicht gelöscht: kein Recht", refused)
+        compose.setContent { PostfachScreen(zustand.copy(refused = notice), aktionen) }
+        compose.onNodeWithText("Nicht gelöscht: kein Recht").assertIsDisplayed()
+        compose.onNodeWithText("Erneut versuchen").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(refused), retried)
     }
 
     /** With an unread one chosen the envelope sets seen; flag and spam sit behind ⋮. */

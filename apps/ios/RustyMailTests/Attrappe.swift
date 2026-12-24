@@ -404,6 +404,10 @@ actor Attrappe: KernDienst {
         try ruf("rueckgaengig")
     }
 
+    func retryMove(refused: RefusedMoves) async throws {
+        try ruf("retryMove:\(refused.localIds.joined(separator: ","))")
+    }
+
     func schreibvorlage(kontoId: String, art: ComposeKind, bezugNachrichtId: String?) async throws -> ComposeTemplate {
         try ruf("schreibvorlage")
         guard let vorlage else { throw CoreError.NotFound(what: "Vorlage") }

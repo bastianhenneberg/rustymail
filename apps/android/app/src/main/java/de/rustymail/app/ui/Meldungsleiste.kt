@@ -39,10 +39,19 @@ fun Meldungsleiste(
 suspend fun SnackbarHostState.melden(
     text: String,
     aktion: String? = null,
+    dauer: SnackbarDuration = dauerFuer(text, aktion),
 ): SnackbarResult =
     showSnackbar(
         text,
         actionLabel = aktion,
         withDismissAction = true,
-        duration = if (aktion == null) SnackbarDuration.Short else SnackbarDuration.Long,
+        duration = dauer,
     )
+
+/** Four seconds are enough for a few words, not for two sentences. */
+private fun dauerFuer(
+    text: String,
+    aktion: String?,
+) = if (aktion == null && text.length <= A_FEW_WORDS) SnackbarDuration.Short else SnackbarDuration.Long
+
+private const val A_FEW_WORDS = 60

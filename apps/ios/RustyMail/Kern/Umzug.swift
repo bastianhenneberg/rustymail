@@ -64,3 +64,9 @@ private func completeReceipt(_ verschiebung: MoveReceipt, _ satz: (Int) -> Strin
 func kontoKennung(ausOrdner ordnerId: String) -> String {
     String(ordnerId.prefix { $0 != "/" })
 }
+
+/// What the server refused to move or delete, with the core's sentence.
+struct Refusal: Equatable {
+    let text: String
+    let refused: RefusedMoves
+}

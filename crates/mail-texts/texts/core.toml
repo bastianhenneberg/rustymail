@@ -330,6 +330,10 @@ en = "Job kind {kind}"
 de = "Ordner mit der Rolle „{role}“"
 en = "Folder with the role “{role}”"
 
+[what_message_in_rebuilt_folder]
+de = "Nachricht in einem Ordner, der auf dem Server neu aufgebaut wurde"
+en = "Message in a folder that was rebuilt on the server"
+
 [what_sent_folder]
 de = "Gesendet-Ordner in Konto {account}"
 en = "Sent folder in account {account}"
@@ -559,6 +563,32 @@ en = "The mail has been sent, but its draft could not be removed. Please do not 
 [folder_rebuilt]
 de = "Der Ordner {path} wurde auf dem Server neu aufgebaut und deshalb vollständig neu geladen."
 en = "The folder {path} was rebuilt on the server and has therefore been loaded again completely."
+
+[delete_refused]
+de.one = "1 Nachricht konnte nicht gelöscht werden und bleibt in „{folder}“. {reason}"
+de.other = "{count:n} Nachrichten konnten nicht gelöscht werden und bleiben in „{folder}“. {reason}"
+en.one = "1 message could not be deleted and stays in “{folder}”. {reason}"
+en.other = "{count:n} messages could not be deleted and stay in “{folder}”. {reason}"
+note = "{reason} is a whole sentence, usually error_unexpected with the server's answer."
+
+[move_refused]
+de.one = "1 Nachricht konnte nicht nach „{target}“ verschoben werden und bleibt in „{folder}“. {reason}"
+de.other = "{count:n} Nachrichten konnten nicht nach „{target}“ verschoben werden und bleiben in „{folder}“. {reason}"
+en.one = "1 message could not be moved to “{target}” and stays in “{folder}”. {reason}"
+en.other = "{count:n} messages could not be moved to “{target}” and stay in “{folder}”. {reason}"
+
+[delete_never_arrived]
+de.one = "1 Mail, die du gelöscht hattest, ist wieder in „{folder}“, weil das Löschen den Server nicht erreicht hat. Bitte erneut löschen."
+de.other = "{count:n} Mails, die du gelöscht hattest, sind wieder in „{folder}“, weil das Löschen den Server nicht erreicht hat. Bitte erneut löschen."
+en.one = "1 mail you had deleted is back in “{folder}” because the deletion did not reach the server. Please delete it again."
+en.other = "{count:n} mails you had deleted are back in “{folder}” because the deletion did not reach the server. Please delete them again."
+note = "Once, after an update: an earlier version gave such jobs up without a word (#2005)."
+
+[move_never_arrived]
+de.one = "1 Mail, die du nach „{target}“ verschoben hattest, ist wieder in „{folder}“, weil das Verschieben den Server nicht erreicht hat. Bitte erneut verschieben."
+de.other = "{count:n} Mails, die du nach „{target}“ verschoben hattest, sind wieder in „{folder}“, weil das Verschieben den Server nicht erreicht hat. Bitte erneut verschieben."
+en.one = "1 mail you had moved to “{target}” is back in “{folder}” because the move did not reach the server. Please move it again."
+en.other = "{count:n} mails you had moved to “{target}” are back in “{folder}” because the move did not reach the server. Please move them again."
 
 [login_provider_not_set_up]
 de = "Die Anmeldung mit {provider} ist in dieser Fassung noch nicht eingerichtet: RustyMail ist bei {provider} noch nicht registriert."

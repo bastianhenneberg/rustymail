@@ -2070,6 +2070,12 @@ impl Mailbox {
             } = event
             {
                 self.new_mail(account_id, folder_id, messages, window, cx);
+            } else if let Event::Failure { text } = event {
+                // E.g. deletes that never reached the server (#2005).
+                self.hint = Some(text);
+                cx.notify();
+            } else if let Event::MoveRefused { text, refused } = event {
+                self.move_refused(text, refused, cx);
             } else if let Event::SyncFinished {
                 account_id,
                 folder_id,
@@ -4452,6 +4458,7 @@ impl Mailbox {
                 list,
                 &self.list_scroll,
             ))
+            .children(self.refused_bars(cx))
             .children(self.undo_bar(cx))
             .children(self.folder_review_bar(cx))
             .child(self.divider(pane_widths::Edge::List, cx))

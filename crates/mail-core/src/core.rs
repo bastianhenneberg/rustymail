@@ -35,6 +35,7 @@ use crate::info::{
     AccountInfo, FolderInfo, FolderRole, Health, MessageInfo, SearchHit, SearchResult, ThreadPage,
     ThreadSummary,
 };
+use crate::job_queue::OnTheWay;
 use crate::keyring::Keyring;
 use crate::login::{LOGIN_REQUIRED, Logins, login_required_text};
 use crate::search;
@@ -78,6 +79,8 @@ pub struct Core {
     /// When the server was last checked per account for mail snoozed
     /// elsewhere (`wake_snoozed`).
     pub(crate) snooze_check: Mutex<HashMap<String, i64>>,
+    /// When a folder was last checked for gaps (`close_gaps`).
+    pub(crate) gap_check: Mutex<HashMap<String, crate::gaps::GapCheck>>,
     /// When a sync turns into `NewMail` (see `new_mail`).
     pub(crate) new_mail_ledger: crate::new_mail::NewMailLedger,
     /// What the mailbox assistant is currently doing or has ready per
@@ -116,6 +119,7 @@ impl Core {
             self_ref: self_ref.clone(),
             sync_locks: Mutex::new(HashMap::new()),
             snooze_check: Mutex::new(HashMap::new()),
+            gap_check: Mutex::new(HashMap::new()),
             new_mail_ledger: Default::default(),
             assistant_ledger: crate::assistant::AssistantLedger::new(&dir),
         });
@@ -1063,48 +1067,16 @@ impl Core {
         Ok(pending.len() as u32)
     }
 
-    /// Works off what happened locally and is not at the server yet.
+    /// Works off what happened locally and is not at the server yet, and
+    /// returns how many jobs got through.
     ///
-    /// If a job fails, it is counted and stays queued — the next sync takes
-    /// it along again. After `MAX_ATTEMPTS` failed attempts it stays there
-    /// for good, instead of blocking every further sync.
+    /// Without network everything stays queued for as long as it takes. If
+    /// the server refuses a job, that is counted, and the next sync tries
+    /// again, `MAX_ATTEMPTS` times. A move refused for good leaves the queue:
+    /// the message comes back into its folder, and `Event::MoveRefused` says
+    /// so.
     pub async fn process_queue(&self, account_id: String) -> Result<u32> {
-        let jobs = self
-            .store()?
-            .jobs(&account_id, 100)
-            .map_err(|error| CoreError::Store {
-                reason: error.to_string(),
-            })?;
-
-        if jobs.is_empty() {
-            return Ok(0);
-        }
-
-        let backend = self.backend(&account_id)?;
-        let mut done = 0;
-
-        for action in jobs {
-            match self.run_job(backend.as_ref(), &action).await {
-                Ok(()) => {
-                    self.store()?
-                        .job_done(action.id)
-                        .map_err(|error| CoreError::Store {
-                            reason: error.to_string(),
-                        })?;
-                    done += 1;
-                }
-                Err(error) => {
-                    tracing::warn!(action = action.id, %error, "job failed");
-                    self.store()?
-                        .job_failed(action.id, &error.to_string())
-                        .map_err(|error| CoreError::Store {
-                            reason: error.to_string(),
-                        })?;
-                }
-            }
-        }
-
-        Ok(done)
+        self.work_off_queue(&account_id).await
     }
 
     /// Puts a thread into the archive.
@@ -1308,13 +1280,15 @@ impl Core {
         // First ask what has changed. For a quiet folder that costs one small
         // request instead of 200 headers. If that does not work — no state,
         // different folder, server cannot do it —, then complete as before.
-        let (state, known, unread_before) = {
+        let (state, known, unread_before, on_the_way) = {
             let store = self.store()?;
             let state = store.folder_sync_state(&folder_id).map_err(store_error)?;
             let unread = store.unread_per_folder(&account_id).map_err(store_error)?;
             let known = store.server_ids(&folder_id).map_err(store_error)?;
-            (state, known, unread.get(&folder_id).copied())
+            let on_the_way = OnTheWay::new(&store, &account_id, &folder_id)?;
+            (state, known, unread.get(&folder_id).copied(), on_the_way)
         };
+        let asked_from = state.clone();
         let changes = match state.filter(sync::state_supports_changes) {
             Some(state) if !known.is_empty() => {
                 backend
@@ -1324,14 +1298,27 @@ impl Core {
             _ => None,
         };
 
-        let synced = match changes {
-            Some(changes) => {
+        // What the server has announced but not handed out.
+        let hole = changes.as_ref().and_then(|changes| {
+            crate::gaps::first_hole(asked_from.as_ref()?.uidnext?, changes)
+        });
+        let mut skipped = None;
+        let mut synced = match changes {
+            Some(mut changes) => {
                 // After the changes: what arrives in between is then missing
                 // here but in the number, and that is right.
                 let folder = vec![(folder_id.clone(), path.clone())];
                 let unread = self.ask_unread(&*backend, &account_id, folder).await?;
                 let mut store = self.store()?;
                 let unread = unread.still_valid(&store, &account_id)?;
+                // Someone may have reset the state meanwhile (`give_up`), so
+                // that the folder is read completely next time.
+                let current = store.folder_sync_state(&folder_id).map_err(store_error)?;
+                if (on_the_way.hold_back(&store, &mut changes.headers) || current != asked_from)
+                    && let Some(current) = current
+                {
+                    changes.sync_state = sync::as_sync_state(&current);
+                }
                 let synced =
                     sync::apply_changes(&mut store, &account_id, &folder_id, changes, now_ms())
                         .map_err(store_error)?;
@@ -1339,11 +1326,38 @@ impl Core {
                 synced
             }
             None => {
-                self.full_sync(&*backend, &account_id, &folder_id, &path)
-                    .await?
+                let (synced, rebuilt) = self
+                    .full_sync(&*backend, &account_id, &folder_id, &path, &on_the_way)
+                    .await?;
+                // The newest window only. Between it and what was here before
+                // there may be more new mail than fits into it.
+                if !rebuilt && !known.is_empty() {
+                    skipped = asked_from.as_ref().and_then(|state| state.uidnext);
+                }
+                if rebuilt {
+                    self.give_up_moves_from(&*backend, &account_id, &folder_id)
+                        .await?;
+                }
+                synced
             }
         };
         tracing::debug!(%folder_id, ?synced, "synced");
+        if let Some(block) = skipped {
+            self.look_again(&folder_id, block)?;
+        }
+        let gaps_closed = match self.close_gaps(&*backend, &folder_id).await {
+            Ok(closed) => {
+                synced.new_unread.extend(closed.new_unread);
+                closed.count
+            }
+            Err(error) => {
+                tracing::warn!(%folder_id, %error, "not checked for gaps");
+                0
+            }
+        };
+        if let Some(hole) = hole {
+            self.look_again(&folder_id, hole)?;
+        }
         // What is new now has its paper clip before the list shows it.
         let detected = self
             .detect_attachments(&*backend, &folder_id, &path, 1)
@@ -1361,6 +1375,7 @@ impl Core {
             || unread_now.get(&folder_id).copied() != unread_before
             || synced.flags > 0
             || synced.removed > 0
+            || gaps_closed > 0
             || vanished > 0
             || detected.with_attachment > 0;
 
@@ -1421,6 +1436,14 @@ impl Core {
     ) -> Result<SearchResult> {
         let folders = backend.folders().await?;
         let paths: Vec<String> = folders.iter().map(|folders| folders.path.clone()).collect();
+        let on_the_way = {
+            let store = self.store()?;
+            paths
+                .iter()
+                .map(|path| format!("{account_id}/{path}"))
+                .map(|id| Ok((id.clone(), OnTheWay::new(&store, &account_id, &id)?)))
+                .collect::<Result<HashMap<_, _>>>()?
+        };
         let wanted = backend.search(&paths, &query, count).await?;
         tracing::debug!(
             hits = wanted.hits.len(),
@@ -1479,8 +1502,15 @@ impl Core {
                 .map_err(store_error)?
                 .into_iter()
                 .collect();
+            let moved_away = match on_the_way.get(&folder_id) {
+                Some(on_the_way) => on_the_way.ids(&store),
+                None => Default::default(),
+            };
             let mut new = Vec::new();
             for hit in hits {
+                if moved_away.contains(&hit.headers.id) {
+                    continue;
+                }
                 let id = hit.headers.id.clone();
                 found.push(format!("{folder_id}/{id}"));
                 if !known.contains(&id) {
@@ -1537,15 +1567,17 @@ impl Core {
     ///
     /// Runs the first time, after a changed UIDVALIDITY and when the server
     /// cannot name changes. Afterwards it saves the state, so that the next
-    /// sync can take the short path.
+    /// sync can take the short path. The second value: whether the folder was
+    /// rebuilt at the server (new UIDVALIDITY).
     async fn full_sync(
         &self,
         backend: &dyn mail_proto::AccountBackend,
         account_id: &str,
         folder_id: &str,
         path: &str,
-    ) -> Result<sync::Synced> {
-        let page = backend.headers(path, None, FIRST_WINDOW).await?;
+        on_the_way: &OnTheWay,
+    ) -> Result<(sync::Synced, bool)> {
+        let mut page = backend.headers(path, None, FIRST_WINDOW).await?;
         let folder = vec![(folder_id.to_owned(), path.to_owned())];
         let unread = self.ask_unread(backend, account_id, folder).await?;
 
@@ -1577,6 +1609,11 @@ impl Core {
             });
         }
 
+        // After a rebuild the ids that were on their way mean other messages.
+        if !rebuilt && on_the_way.hold_back(&store, &mut page.headers) {
+            page.sync_state = None;
+        }
+
         // Cleanup happens only for a page that provably comes from the
         // server: with UIDVALIDITY (IMAP) or `state` (JMAP). An empty
         // response from a silently closed connection has neither — and
@@ -1602,7 +1639,7 @@ impl Core {
         if rebuilt {
             synced.new_unread.clear();
         }
-        Ok(synced)
+        Ok((synced, rebuilt))
     }
 }
 
@@ -1760,7 +1797,11 @@ impl Core {
         Ok(())
     }
 
-    async fn run_job(&self, backend: &dyn AccountBackend, action: &mail_store::Job) -> Result<()> {
+    pub(crate) async fn run_job(
+        &self,
+        backend: &dyn AccountBackend,
+        action: &mail_store::Job,
+    ) -> Result<()> {
         let operation: mail_sync::PendingOperation = serde_json::from_str(&action.payload_json)
             .map_err(|error| CoreError::Store {
                 reason: mail_texts::reason_job_unreadable(error),
@@ -1807,7 +1848,15 @@ impl Core {
                 let (folder_id, id) = split_id(&local_id)?;
                 let (_account, from) = parse(&folder_id)?;
                 let (_account, to) = parse(&to_folder_id)?;
-                backend.move_message(&from, &id, &to).await?;
+                // The id is from the folder as it is known here.
+                let uidvalidity = self
+                    .store()?
+                    .uidvalidity(&folder_id)
+                    .map_err(store_error)?;
+                let location = mail_proto::Location { id, uidvalidity };
+                if !backend.move_located(&from, &location, &to).await? {
+                    return Err(crate::job_queue::other_epoch());
+                }
                 Ok(())
             }
             mail_sync::PendingOperation::MoveBack {

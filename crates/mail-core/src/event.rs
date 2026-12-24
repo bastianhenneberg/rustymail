@@ -62,6 +62,23 @@ pub enum Event {
     Failure {
         text: String,
     },
+    /// The server refuses to move or delete these messages. They are back in
+    /// their folder; `text` says so. "Erneut versuchen" is `retry_move`.
+    MoveRefused {
+        text: String,
+        refused: RefusedMoves,
+    },
+}
+
+/// What [`Core::retry_move`](crate::Core::retry_move) needs. Opaque to the UI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct RefusedMoves {
+    pub from_folder_id: String,
+    pub to_folder_id: String,
+    pub local_ids: Vec<String>,
+    /// Which epoch of the folder the ids belong to (IMAP only).
+    pub uidvalidity: Option<u32>,
 }
 
 /// A new message, as far as a notification needs it.

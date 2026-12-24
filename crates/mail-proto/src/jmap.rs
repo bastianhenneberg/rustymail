@@ -252,6 +252,15 @@ impl JmapBackend {
                 mail_texts::proto_jmap_call_rejected().to_owned(),
             ));
         }
+        // Later, not never.
+        if response.status().is_server_error()
+            || response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS
+        {
+            return Err(ProtocolError::Unreachable(format!(
+                "{method}: {}",
+                response.status()
+            )));
+        }
 
         let document: Value = response
             .json()
@@ -633,13 +642,17 @@ impl AccountBackend for JmapBackend {
             )
             .await?;
 
-        let ids: Vec<Value> = found
-            .get("ids")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
+        // An answer without the list is no empty folder: the core would
+        // clear it on the device.
+        let ids = list(&found, "ids")?;
+        let total = found.get("total").and_then(Value::as_u64).unwrap_or(0);
 
         if ids.is_empty() {
+            if total > begin {
+                return Err(ProtocolError::Unexpected(
+                    mail_texts::proto_messages_withheld().to_owned(),
+                ));
+            }
             return Ok(Page {
                 headers: Vec::new(),
                 next_cursor: None,
@@ -648,7 +661,6 @@ impl AccountBackend for JmapBackend {
             });
         }
 
-        let total = found.get("total").and_then(Value::as_u64).unwrap_or(0);
         let fetched = begin + ids.len() as u64;
         let next_cursor = (fetched < total).then(|| fetched.to_string());
 
@@ -663,14 +675,10 @@ impl AccountBackend for JmapBackend {
             )
             .await?;
 
-        let list = messages
-            .get("list")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
+        let entries = all_answered(&messages, ids.len())?;
 
         Ok(Page {
-            headers: list.iter().filter_map(to_headers).collect(),
+            headers: entries.iter().filter_map(to_headers).collect(),
             next_cursor,
             uidvalidity: None,
             sync_state,
@@ -1031,12 +1039,7 @@ impl AccountBackend for JmapBackend {
                 )
                 .await?;
 
-            for entry in messages
-                .get("list")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-            {
+            for entry in &all_answered(&messages, changed.len())? {
                 let in_folder = entry
                     .pointer(&format!("/mailboxIds/{}", json_pointer(path)))
                     .and_then(Value::as_bool)
@@ -1126,6 +1129,16 @@ impl AccountBackend for JmapBackend {
                 }),
             )
             .await?;
+
+        // Deleted for good in the meantime, by another device: then there is
+        // nothing left to move. IMAP answers OK to that as well.
+        if response
+            .pointer(&format!("/notUpdated/{}/type", json_pointer(id)))
+            .and_then(Value::as_str)
+            == Some("notFound")
+        {
+            return Ok(());
+        }
 
         check_not_updated(&response, id)
     }
@@ -1764,6 +1777,23 @@ struct Changed {
     state: String,
 }
 
+/// The `list` of an `Email/get` that asked for `asked` ids. Each one is in it
+/// or under `notFound` (RFC 8620 §5.1). An answer that passes over some would
+/// lose them for good, because the next question starts at the new state.
+fn all_answered(response: &Value, asked: usize) -> Result<Vec<Value>> {
+    let entries = list(response, "list")?;
+    let not_found = response
+        .get("notFound")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    if entries.len() + not_found < asked {
+        return Err(ProtocolError::Unexpected(
+            mail_texts::proto_messages_withheld().to_owned(),
+        ));
+    }
+    Ok(entries)
+}
+
 /// A field that MUST be a list. If it is missing, that is an error and not
 /// an empty list.
 fn list(response: &Value, field: &str) -> Result<Vec<Value>> {
@@ -1791,9 +1821,12 @@ fn check_not_updated(response: &Value, id: &str) -> Result<()> {
             .get("type")
             .and_then(Value::as_str)
             .unwrap_or(mail_texts::proto_unknown());
-        return Err(ProtocolError::Unexpected(mail_texts::proto_not_changed(
-            id, kind,
-        )));
+        let reason = mail_texts::proto_not_changed(id, kind);
+        // RFC 8620 §5.3: too many changes for now. That is no refusal.
+        return Err(match kind {
+            "rateLimit" => ProtocolError::Unreachable(reason),
+            _ => ProtocolError::Unexpected(reason),
+        });
     }
     Ok(())
 }
@@ -2311,6 +2344,50 @@ mod tests {
         assert_eq!(unread, HashMap::from(expected));
         let transcript = transcript.lock().unwrap();
         assert_eq!(transcript[0].1["ids"], json!(["m1", "m2", "m3"]));
+    }
+
+    /// Nothing the server fails to say may count as "nothing there": the core
+    /// would clear the folder on the device or move on past a mail (#2006).
+    #[tokio::test]
+    async fn an_error_or_an_incomplete_answer_is_never_an_empty_folder() {
+        type Answer = fn(&str) -> Value;
+        let answers: [(&str, Answer); 4] = [
+            ("no ids", |_| json!({ "total": 0 })),
+            ("counted but not named", |_| json!({ "ids": [], "total": 3 })),
+            ("no list", |method| match method {
+                "Email/query" => json!({ "ids": ["e1"], "total": 1 }),
+                _ => json!({ "state": "s2" }),
+            }),
+            ("one passed over", |method| match method {
+                "Email/query" => json!({ "ids": ["e1", "e2"], "total": 2 }),
+                _ => json!({ "state": "s2", "list": [email("e1", "m1")] }),
+            }),
+        ];
+        for (name, answer) in answers {
+            let (base_url, _) = fake_server(Arc::new(move |method, arguments| {
+                match (method, arguments["ids"].as_array().map(Vec::len)) {
+                    ("Email/get", Some(0)) => json!({ "state": "s1", "list": [] }),
+                    _ => answer(method),
+                }
+            }))
+            .await;
+            let backend = JmapBackend::new(base_url, "u".into(), "p".into());
+            let page = backend.headers("m1", None, 50).await;
+            assert!(page.is_err(), "{name}: {page:?}");
+        }
+
+        let (base_url, _) = fake_server(Arc::new(|method, _| match method {
+            "Email/changes" => json!({
+                "newState": "s2", "hasMoreChanges": false,
+                "created": ["e1", "e2"], "updated": [], "destroyed": []
+            }),
+            "Email/get" => json!({ "state": "s2", "list": [email("e1", "m1")] }),
+            _ => json!({ "type": "unknownMethod" }),
+        }))
+        .await;
+        let backend = JmapBackend::new(base_url, "u".into(), "p".into());
+        let changes = backend.changes("m1", &sync_state("s1"), &[]).await;
+        assert!(changes.is_err(), "{changes:?}");
     }
 
     #[tokio::test]

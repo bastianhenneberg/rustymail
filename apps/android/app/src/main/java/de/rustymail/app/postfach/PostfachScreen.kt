@@ -33,6 +33,7 @@ import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
@@ -146,6 +147,16 @@ private fun Meldungen(
         LaunchedEffect(meldung) {
             leiste.melden(meldung)
             aktionen.meldungGezeigt()
+        }
+    }
+    val retry = stringResource(R.string.retry)
+    zustand.refused?.let { notice ->
+        LaunchedEffect(notice) {
+            // Stays until the person has seen it: the mails are back (#2005).
+            when (leiste.melden(notice.text, retry, SnackbarDuration.Indefinite)) {
+                SnackbarResult.ActionPerformed -> aktionen.retryMove(notice.refused)
+                SnackbarResult.Dismissed -> aktionen.refusedShown()
+            }
         }
     }
     val rueckgaengig = stringResource(R.string.undo)

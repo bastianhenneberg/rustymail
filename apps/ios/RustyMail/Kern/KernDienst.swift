@@ -72,6 +72,7 @@ protocol KernDienst: Sendable {
     func gespraecheVerschieben(ordnerId: String, threadIds: [String], nachOrdnerId: String) async throws -> MoveReceipt
     func schlummern(ordnerId: String, threadIds: [String], bis: Int64) async throws -> MoveReceipt
     func verschiebenRueckgaengig(verschiebung: MoveReceipt) async throws
+    func retryMove(refused: RefusedMoves) async throws
 
     func schreibvorlage(kontoId: String, art: ComposeKind, bezugNachrichtId: String?) async throws -> ComposeTemplate
     func entwuerfe(ordnerId: String) async throws -> [ThreadSummary]

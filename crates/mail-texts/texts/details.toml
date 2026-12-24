@@ -140,6 +140,10 @@ en = "Literal not accepted"
 de = "Der Server gibt die Kopfzeilen nicht heraus"
 en = "The server does not hand out the headers"
 
+[proto_folders_withheld]
+de = "Der Server gibt die Ordnerliste nicht heraus"
+en = "The server does not hand out the folder list"
+
 [proto_messages_withheld]
 de = "Der Server gibt vorhandene Nachrichten nicht heraus"
 en = "The server does not hand out existing messages"

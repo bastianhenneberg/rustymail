@@ -2,6 +2,7 @@ package de.rustymail.app.postfach
 
 import de.rustymail.app.kern.Quittung
 import de.rustymail.app.kern.Ziel
+import de.rustymail.core.RefusedMoves
 
 /** Auswahl, Wegräumen, Verschieben, Schlummern — und das Zurücknehmen. */
 interface UmzugAktionen {
@@ -29,4 +30,9 @@ interface UmzugAktionen {
     fun rueckgaengig(quittung: Quittung)
 
     fun quittungGezeigt()
+
+    /** The server refused it: move or delete once more. */
+    fun retryMove(refused: RefusedMoves)
+
+    fun refusedShown()
 }

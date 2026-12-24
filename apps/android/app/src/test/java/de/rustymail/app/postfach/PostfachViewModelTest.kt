@@ -18,6 +18,7 @@ import de.rustymail.core.FolderInfo
 import de.rustymail.core.FolderRole
 import de.rustymail.core.ListFilter
 import de.rustymail.core.MoveReceipt
+import de.rustymail.core.RefusedMoves
 import de.rustymail.core.SortOrder
 import de.rustymail.core.ThreadPage
 import de.rustymail.core.ThreadSummary
@@ -34,6 +35,7 @@ import org.junit.Test
 class PostfachViewModelTest {
     @get:Rule val haupt = Hauptthread()
 
+    private val retried = mutableListOf<RefusedMoves>()
     private val ereignisse = MutableSharedFlow<Event>(extraBufferCapacity = 8)
     private val gezeigt = mutableListOf<Pair<String, String?>>()
     private val abgeglichen = mutableListOf<String>()
@@ -124,6 +126,10 @@ class PostfachViewModelTest {
                 return moveThreads(folderId, threadIds, nach).copy(
                     messageIds = if (target == FolderRole.ARCHIVE) listOf("<m@x>") else emptyList(),
                 )
+            }
+
+            override suspend fun retryMove(refused: RefusedMoves) {
+                retried += refused
             }
 
             override suspend fun undoMove(receipt: MoveReceipt) {
@@ -344,6 +350,23 @@ class PostfachViewModelTest {
             assertEquals("Server schweigt", postfach.zustand.value.meldung)
             postfach.meldungGezeigt()
             assertEquals(null, postfach.zustand.value.meldung)
+        }
+
+    /** Bug #2005: refused by the server, so the person hears of it and can try again. */
+    @Test
+    fun a_refused_delete_is_shown_and_can_be_tried_again() =
+        runTest(haupt.dispatcher) {
+            val postfach = postfach()
+            testScheduler.advanceUntilIdle()
+            val refused = RefusedMoves("k1/INBOX", "k1/Trash", listOf("k1/INBOX/1"), 1u)
+            ereignisse.emit(Event.MoveRefused("1 Nachricht konnte nicht gelöscht werden", refused))
+            testScheduler.advanceUntilIdle()
+            val notice = requireNotNull(postfach.zustand.value.refused)
+            assertEquals("1 Nachricht konnte nicht gelöscht werden", notice.text)
+            postfach.refusals.retry(notice.refused)
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf(refused), retried)
+            assertNull(postfach.zustand.value.refused)
         }
 
     @Test
