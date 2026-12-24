@@ -580,6 +580,7 @@ German; see "What is NOT renamed".
 | `einstellungen.rs` | `settings.rs` | |
 | `entwuerfe.rs` | `drafts.rs` | |
 | `farbschema.rs` | `color_scheme.rs` | |
+| — | `folder_review.rs` | the list of suggested folders for several conversations; new, never had a German name |
 | `klappen.rs` | `sidebar_collapse.rs` | |
 | `konto_einrichten.rs` / `konto_passwort.rs` | `account_setup.rs` / `account_password.rs` | the command-line subcommands keep their German names |
 | `lesetext.rs` | `selectable_text.rs` | |
@@ -618,6 +619,10 @@ German; see "What is NOT renamed".
 | `Kanalhörer` | `ChannelListener` | |
 | `Symbole` (`EditorSymbole`, `MailSymbole`) | `Icons` (`EditorIcons`, `MailIcons`) | |
 | `Ziehen` | `Drag` | selection, dragging, undo and snooze of the list |
+| Vorschlagsliste (Ordner für mehrere Gespräche) | `FolderReview` | one row per selected conversation; not "batch": every conversation is its own request |
+| Zeile der Vorschlagsliste: Antwort / Entscheidung | `Answer` / `Decision` | what the assistant said / what the person did with it |
+| Übernehmen / Überspringen (eines Vorschlags) | accept / skip | |
+| Verschiebung in mehrere Ordner, je Ordner ein Teil | `Part` | one click, one undo, one `MoveReceipt` per part |
 | `Links`, `Eingabe` (editor actions) | `Left`, `Enter` | not `Input`: that is gpui-kit's key context |
 | `Quellwahl::ClaudeAbo` | `SourceChoice::ClaudeSubscription` | the core's `AssistantSource::ClaudeAbo` is `ClaudeSubscription` since R5 |
 

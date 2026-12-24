@@ -350,6 +350,7 @@ impl Mailbox {
                 .child(archive)
                 .child(delete)
                 .child(move_to)
+                .children(self.suggest_folders_button(cx))
                 .child(spam)
                 .child(read)
                 .child(flagged)

@@ -96,14 +96,40 @@ impl Render for DragImage {
 
 /// The latest move, as long as it can be undone.
 pub(crate) struct Latest {
-    /// Comes with the core's answer; until then "Rückgängig" is off.
-    receipt: Option<MoveReceipt>,
+    /// Come with the core's answer, one per target folder; while there are
+    /// none, "Rückgängig" is off.
+    receipts: Vec<MoveReceipt>,
     /// The rows as they stood before — on undo they come back right away,
     /// not only after the sync.
     rows: Vec<ThreadSummary>,
     text: String,
-    /// How many conversations were asked for; the receipt may count fewer.
-    requested: usize,
+    /// The conversations asked for; the receipts may count fewer.
+    thread_ids: Vec<String>,
+}
+
+/// One target folder of a move and the conversations that go there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Part {
+    pub to_folder_id: String,
+    pub name: String,
+    pub thread_ids: Vec<String>,
+}
+
+/// The conversations that stayed although they were asked for: all of a part
+/// that failed, and of one that stopped halfway those from there on.
+fn stayed(parts: &[Part], results: &[Result<MoveReceipt, String>]) -> Vec<String> {
+    parts
+        .iter()
+        .zip(results)
+        .flat_map(|(part, result)| {
+            let moved = match result {
+                Err(_) => 0,
+                Ok(receipt) if receipt.failure.is_some() => receipt.threads as usize,
+                Ok(_) => part.thread_ids.len(),
+            };
+            part.thread_ids.iter().skip(moved).cloned()
+        })
+        .collect()
 }
 
 #[derive(Default)]
@@ -250,6 +276,7 @@ impl Mailbox {
         self.filing
             .selection
             .retain(|choice| !thread_ids.contains(choice));
+        self.folder_review_left(folder_id, thread_ids);
         out
     }
 
@@ -263,29 +290,62 @@ impl Mailbox {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let part = Part {
+            to_folder_id: after,
+            name,
+            thread_ids: dragged.thread_ids,
+        };
+        self.file_parts(dragged.folder_id, vec![part], window, cx);
+    }
+
+    /// Moves conversations from one folder into several others, as one step:
+    /// one notice, and one "Rückgängig" that brings all of them back. A part
+    /// that fails does not stop the others.
+    pub(crate) fn file_parts(
+        &mut self,
+        folder_id: String,
+        parts: Vec<Part>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(core) = self.core.clone() else {
             return;
         };
-        let count = dragged.thread_ids.len();
-        let rows = self.take_out_rows(&dragged.folder_id, &dragged.thread_ids);
-        let text = mail_texts::moved_to_folder(count as u64, &name);
+        let thread_ids: Vec<String> = parts
+            .iter()
+            .flat_map(|part| part.thread_ids.iter().cloned())
+            .collect();
+        let count = thread_ids.len() as u64;
+        let text = match parts.as_slice() {
+            [] => return,
+            [part] => mail_texts::moved_to_folder(count, &part.name),
+            several => mail_texts::moved_to_folders(count, several.len() as u64),
+        };
+        let rows = self.take_out_rows(&folder_id, &thread_ids);
+        self.folder_review_moved(&folder_id, &parts);
         self.hint = None;
-        let state = self.start_last(rows, text, count);
+        let state = self.start_last(rows, text, thread_ids);
         cx.notify();
 
-        let Target {
-            folder_id,
-            thread_ids,
-        } = dragged;
+        let from = folder_id.clone();
+        let moves = parts
+            .iter()
+            .map(|part| (part.to_folder_id.clone(), part.thread_ids.clone()))
+            .collect();
         self.in_core(
             window,
             cx,
             async move {
-                core.move_threads(folder_id, thread_ids, after)
+                core.move_threads_apart(from, moves)
                     .await
-                    .map_err(|error| error.to_string())
+                    .into_iter()
+                    .map(|result| result.map_err(|error| error.to_string()))
+                    .collect::<Vec<_>>()
             },
-            move |this, result, window, cx| this.last_acknowledged(state, result, window, cx),
+            move |this, results, window, cx| {
+                this.folder_review_reopen(&folder_id, &stayed(&parts, &results));
+                this.last_acknowledged(state, results, window, cx)
+            },
         );
     }
 
@@ -324,7 +384,7 @@ impl Mailbox {
             _ => mail_texts::put_in_trash(count),
         };
         self.hint = None;
-        let state = self.start_last(rows, text, thread_ids.len());
+        let state = self.start_last(rows, text, thread_ids.clone());
         cx.notify();
 
         self.in_core(
@@ -335,7 +395,7 @@ impl Mailbox {
                     .await
                     .map_err(|error| error.to_string())
             },
-            move |this, result, window, cx| this.last_acknowledged(state, result, window, cx),
+            move |this, result, window, cx| this.last_acknowledged(state, vec![result], window, cx),
         );
     }
 
@@ -376,7 +436,7 @@ impl Mailbox {
         let rows = self.take_out_rows(&folder_id, &thread_ids);
         let text = mail_texts::snoozed_until_notice(thread_ids.len() as u64, &when);
         self.hint = None;
-        let state = self.start_last(rows, text, thread_ids.len());
+        let state = self.start_last(rows, text, thread_ids.clone());
         cx.notify();
 
         self.in_core(
@@ -387,58 +447,82 @@ impl Mailbox {
                     .await
                     .map_err(|error| error.to_string())
             },
-            move |this, result, window, cx| this.last_acknowledged(state, result, window, cx),
+            move |this, result, window, cx| this.last_acknowledged(state, vec![result], window, cx),
         );
     }
 
-    fn start_last(&mut self, rows: Vec<ThreadSummary>, text: String, requested: usize) -> u64 {
+    fn start_last(
+        &mut self,
+        rows: Vec<ThreadSummary>,
+        text: String,
+        thread_ids: Vec<String>,
+    ) -> u64 {
         self.filing.last_state += 1;
         self.filing.latest = Some(Latest {
-            receipt: None,
+            receipts: Vec::new(),
             rows,
             text,
-            requested,
+            thread_ids,
         });
         self.filing._hide = None;
         self.filing.last_state
     }
 
-    /// The core's answer to a move or a snooze.
+    /// The core's answer to a move or a snooze, one result per target folder.
     fn last_acknowledged(
         &mut self,
         state: u64,
-        result: Result<MoveReceipt, String>,
+        results: Vec<Result<MoveReceipt, String>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let current = self.filing.last_state == state;
-        match result {
-            Ok(receipt) => {
-                // Stopped halfway: the notice counts what moved and undoes it,
-                // the reason stands beside it, and what stayed comes back.
-                if let Some(reason) = receipt.failure.clone() {
-                    self.hint = Some(reason);
-                    self.reload_list(window, cx);
-                    cx.notify();
+        let mut receipts = Vec::new();
+        let mut failure = None;
+        for result in results {
+            match result {
+                Ok(receipt) => {
+                    if let Some(reason) = receipt.failure.clone() {
+                        failure.get_or_insert(reason);
+                    }
+                    receipts.push(receipt);
                 }
-                if !current {
-                    return;
+                Err(reason) => {
+                    tracing::warn!(%reason, "move or snooze failed");
+                    failure.get_or_insert(reason);
                 }
+            }
+        }
+        if let Some(reason) = failure {
+            // What was already gone locally, the list brings back from the
+            // store. What did move, the notice below counts and undoes.
+            self.hint = Some(reason);
+            self.reload_list(window, cx);
+        }
+        if current {
+            if receipts.is_empty() {
+                self.filing.latest = None;
+            } else {
                 if let Some(latest) = self.filing.latest.as_mut() {
                     // The core skips what is gone already: „2 von 3 …“.
                     latest.text = crate::multi_select::partial_text(
                         &latest.text,
-                        receipt.threads as usize,
-                        latest.requested,
+                        receipts
+                            .iter()
+                            .map(|receipt| receipt.threads as usize)
+                            .sum(),
+                        latest.thread_ids.len(),
                     );
-                    if receipt.without_id > 0 {
+                    let without_id: u64 = receipts
+                        .iter()
+                        .map(|receipt| u64::from(receipt.without_id))
+                        .sum();
+                    if without_id > 0 {
                         latest
                             .text
-                            .push_str(&mail_texts::without_message_id_not_undoable(
-                                receipt.without_id.into(),
-                            ));
+                            .push_str(&mail_texts::without_message_id_not_undoable(without_id));
                     }
-                    latest.receipt = Some(receipt);
+                    latest.receipts = receipts;
                 }
                 // The counts in the sidebar: unread mail has moved.
                 self.refresh_folders(window, cx);
@@ -454,15 +538,6 @@ impl Mailbox {
                     .ok();
                 }));
             }
-            Err(reason) => {
-                tracing::warn!(%reason, "move or snooze failed");
-                self.hint = Some(reason);
-                if current {
-                    self.filing.latest = None;
-                }
-                // What was already gone locally, the list brings back from the store.
-                self.reload_list(window, cx);
-            }
         }
         cx.notify();
     }
@@ -472,16 +547,22 @@ impl Mailbox {
         let Some(core) = self.core.clone() else {
             return;
         };
-        let Some(latest) = self.filing.latest.take_if(|z| z.receipt.is_some()) else {
+        let Some(latest) = self.filing.latest.take_if(|z| !z.receipts.is_empty()) else {
             return;
         };
-        let Some(receipt) = latest.receipt else {
+        // All parts of one move come from the same folder.
+        let Some(from) = latest
+            .receipts
+            .first()
+            .map(|receipt| receipt.from_folder_id.clone())
+        else {
             return;
         };
         self.filing._hide = None;
         self.filing.last_state += 1;
 
-        if self.selected_folder.as_deref() == Some(receipt.from_folder_id.as_str()) {
+        self.folder_review_reopen(&from, &latest.thread_ids);
+        if self.selected_folder.as_deref() == Some(from.as_str()) {
             for row in latest.rows {
                 if !self.threads.iter().any(|z| z.thread_id == row.thread_id) {
                     self.threads.push(row);
@@ -496,9 +577,14 @@ impl Mailbox {
             window,
             cx,
             async move {
-                core.undo_move(receipt)
-                    .await
-                    .map_err(|error| error.to_string())
+                // One that cannot come back does not hold up the others.
+                let mut outcome = Ok(());
+                for receipt in latest.receipts {
+                    if let Err(error) = core.undo_move(receipt).await {
+                        outcome = outcome.and(Err(error.to_string()));
+                    }
+                }
+                outcome
             },
             |this, result, window, cx| {
                 if let Err(reason) = result {
@@ -515,7 +601,7 @@ impl Mailbox {
     /// Below the list: "Verschoben nach … · Rückgängig".
     pub(crate) fn undo_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let latest = self.filing.latest.as_ref()?;
-        let ready = latest.receipt.is_some();
+        let ready = !latest.receipts.is_empty();
         let theme = cx.theme();
         Some(
             h_flex()
@@ -926,6 +1012,40 @@ mod tests {
         assert!(may_file("a/INBOX", "a/Archiv/2026"));
         assert!(!may_file("a/INBOX", "a/INBOX"));
         assert!(!may_file("a/INBOX", "b/INBOX"));
+    }
+
+    /// "Alle übernehmen" into three folders: the failed part and the rest of
+    /// the one that stopped halfway are still there, what was gone is not.
+    #[test]
+    fn what_stayed_after_a_move_into_several_folders() {
+        let part = |folder: &str, ids: &[&str]| Part {
+            to_folder_id: format!("k/{folder}"),
+            name: folder.into(),
+            thread_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+        };
+        let receipt = |threads: u32, failure: Option<&str>| MoveReceipt {
+            from_folder_id: "k/INBOX".into(),
+            to_folder_id: "k/x".into(),
+            threads,
+            message_ids: Vec::new(),
+            without_id: 0,
+            keyword: None,
+            snoozed: false,
+            failure: failure.map(str::to_owned),
+            previous_snoozes: Vec::new(),
+        };
+        let parts = [
+            part("Bank", &["a", "b"]),
+            part("Reisen", &["c", "d"]),
+            part("Server", &["e", "f", "g"]),
+        ];
+        let results = [
+            // "b" was gone already: no failure, nothing to bring back.
+            Ok(receipt(1, None)),
+            Err("Speicher voll".to_owned()),
+            Ok(receipt(1, Some("Speicher voll"))),
+        ];
+        assert_eq!(stayed(&parts, &results), ["c", "d", "f", "g"]);
     }
 
     #[test]

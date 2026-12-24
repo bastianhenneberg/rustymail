@@ -64,6 +64,7 @@ mod context_menu;
 mod drafts;
 mod drag;
 mod editor;
+mod folder_review;
 mod folder_tree;
 mod keyring_store;
 mod language_choice;
@@ -1325,6 +1326,8 @@ struct Mailbox {
     /// Suggested replies that run or wait to be opened.
     reply_suggestions: assistant::ReplySuggestions,
     folder_suggestions: assistant::FolderSuggestions,
+    /// Suggested folders for several conversations (`folder_review.rs`).
+    folder_review: Option<folder_review::FolderReview>,
     /// New mail that is about to notify, and shown notifications for the
     /// click (`notification.rs`).
     mail_notifications: notification::MailNotifications,
@@ -1471,6 +1474,7 @@ impl Mailbox {
             summaries: Default::default(),
             reply_suggestions: Default::default(),
             folder_suggestions: Default::default(),
+            folder_review: None,
             mail_notifications: Default::default(),
             _notify_timer: None,
             _appearance: cx.observe_window_appearance(window, |this, window, cx| {
@@ -2638,6 +2642,7 @@ impl Mailbox {
         if self.is_drafts(&folder_id) {
             return self.open_draft(core, folder_id, thread_id, window, cx);
         }
+        self.folder_review_hide();
         self.thread_folder = Some(folder_id.clone());
         self.selected_thread = Some(thread_id.clone());
         self.messages.clear();
@@ -3975,6 +3980,8 @@ impl Render for Mailbox {
                 row.child(self.column_threads(cx))
                     .child(if self.compose.is_some() {
                         self.column_compose(cx).into_any_element()
+                    } else if let Some(review) = self.column_folder_review(cx) {
+                        review
                     } else if self.selected_thread.is_some() {
                         self.column_thread(window, cx).into_any_element()
                     } else {
@@ -4402,6 +4409,7 @@ impl Mailbox {
             .children(self.calendar_row(cx))
             .child(list)
             .children(self.undo_bar(cx))
+            .children(self.folder_review_bar(cx))
             .child(self.divider(pane_widths::Edge::List, cx))
     }
 

@@ -319,6 +319,14 @@ de.other = "{count:n} verschoben nach „{name}“"
 en.one = "Moved to “{name}”"
 en.other = "{count:n} moved to “{name}”"
 
+[moved_to_folders]
+de.one = "{count:n} verschoben in {folders:n} Ordner"
+de.other = "{count:n} verschoben in {folders:n} Ordner"
+en.one = "{count:n} moved to {folders:n} folders"
+en.other = "{count:n} moved to {folders:n} folders"
+plural = "count"
+note = "Undo bar after “accept all”: several conversations, always at least two folders."
+
 [archived_desktop]
 de.one = "Archiviert"
 de.other = "{count:n} archiviert"
@@ -844,6 +852,66 @@ en = "Have a reply to the other side’s last message suggested. Nothing is sent
 [suggest_folder_tooltip]
 de = "Einen Ordner für das Gespräch vorschlagen lassen. Verschoben wird nichts."
 en = "Have a folder suggested for the conversation. Nothing is moved."
+
+[folder_suggestions]
+de = "Ordnervorschläge"
+en = "Folder suggestions"
+note = "Title of the list with one suggested folder per selected conversation."
+
+[folder_review_progress]
+de = "{done:n} von {total:n}"
+en = "{done:n} of {total:n}"
+note = "While the assistant works through the selected conversations."
+
+[folder_review_open]
+de = "{count:n} offen"
+en = "{count:n} open"
+note = "How many conversations of the list still wait for a decision."
+
+[folder_review_too_many]
+de = "Ordner vorschlagen geht für höchstens {limit:n} Gespräche auf einmal, ausgewählt sind {count:n}. Es wurde nichts angefragt."
+en = "Folders can be suggested for at most {limit:n} conversations at once, {count:n} are selected. Nothing was asked."
+
+[accept_all_suggestions]
+de = "Alle übernehmen ({count:n})"
+en = "Accept all ({count:n})"
+
+[other_folder]
+de = "Anderer Ordner"
+en = "Other folder"
+
+[skip]
+de = "Überspringen"
+en = "Skip"
+
+[skipped]
+de = "Übersprungen"
+en = "Skipped"
+
+[resume]
+de = "Fortsetzen"
+en = "Resume"
+
+[suggestion_waiting]
+de = "Wartet"
+en = "Waiting"
+
+[suggestion_not_asked]
+de = "Nicht angefragt"
+en = "Not asked"
+
+[suggestion_searching]
+de = "Sucht einen Ordner …"
+en = "Looking for a folder …"
+
+[account_not_allowed]
+de = "Nicht freigegeben"
+en = "Not allowed"
+note = "The person has not allowed the assistant to read this account."
+
+[no_longer_in_folder]
+de = "Nicht mehr in diesem Ordner"
+en = "No longer in this folder"
 
 [proofread_tooltip]
 de = "Rechtschreibung, Grammatik und Zeichensetzung prüfen: die Markierung oder deinen ganzen Text"

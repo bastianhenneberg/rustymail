@@ -3,6 +3,19 @@
 
 use crate::Language;
 
+/// Alle übernehmen ({count})
+pub fn accept_all_suggestions(count: u64) -> String {
+    accept_all_suggestions_in(crate::language(), count)
+}
+
+/// [`accept_all_suggestions`] in a given language.
+pub fn accept_all_suggestions_in(language: Language, count: u64) -> String {
+    match language {
+        Language::German => format!("Alle übernehmen ({count})", count = count),
+        Language::English => format!("Accept all ({count})", count = count),
+    }
+}
+
 /// Gestört
 pub fn account_broken() -> &'static str {
     account_broken_in(crate::language())
@@ -65,6 +78,21 @@ pub fn account_login_needed_in(language: Language) -> &'static str {
     match language {
         Language::German => "Anmeldung nötig",
         Language::English => "Login needed",
+    }
+}
+
+/// Nicht freigegeben
+///
+/// The person has not allowed the assistant to read this account.
+pub fn account_not_allowed() -> &'static str {
+    account_not_allowed_in(crate::language())
+}
+
+/// [`account_not_allowed`] in a given language.
+pub fn account_not_allowed_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Nicht freigegeben",
+        Language::English => "Not allowed",
     }
 }
 
@@ -1649,6 +1677,64 @@ pub fn filter_and_sort_with_in(language: Language, sorting: impl std::fmt::Displ
     }
 }
 
+/// {count} offen
+///
+/// How many conversations of the list still wait for a decision.
+pub fn folder_review_open(count: u64) -> String {
+    folder_review_open_in(crate::language(), count)
+}
+
+/// [`folder_review_open`] in a given language.
+pub fn folder_review_open_in(language: Language, count: u64) -> String {
+    match language {
+        Language::German => format!("{count} offen", count = count),
+        Language::English => format!("{count} open", count = count),
+    }
+}
+
+/// {done} von {total}
+///
+/// While the assistant works through the selected conversations.
+pub fn folder_review_progress(done: u64, total: u64) -> String {
+    folder_review_progress_in(crate::language(), done, total)
+}
+
+/// [`folder_review_progress`] in a given language.
+pub fn folder_review_progress_in(language: Language, done: u64, total: u64) -> String {
+    match language {
+        Language::German => format!("{done} von {total}", done = done, total = total),
+        Language::English => format!("{done} of {total}", done = done, total = total),
+    }
+}
+
+/// Ordner vorschlagen geht für höchstens {limit} Gespräche auf einmal, ausgewählt sind {count}. Es wurde nichts angefragt.
+pub fn folder_review_too_many(limit: u64, count: u64) -> String {
+    folder_review_too_many_in(crate::language(), limit, count)
+}
+
+/// [`folder_review_too_many`] in a given language.
+pub fn folder_review_too_many_in(language: Language, limit: u64, count: u64) -> String {
+    match language {
+        Language::German => format!("Ordner vorschlagen geht für höchstens {limit} Gespräche auf einmal, ausgewählt sind {count}. Es wurde nichts angefragt.", limit = limit, count = count),
+        Language::English => format!("Folders can be suggested for at most {limit} conversations at once, {count} are selected. Nothing was asked.", limit = limit, count = count),
+    }
+}
+
+/// Ordnervorschläge
+///
+/// Title of the list with one suggested folder per selected conversation.
+pub fn folder_suggestions() -> &'static str {
+    folder_suggestions_in(crate::language())
+}
+
+/// [`folder_suggestions`] in a given language.
+pub fn folder_suggestions_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Ordnervorschläge",
+        Language::English => "Folder suggestions",
+    }
+}
+
 /// Ordner nicht erreichbar
 pub fn folder_unreachable() -> &'static str {
     folder_unreachable_in(crate::language())
@@ -2759,6 +2845,23 @@ pub fn moved_to_folder_in(language: Language, count: u64, name: impl std::fmt::D
     }
 }
 
+/// {count} verschoben in {folders} Ordner / {count} verschoben in {folders} Ordner
+///
+/// Undo bar after “accept all”: several conversations, always at least two folders.
+pub fn moved_to_folders(count: u64, folders: u64) -> String {
+    moved_to_folders_in(crate::language(), count, folders)
+}
+
+/// [`moved_to_folders`] in a given language.
+pub fn moved_to_folders_in(language: Language, count: u64, folders: u64) -> String {
+    match (language, count == 1) {
+        (Language::German, true) => format!("{count} verschoben in {folders} Ordner", count = count, folders = folders),
+        (Language::German, false) => format!("{count} verschoben in {folders} Ordner", count = count, folders = folders),
+        (Language::English, true) => format!("{count} moved to {folders} folders", count = count, folders = folders),
+        (Language::English, false) => format!("{count} moved to {folders} folders", count = count, folders = folders),
+    }
+}
+
 /// Ohne Adresse geht es nicht.
 pub fn needs_address() -> &'static str {
     needs_address_in(crate::language())
@@ -2940,6 +3043,19 @@ pub fn no_login_without_encryption_in(language: Language) -> &'static str {
     match language {
         Language::German => "Ohne Verschlüsselung meldet sich RustyMail nirgends an.",
         Language::English => "RustyMail never logs in without encryption.",
+    }
+}
+
+/// Nicht mehr in diesem Ordner
+pub fn no_longer_in_folder() -> &'static str {
+    no_longer_in_folder_in(crate::language())
+}
+
+/// [`no_longer_in_folder`] in a given language.
+pub fn no_longer_in_folder_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Nicht mehr in diesem Ordner",
+        Language::English => "No longer in this folder",
     }
 }
 
@@ -3187,6 +3303,19 @@ pub fn order_in_conversation_hint_in(language: Language) -> &'static str {
     match language {
         Language::German => "Wo die neueste Nachricht steht: unten, wie in einem Chat, oder oben.",
         Language::English => "Where the newest message stands: at the bottom, like in a chat, or at the top.",
+    }
+}
+
+/// Anderer Ordner
+pub fn other_folder() -> &'static str {
+    other_folder_in(crate::language())
+}
+
+/// [`other_folder`] in a given language.
+pub fn other_folder_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Anderer Ordner",
+        Language::English => "Other folder",
     }
 }
 
@@ -3548,6 +3677,19 @@ pub fn rephrase_tooltip_in(language: Language) -> &'static str {
     match language {
         Language::German => "Anders formulieren: die Markierung oder deinen ganzen Text",
         Language::English => "Put into other words: the selection or your whole text",
+    }
+}
+
+/// Fortsetzen
+pub fn resume() -> &'static str {
+    resume_in(crate::language())
+}
+
+/// [`resume`] in a given language.
+pub fn resume_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Fortsetzen",
+        Language::English => "Resume",
     }
 }
 
@@ -4034,6 +4176,32 @@ pub fn signature_under_every_mail_in(language: Language) -> &'static str {
     }
 }
 
+/// Überspringen
+pub fn skip() -> &'static str {
+    skip_in(crate::language())
+}
+
+/// [`skip`] in a given language.
+pub fn skip_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Überspringen",
+        Language::English => "Skip",
+    }
+}
+
+/// Übersprungen
+pub fn skipped() -> &'static str {
+    skipped_in(crate::language())
+}
+
+/// [`skipped`] in a given language.
+pub fn skipped_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Übersprungen",
+        Language::English => "Skipped",
+    }
+}
+
 /// 465 mit TLS, 587 mit STARTTLS.
 pub fn smtp_ports_hint() -> &'static str {
     smtp_ports_hint_in(crate::language())
@@ -4139,6 +4307,45 @@ pub fn suggest_reply_tooltip_in(language: Language) -> &'static str {
     match language {
         Language::German => "Eine Antwort auf die letzte Nachricht der Gegenseite vorschlagen lassen. Gesendet wird nichts.",
         Language::English => "Have a reply to the other side’s last message suggested. Nothing is sent.",
+    }
+}
+
+/// Nicht angefragt
+pub fn suggestion_not_asked() -> &'static str {
+    suggestion_not_asked_in(crate::language())
+}
+
+/// [`suggestion_not_asked`] in a given language.
+pub fn suggestion_not_asked_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Nicht angefragt",
+        Language::English => "Not asked",
+    }
+}
+
+/// Sucht einen Ordner …
+pub fn suggestion_searching() -> &'static str {
+    suggestion_searching_in(crate::language())
+}
+
+/// [`suggestion_searching`] in a given language.
+pub fn suggestion_searching_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Sucht einen Ordner …",
+        Language::English => "Looking for a folder …",
+    }
+}
+
+/// Wartet
+pub fn suggestion_waiting() -> &'static str {
+    suggestion_waiting_in(crate::language())
+}
+
+/// [`suggestion_waiting`] in a given language.
+pub fn suggestion_waiting_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Wartet",
+        Language::English => "Waiting",
     }
 }
 
