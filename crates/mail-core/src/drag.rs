@@ -242,6 +242,9 @@ impl Core {
     /// snooze is thereby cancelled, and the wake time from before it, if
     /// there was one, applies again.
     ///
+    /// All or nothing: an error means that nothing comes back, and the receipt
+    /// is still good for another try.
+    ///
     /// Without network the way back waits in the queue; the messages
     /// reappear as soon as the server is reachable.
     pub async fn undo_move(&self, receipt: MoveReceipt) -> Result<()> {
@@ -254,6 +257,11 @@ impl Core {
         {
             let store = self.store()?;
             let same_folder = receipt.from_folder_id == receipt.to_folder_id;
+            // Rolls back when dropped, so on every `?` below.
+            let transaction = store
+                .connection()
+                .unchecked_transaction()
+                .map_err(store_error)?;
             for message_id in &receipt.message_ids {
                 let previous = receipt
                     .previous_snoozes
@@ -307,6 +315,7 @@ impl Core {
                         .map_err(store_error)?;
                 }
             }
+            transaction.commit().map_err(store_error)?;
         }
 
         if let Err(error) = self.process_queue(account_id).await {
