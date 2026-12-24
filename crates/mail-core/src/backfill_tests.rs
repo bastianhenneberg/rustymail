@@ -57,6 +57,8 @@ pub(crate) struct FolderServer {
     /// A folder the server refuses to read.
     pub(crate) broken: Mutex<Option<&'static str>>,
     pub(crate) flags_fail: Mutex<bool>,
+    /// Happens once, while the next folder is being read.
+    pub(crate) meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl FolderServer {
@@ -69,6 +71,10 @@ impl FolderServer {
 
     fn read(&self, path: &str) -> mail_proto::Result<()> {
         self.log.lock().unwrap().push(format!("read {path}"));
+        let meanwhile = self.meanwhile.lock().unwrap().take();
+        if let Some(meanwhile) = meanwhile {
+            meanwhile();
+        }
         match *self.broken.lock().unwrap() {
             Some(broken) if broken == path => {
                 Err(mail_proto::ProtocolError::Unexpected("Test".into()))
@@ -330,6 +336,7 @@ impl Setup {
             log: Mutex::default(),
             broken: Mutex::default(),
             flags_fail: Mutex::default(),
+            meanwhile: Mutex::default(),
         };
         adjust(&mut server);
         let server = Arc::new(server);

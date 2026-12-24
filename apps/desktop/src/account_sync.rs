@@ -165,8 +165,11 @@ impl Mailbox {
                 .gap_1p5()
                 .items_center()
                 .text_xs()
-                .text_color(theme.warning)
-                .child(Icon::new(Symbol::TriangleAlert).xsmall())
+                .child(
+                    Icon::new(Symbol::TriangleAlert)
+                        .xsmall()
+                        .text_color(theme.warning),
+                )
                 .child(div().truncate().child(mail_texts::sync_failed()))
                 .tooltip(move |window, cx| Tooltip::new(reason.clone()).build(window, cx)),
         )

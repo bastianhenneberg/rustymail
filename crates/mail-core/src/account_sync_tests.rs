@@ -93,6 +93,35 @@ async fn a_failing_job_costs_one_attempt_per_press() {
     assert_eq!(attempts, 1);
 }
 
+/// Marked while the inbox is being read, and not at the server yet: it goes
+/// there before the next folder is read.
+#[tokio::test]
+async fn a_change_during_the_run_is_sent_before_the_next_folder() {
+    let setup = account().await;
+    let core = setup.core.clone();
+    *setup.server.meanwhile.lock().unwrap() = Some(Box::new(move || {
+        let action = mail_sync::PendingOperation::SetFlag {
+            local_id: format!("{INBOX}/2"),
+            flag: "markiert".into(),
+            set: true,
+        };
+        let payload = serde_json::to_string(&action).expect("payload");
+        let store = core.store().expect("store");
+        store.create_job("k1", "flagge", &payload).expect("job");
+    }));
+    press(&setup).await.expect("sync");
+    assert_eq!(
+        log(&setup),
+        [
+            "read INBOX",
+            "flag 2",
+            "read Archiv",
+            "read Kunden",
+            "read Sent"
+        ]
+    );
+}
+
 #[tokio::test]
 async fn one_broken_folder_does_not_hold_up_the_others_but_is_reported() {
     let setup = account().await;
