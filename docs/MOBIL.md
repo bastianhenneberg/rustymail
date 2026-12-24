@@ -359,6 +359,10 @@ Grenzen (gemessen mit Stalwart 1.2.4 und 0.16.13, 24.12.2026):
   2, 4, 8 … Minuten neu an, auch geschlossen.
 - Stalwart vor 0.16.14 will die Schlüssel mit `=` am Ende und schickt den
   Inhalt als base64. Beides ist berücksichtigt; auf dem Gerät geprüft ist 1.2.4.
+- Der Verteiler muss im Hintergrund laufen dürfen. ntfy ohne Ausnahme von der
+  Akku-Optimierung bekommt nach einem Neustart keine Verbindung (API 36:
+  `Background started FGS: Disallowed`); ntfy fragt danach, wenn man es
+  öffnet. Kommt zweimal keine Bestätigung an, sagen die Einstellungen das.
 - „Beenden erzwingen“ in den Android-Einstellungen hält auch Push auf, bis
   die App wieder geöffnet wird.
 

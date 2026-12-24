@@ -117,7 +117,18 @@ class Pushes(
         val attempt = (before?.unconfirmed ?: 0) + 1
         store.remember(accountId, Subscription(now(), target.hashCode(), attempt))
         remind()
-        flow.update { it.copy(problem = null) }
+        flow.update { it.copy(problem = silence()) }
+    }
+
+    /**
+     * The app is in front. Perhaps the person has just put the distributor
+     * right: do not wait hours for the next attempt.
+     */
+    suspend fun opened(): Boolean {
+        lock.withLock {
+            store.subscribed().forEach { id -> store.subscription(id)?.let { store.remember(id, it.impatient(now())) } }
+        }
+        return refresh()
     }
 
     /** What arrived for the account, decrypted. Throws what the core throws. */
@@ -129,6 +140,7 @@ class Pushes(
         val outcome = source.kern().pushReceived(accountId, content)
         if (outcome != PushOutcome.CONFIRMED) return
         store.subscription(accountId)?.let { store.remember(accountId, it.copy(since = now(), unconfirmed = 0)) }
+        flow.update { it.copy(problem = silence()) }
         remind()
     }
 
@@ -241,7 +253,17 @@ class Pushes(
         jmap: Boolean,
         imap: Boolean,
     ) = flow.update {
-        PushState(store.on, distributors.installed(), distributor(), jmap, imap)
+        PushState(store.on, distributors.installed(), distributor(), jmap, imap, silence())
+    }
+
+    /**
+     * What to do when the verification stayed away more than once. Usually
+     * Android keeps the distributor from running: ntfy without the exemption
+     * from battery optimization gets no connection (measured on API 36).
+     */
+    private fun silence(): String? {
+        val silent = store.subscribed().any { (store.subscription(it)?.unconfirmed ?: 0) > 1 }
+        return distributor()?.takeIf { silent }?.let { texts.get(R.string.push_nothing_arrives, it.label) }
     }
 
     private companion object {

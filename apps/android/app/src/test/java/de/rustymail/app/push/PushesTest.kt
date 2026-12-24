@@ -204,6 +204,49 @@ class PushesTest {
             assertEquals(emptyList<String>(), questions())
         }
 
+    /** ntfy without the battery exemption: everything looks fine, and nothing comes. */
+    @Test
+    fun when_nothing_arrives_the_settings_say_so_until_it_does() =
+        runTest {
+            pushes.subscribe("j1", target())
+            pushes.refresh()
+            assertNull("one may get lost", pushes.state.value.problem)
+            now += 2 * MINUTE
+            pushes.subscribe("j1", target())
+            assertTrue(
+                pushes.state.value.problem
+                    .orEmpty()
+                    .startsWith("Über ntfy kommt nichts an."),
+            )
+            pushes.refresh()
+            assertNotEquals(null, pushes.state.value.problem)
+            pushes.received("j1", byteArrayOf())
+            assertNull(pushes.state.value.problem)
+        }
+
+    @Test
+    fun opening_the_app_shortens_the_wait_but_not_below_two_minutes() =
+        runTest {
+            repeat(4) {
+                pushes.subscribe("j1", target())
+                now += HOUR
+            }
+            pushes.subscribe("j1", target())
+            questions()
+            now += 2 * MINUTE - 1
+            pushes.opened()
+            assertEquals(emptyList<String>(), questions())
+            now += 1
+            // Counter-proof: without opening it would still wait.
+            pushes.refresh()
+            assertEquals(emptyList<String>(), questions())
+            pushes.opened()
+            assertEquals(listOf("register j1 at io.heckel.ntfy with key of j1"), questions())
+            pushes.subscribe("j1", target())
+            assertEquals(listOf("subscribe j1 a"), questions())
+            assertEquals(6, store.subscription("j1")?.unconfirmed)
+        }
+
     /** A ring is no verification. */
     @Test
     fun only_the_verification_confirms() =

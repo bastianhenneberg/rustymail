@@ -18,6 +18,12 @@ data class Subscription(
     /** When it is to be extended, or the verification has stayed away for too long. */
     val dueAt: Long get() = since + if (unconfirmed > 0) patience(unconfirmed) else EXTEND_AFTER_MS
 
+    /**
+     * The same, but due if the verification has been missing for as long as
+     * after the first attempt. The number of attempts stays.
+     */
+    fun impatient(now: Long) = if (unconfirmed > 0 && now - since >= FIRST_PATIENCE_MS) copy(since = 0) else this
+
     private companion object {
         /** Servers keep a subscription for at least two days (RFC 8620 §7.2), Stalwart for seven. */
         const val EXTEND_AFTER_MS = 20 * 60 * 60 * 1000L

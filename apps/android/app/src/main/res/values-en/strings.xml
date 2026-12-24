@@ -271,6 +271,7 @@
     <string name="push_distributor_refused">%1$s did not give out a push address. Open %1$s once, then turn this switch off and on again.</string>
     <string name="push_needs_distributor">For this the phone needs an app that forwards pushes, such as ntfy. No Google account is needed.</string>
     <string name="push_not_for_imap">For IMAP accounts, new mail is announced only while Android lets the app run in the background.</string>
+    <string name="push_nothing_arrives">Nothing arrives through %1$s. Open %1$s once and allow it to run in the background without battery optimization.</string>
     <string name="push_through">Through %1$s. It can see when new mail comes, but not who it is from or what it says.</string>
     <string name="push_while_closed">Also while the app is closed</string>
     <string name="quote_attribution">On %1$s, %2$s wrote:</string>

@@ -507,6 +507,10 @@ en = "Through {app}. It can see when new mail comes, but not who it is from or w
 de = "Bei IMAP-Konten meldet sich neue Post nur, solange Android die App im Hintergrund laufen lässt."
 en = "For IMAP accounts, new mail is announced only while Android lets the app run in the background."
 
+[push_nothing_arrives]
+de = "Über {app} kommt nichts an. Öffne {app} einmal und erlaube dort den Betrieb im Hintergrund ohne Akku-Optimierung."
+en = "Nothing arrives through {app}. Open {app} once and allow it to run in the background without battery optimization."
+
 [push_distributor_refused]
 de = "{app} hat keine Push-Adresse vergeben. Öffne {app} einmal und schalte den Schalter hier aus und wieder ein."
 en = "{app} did not give out a push address. Open {app} once, then turn this switch off and on again."

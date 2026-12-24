@@ -271,6 +271,7 @@
     <string name="push_distributor_refused">%1$s hat keine Push-Adresse vergeben. Öffne %1$s einmal und schalte den Schalter hier aus und wieder ein.</string>
     <string name="push_needs_distributor">Dafür braucht das Handy eine App, die Push weiterleitet, zum Beispiel ntfy. Ein Google-Konto ist nicht nötig.</string>
     <string name="push_not_for_imap">Bei IMAP-Konten meldet sich neue Post nur, solange Android die App im Hintergrund laufen lässt.</string>
+    <string name="push_nothing_arrives">Über %1$s kommt nichts an. Öffne %1$s einmal und erlaube dort den Betrieb im Hintergrund ohne Akku-Optimierung.</string>
     <string name="push_through">Über %1$s. Dort ist zu sehen, wann neue Post kommt, aber nicht, von wem und was darin steht.</string>
     <string name="push_while_closed">Auch bei geschlossener App</string>
     <string name="quote_attribution">Am %1$s schrieb %2$s:</string>
