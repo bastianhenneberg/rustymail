@@ -8,6 +8,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** Ungesehene neue Post eines Kontos: daraus wird eine Benachrichtigung. */
 data class Gemeldet(
@@ -46,7 +48,8 @@ interface Anzeige {
 }
 
 /**
- * Meldet neue Post im Eingang, solange die App läuft, aber nicht vorn ist.
+ * Meldet neue Post im Eingang, solange die App nicht vorn ist: weil sie im
+ * Hintergrund noch läuft (`Wache`) oder weil ein Push sie geweckt hat (`push/`).
  * Die Auswahl, was neu ist, trifft der Kern (`Ereignis.NeuePost`): kein
  * Altbestand, kein Erstabgleich, nichts nur Gelesenes oder Markiertes.
  *
@@ -63,6 +66,7 @@ class Postmelder(
     private val kontoName: suspend (String) -> String?,
 ) {
     private val ungesehen = linkedMapOf<String, Gemeldet>()
+    private val inOrder = Mutex()
 
     /** Ob Android der App Benachrichtigungen erlaubt. */
     val darfMelden: Boolean get() = anzeige.erlaubt
@@ -77,7 +81,16 @@ class Postmelder(
         bereich.launch { ereignisse.filterIsInstance<Event.NewMail>().collect(::melden) }
     }
 
-    suspend fun melden(neu: Event.NewMail) {
+    suspend fun melden(neu: Event.NewMail) = inOrder.withLock { zeigen(neu) }
+
+    /**
+     * Waits until what the core has reported so far is on the screen. Call it
+     * on the main thread, where the events arrive too: they are in line before
+     * this. A job may only end afterwards, or Android freezes the app first.
+     */
+    suspend fun settle() = inOrder.withLock { }
+
+    private suspend fun zeigen(neu: Event.NewMail) {
         if (!einstellung.an.value || vorn() || !anzeige.erlaubt) return
         val vorher = ungesehen[neu.accountId]?.nachrichten.orEmpty()
         val bekannt = vorher.map { it.localId }.toSet()

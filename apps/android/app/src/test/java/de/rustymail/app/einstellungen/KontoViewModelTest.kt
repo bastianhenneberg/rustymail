@@ -327,4 +327,18 @@ class KontoViewModelTest {
             assertEquals(listOf("k1"), entfernt)
             assertEquals(Fertig.ENTFERNT, konto.zustand.value.fertig)
         }
+
+    /** Signing off at the server needs the login, which goes with the account. */
+    @Test
+    fun before_removal_the_server_is_told_while_the_account_exists() =
+        runTest(haupt.dispatcher) {
+            val seen = mutableListOf<String>()
+            val konto =
+                KontoViewModel(quelle(kern), "k1", hilfe, XmlTexts.GERMAN) { seen += "$it, removed so far: $entfernt" }
+            testScheduler.advanceUntilIdle()
+            konto.entfernen()
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("k1, removed so far: []"), seen)
+            assertEquals(listOf("k1"), entfernt)
+        }
 }

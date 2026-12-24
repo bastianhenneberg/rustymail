@@ -43,6 +43,7 @@ import de.rustymail.app.einstellungen.KontoAktionen
 import de.rustymail.app.einstellungen.KontoScreen
 import de.rustymail.app.einstellungen.KontoViewModel
 import de.rustymail.app.einstellungen.Meldestand
+import de.rustymail.app.einstellungen.PushActions
 import de.rustymail.app.kern.Farbschema
 import de.rustymail.app.kern.MailFont
 import de.rustymail.app.kern.Modus
@@ -86,6 +87,7 @@ import de.rustymail.core.ThreadSummary
 import de.rustymail.core.Tone
 import de.rustymail.core.folderForRole
 import de.rustymail.core.senderAvatar
+import kotlinx.coroutines.launch
 
 /** Die Bildschirme der App, nach [AppViewModel.stapel]. */
 @Composable
@@ -156,6 +158,7 @@ private fun Einrichten(
     if (zustand.fertig) {
         LaunchedEffect(Unit) {
             graph.wache.kontenGeaendert()
+            graph.refreshPushes()
             navigation.eingerichtet()
         }
     }
@@ -554,8 +557,10 @@ private fun Einstellungen(
     val readingOrder by graph.readingOrder.order.collectAsStateWithLifecycle()
     val mailFont by graph.mailFont.font.collectAsStateWithLifecycle()
     val benachrichtigungen by graph.benachrichtigungen.an.collectAsStateWithLifecycle()
+    val push by graph.pushes.state.collectAsStateWithLifecycle()
     val erlaubnis = rememberErlaubnis(graph)
     val oben = navigation.stapel.lastOrNull() == Route.Einstellungen
+    LaunchedEffect(erlaubnis.erteilt, benachrichtigungen) { graph.refreshPushes() }
     LaunchedEffect(oben) { if (oben) einstellungen.neuLesen() }
     val aktionen =
         remember(einstellungen) {
@@ -579,6 +584,17 @@ private fun Einstellungen(
                     if (an) erlaubnis.fragen()
                 }
 
+                override val push =
+                    object : PushActions {
+                        override fun switch(on: Boolean) {
+                            graph.bereich.launch { graph.pushes.switch(on) }
+                        }
+
+                        override fun choose(packageName: String) {
+                            graph.bereich.launch { graph.pushes.choose(packageName) }
+                        }
+                    }
+
                 override fun erlauben() = erlaubnis.systemEinstellungen()
 
                 override fun bilderfreigabeEntfernen(absender: String) = einstellungen.bilderfreigabeEntfernen(absender)
@@ -589,7 +605,7 @@ private fun Einstellungen(
     EinstellungenScreen(
         stand,
         Aussehen(modus, farbschema, readingOrder, mailFont),
-        Meldestand(benachrichtigungen, erlaubnis.erteilt),
+        Meldestand(benachrichtigungen, erlaubnis.erteilt, push),
         graph.version,
         aktionen,
     )
@@ -601,12 +617,16 @@ private fun Konto(
     navigation: AppViewModel,
     route: Route.Konto,
 ) {
-    val konto = viewModel { KontoViewModel(graph.kern, route.kontoId, texts = graph.texts) }
+    val konto =
+        viewModel {
+            KontoViewModel(graph.kern, route.kontoId, texts = graph.texts, beforeRemoval = graph.pushes::beforeRemoval)
+        }
     val zustand by konto.zustand.collectAsStateWithLifecycle()
     zustand.fertig?.let { fertig ->
         LaunchedEffect(fertig) {
             // Eine geänderte Verbindung braucht eine neue Beobachtung, ein entferntes Konto keine mehr.
             graph.wache.kontenGeaendert(neuStarten = route.kontoId)
+            if (fertig == Fertig.GESPEICHERT) graph.bereich.launch { graph.pushes.edited(route.kontoId) }
             if (fertig == Fertig.ENTFERNT) navigation.kontoEntfernt() else navigation.zurueck()
         }
     }

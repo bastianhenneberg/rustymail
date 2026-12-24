@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -18,6 +19,8 @@ import de.rustymail.app.kern.MailFont
 import de.rustymail.app.kern.Modus
 import de.rustymail.app.kern.ReadingOrder
 import de.rustymail.app.konto
+import de.rustymail.app.push.Distributor
+import de.rustymail.app.push.PushState
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -62,6 +65,18 @@ class EinstellungenScreenTest {
                 gewaehlt += an
                 stand = stand.copy(an = an)
             }
+
+            override val push =
+                object : PushActions {
+                    override fun switch(on: Boolean) {
+                        stand = stand.copy(push = stand.push.copy(on = on))
+                    }
+
+                    override fun choose(packageName: String) {
+                        val chosen = stand.push.installed.first { it.packageName == packageName }
+                        stand = stand.copy(push = stand.push.copy(distributor = chosen))
+                    }
+                }
 
             override fun erlauben() {
                 erlauben++
@@ -144,6 +159,60 @@ class EinstellungenScreenTest {
         compose.onNodeWithText("1.4.2").assertExists()
     }
 
+    /** No crash, no dead switch: it says what is missing. */
+    @Test
+    fun without_a_distributor_push_says_what_is_missing() {
+        stand = stand.copy(push = PushState(jmap = true))
+        zeigen()
+        compose
+            .onNodeWithText(PUSH)
+            .performScrollTo()
+            .assertIsOff()
+            .assertIsNotEnabled()
+        compose.onNodeWithText("Dafür braucht das Handy eine App", substring = true).assertExists()
+    }
+
+    @Test
+    fun with_a_distributor_push_can_be_switched() {
+        stand = stand.copy(push = PushState(installed = listOf(NTFY), distributor = NTFY, jmap = true))
+        zeigen()
+        compose.onNodeWithText("Über ntfy.", substring = true).performScrollTo().assertExists()
+        compose
+            .onNodeWithText(PUSH)
+            .assertIsOn()
+            .performClick()
+            .assertIsOff()
+        assertEquals(false, stand.push.on)
+        compose.onNodeWithText("IMAP", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun of_several_distributors_one_can_be_chosen() {
+        stand = stand.copy(push = PushState(installed = listOf(NTFY, OTHER), jmap = true))
+        zeigen()
+        compose.onNodeWithText("Wähle eine aus", substring = true).assertExists()
+        compose.onNodeWithText("Sunup").performScrollTo().performClick()
+        compose.onNodeWithText("Sunup").assertIsSelected()
+        compose.onNodeWithText("Über Sunup.", substring = true).assertExists()
+    }
+
+    @Test
+    fun imap_accounts_learn_that_push_is_not_for_them() {
+        stand = stand.copy(push = PushState(installed = listOf(NTFY), distributor = NTFY, imap = true))
+        zeigen()
+        compose.onNodeWithText(PUSH).performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Bei IMAP-Konten", substring = true).assertExists()
+    }
+
+    @Test
+    fun a_problem_with_push_is_shown() {
+        val both = PushState(installed = listOf(NTFY), distributor = NTFY, jmap = true, imap = true)
+        stand = stand.copy(push = both.copy(problem = "Nein."))
+        zeigen()
+        compose.onNodeWithText("Nein.").performScrollTo().assertExists()
+        compose.onNodeWithText("Bei IMAP-Konten", substring = true).assertExists()
+    }
+
     @Test
     fun ohne_erlaubnis_fuehrt_erlauben_ins_system() {
         stand = Meldestand(an = true, erlaubt = false)
@@ -153,5 +222,11 @@ class EinstellungenScreenTest {
         // Ausgeschaltet fehlt nichts: kein Hinweis.
         compose.onNodeWithText("Bei neuer Post").performClick()
         compose.onNodeWithText("Erlauben").assertDoesNotExist()
+    }
+
+    private companion object {
+        const val PUSH = "Auch bei geschlossener App"
+        val NTFY = Distributor("io.heckel.ntfy", "ntfy")
+        val OTHER = Distributor("org.unifiedpush.distributor.sunup", "Sunup")
     }
 }

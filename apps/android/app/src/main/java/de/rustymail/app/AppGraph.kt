@@ -31,6 +31,10 @@ import de.rustymail.app.kern.SystemAnzeige
 import de.rustymail.app.kern.Wache
 import de.rustymail.app.lesen.ReplyHandover
 import de.rustymail.app.lesen.Suggestions
+import de.rustymail.app.push.PushJobs
+import de.rustymail.app.push.PushStore
+import de.rustymail.app.push.Pushes
+import de.rustymail.app.push.UnifiedPushDistributors
 import de.rustymail.app.ui.ResourceTexts
 import de.rustymail.app.ui.Texts
 import de.rustymail.core.CoreException
@@ -152,6 +156,22 @@ class AppGraph(
                 null
             }
         }
+
+    /** New mail while the app is closed, for accounts whose server can push. */
+    val pushes =
+        Pushes(
+            kern,
+            PushStore(File(kontext.filesDir, "push")),
+            UnifiedPushDistributors(kontext),
+            texts,
+            mayNotify = { postmelder.wach },
+            timer = PushJobs.timer(kontext),
+        )
+
+    /** Something push depends on has changed, or the app is in front: see [Pushes.refresh]. */
+    fun refreshPushes() {
+        bereich.launch { pushes.refresh() }
+    }
 
     /** Vorn oder nicht, nach dem Prozess (`RustyMailApplication`). */
     var vorn = false

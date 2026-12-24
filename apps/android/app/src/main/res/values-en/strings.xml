@@ -267,6 +267,12 @@
     <string name="port_not_a_number">The port for the %1$s is not a number between 1 and 65535.</string>
     <string name="proofread">Proofread</string>
     <string name="proofreading">%1$s is proofreading …</string>
+    <string name="push_choose_distributor">Several apps can forward pushes. Choose one.</string>
+    <string name="push_distributor_refused">%1$s did not give out a push address. Open %1$s once, then turn this switch off and on again.</string>
+    <string name="push_needs_distributor">For this the phone needs an app that forwards pushes, such as ntfy. No Google account is needed.</string>
+    <string name="push_not_for_imap">For IMAP accounts, new mail is announced only while Android lets the app run in the background.</string>
+    <string name="push_through">Through %1$s. It can see when new mail comes, but not who it is from or what it says.</string>
+    <string name="push_while_closed">Also while the app is closed</string>
     <string name="quote_attribution">On %1$s, %2$s wrote:</string>
     <string name="quote_date_pattern">d MMM yyyy \'at\' HH:mm</string>
     <plurals name="quoted_hidden">

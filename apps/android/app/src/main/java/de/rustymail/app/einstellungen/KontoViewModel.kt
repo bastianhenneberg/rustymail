@@ -73,6 +73,8 @@ class KontoViewModel(
     private val kontoId: String,
     private val hilfe: Schreibhilfe = Schreibhilfe.Kern,
     private val texts: Texts,
+    /** What has to happen at the server while the login still exists. */
+    private val beforeRemoval: suspend (String) -> Unit = {},
 ) : ViewModel() {
     private val zustandFluss = MutableStateFlow(KontoZustand())
     val zustand: StateFlow<KontoZustand> = zustandFluss.asStateFlow()
@@ -234,6 +236,7 @@ class KontoViewModel(
         zustandFluss.update { it.copy(laeuft = true) }
         viewModelScope.launch {
             try {
+                beforeRemoval(kontoId)
                 quelle.kern().removeAccount(kontoId)
                 zustandFluss.update { it.copy(laeuft = false, fertig = Fertig.ENTFERNT) }
             } catch (fehler: CoreException) {

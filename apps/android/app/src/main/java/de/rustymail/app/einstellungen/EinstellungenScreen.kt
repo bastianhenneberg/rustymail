@@ -35,6 +35,7 @@ import de.rustymail.app.kern.Farbschema
 import de.rustymail.app.kern.MailFont
 import de.rustymail.app.kern.Modus
 import de.rustymail.app.kern.ReadingOrder
+import de.rustymail.app.push.PushState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -192,6 +193,47 @@ private fun Benachrichtigungen(
             headlineContent = { Text(stringResource(R.string.notifications_not_allowed)) },
             trailingContent = { TextButton(onClick = aktionen::erlauben) { Text(stringResource(R.string.allow)) } },
         )
+    }
+    if (meldestand.an && meldestand.erlaubt) Push(meldestand.push, aktionen.push)
+}
+
+/** New mail while the app is closed. Without a distributor or without a JMAP account it says what is missing. */
+@Composable
+private fun Push(
+    push: PushState,
+    actions: PushActions,
+) {
+    val possible = push.jmap && push.installed.isNotEmpty()
+    val app = push.distributor?.label
+    val explained =
+        when {
+            !push.jmap && push.imap -> stringResource(R.string.push_not_for_imap)
+            push.installed.isEmpty() -> stringResource(R.string.push_needs_distributor)
+            app == null -> stringResource(R.string.push_choose_distributor)
+            else -> stringResource(R.string.push_through, app)
+        }
+    ListItem(
+        headlineContent = { Text(stringResource(R.string.push_while_closed)) },
+        supportingContent = { Text(explained) },
+        trailingContent = { Switch(checked = possible && push.on, onCheckedChange = null, enabled = possible) },
+        modifier =
+            Modifier.toggleable(value = possible && push.on, enabled = possible, role = Role.Switch) {
+                actions.switch(it)
+            },
+    )
+    if (!possible || !push.on) return
+    if (push.installed.size > 1) {
+        Auswahl(
+            push.installed.map { it.packageName to it.label },
+            push.distributor?.packageName.orEmpty(),
+            actions::choose,
+        )
+    }
+    push.problem?.let {
+        ListItem(headlineContent = { Text(it, color = MaterialTheme.colorScheme.error) })
+    }
+    if (push.imap) {
+        ListItem(supportingContent = { Text(stringResource(R.string.push_not_for_imap)) }, headlineContent = {})
     }
 }
 
