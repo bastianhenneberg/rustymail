@@ -558,6 +558,24 @@ async fn dead_jobs_of_an_earlier_version_are_reported_once_and_removed() {
     assert!(store.stuck_jobs("k1").expect("read").is_empty());
 }
 
+/// The button that syncs a whole account (#11907): what still waits stays
+/// deleted here, whether the folder is read by its changes or completely.
+#[tokio::test]
+async fn syncing_the_account_brings_no_waiting_delete_back() {
+    let phone = Phone::new(3).await;
+    *phone.server.moves.lock().unwrap() = Moves::Refused;
+    phone.delete(&[2]).await;
+    for completely in [false, true] {
+        if completely {
+            let store = phone.core.store().expect("store");
+            store.forget_sync_state(SPAM).expect("state");
+        }
+        phone.core.sync_account("k1".into()).await.expect("sync");
+        assert_eq!(phone.shown(), [1, 3], "completely: {completely}");
+    }
+    assert_eq!(phone.at_server(), 3);
+}
+
 /// The server answered before the delete, the answer arrives after it.
 #[tokio::test]
 async fn an_answer_from_before_the_delete_brings_nothing_back() {
