@@ -446,6 +446,18 @@ struct KontoUndAppTests {
         #expect(await attrappe.aufrufe == ["rueckgaengig"])
     }
 
+    @Test func aRefusalStaysOthersGo() async throws {
+        let leiste = Leiste(quelle: FesteQuelle(attrappe: attrappe), anzeigedauer: .milliseconds(10))
+        let refused = RefusedMoves(
+            fromFolderId: "k/Spam", toFolderId: "k/Trash", localIds: ["k/Spam/1"], uidvalidity: 1)
+        leiste.show("nicht gelöscht", refused: refused)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(leiste.eintrag?.refused == refused)
+        leiste.zeigen("kurz")
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(leiste.eintrag == nil)
+    }
+
     /// Bug #2005: the bar offers to try again what the server refused.
     @Test func refusedDeleteCanBeTriedAgain() async {
         let leiste = Leiste(quelle: FesteQuelle(attrappe: attrappe))

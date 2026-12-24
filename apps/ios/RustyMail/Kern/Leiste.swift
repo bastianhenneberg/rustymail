@@ -72,6 +72,8 @@ final class Leiste {
     private func setzen(_ neu: Eintrag) {
         ausblenden?.cancel()
         eintrag = neu
+        // A refusal stays until the person has seen it: the mails are back.
+        guard neu.refused == nil else { return }
         let dauer = anzeigedauer
         ausblenden = Task { [weak self] in
             try? await Task.sleep(for: dauer)

@@ -142,7 +142,8 @@ private struct Leistenansicht: View {
                         .font(.subheadline.bold())
                         .foregroundStyle(farben.rueckgaengig)
                         .accessibilityIdentifier("retryMove")
-                } else {
+                }
+                if eintrag.verschiebung == nil {
                     Button(T.close, systemImage: "xmark") { leiste.schliessen() }
                         .labelStyle(.iconOnly)
                         .foregroundStyle(.white)
