@@ -43,6 +43,25 @@ pub struct MoveReceipt {
     /// carries the messages of the one it stopped in. Undoing works for them.
     #[cfg_attr(feature = "ffi", uniffi(default = None))]
     pub failure: Option<String>,
+    /// What these messages had before this snooze: another wake time, or that
+    /// they were woken. Undoing brings it back instead of leaving a thread in
+    /// "Schlummern" that nobody wakes.
+    #[cfg_attr(feature = "ffi", uniffi(default = []))]
+    pub previous_snoozes: Vec<PreviousSnooze>,
+}
+
+/// The snooze a message had before it was snoozed again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct PreviousSnooze {
+    pub message_id: String,
+    pub thread_id: String,
+    /// Unix milliseconds.
+    pub until: i64,
+    /// The keyword at the server; `None` when only this device knew the time.
+    pub keyword: Option<String>,
+    /// When it was woken; `None` when it was still asleep.
+    pub woken_at: Option<i64>,
 }
 
 pub(crate) fn store_error(error: impl std::fmt::Display) -> CoreError {
@@ -151,6 +170,7 @@ impl Core {
             keyword: None,
             snoozed: false,
             failure: None,
+            previous_snoozes: Vec::new(),
         };
 
         {
@@ -220,7 +240,8 @@ impl Core {
 
     /// Undoes a move: the messages go back into their old
     /// folder, found by their Message-ID. If it was a snooze, the
-    /// snooze is thereby cancelled.
+    /// snooze is thereby cancelled, and the wake time from before it, if
+    /// there was one, applies again.
     ///
     /// Without network the way back waits in the queue; the messages
     /// reappear as soon as the server is reachable.
@@ -233,27 +254,59 @@ impl Core {
 
         {
             let store = self.store()?;
+            let same_folder = receipt.from_folder_id == receipt.to_folder_id;
             for message_id in &receipt.message_ids {
-                if receipt.snoozed {
+                let previous = receipt
+                    .previous_snoozes
+                    .iter()
+                    .find(|previous| previous.message_id == *message_id);
+                if let Some(previous) = previous {
+                    store
+                        .save_snooze(&mail_store::SnoozeRow {
+                            account_id: account_id.clone(),
+                            message_id: message_id.clone(),
+                            thread_key: previous.thread_id.clone(),
+                            until: previous.until,
+                            keyword: previous.keyword.clone().unwrap_or_default(),
+                            woken_at: previous.woken_at,
+                        })
+                        .map_err(store_error)?;
+                } else if receipt.snoozed {
                     store
                         .forget_snooze(&account_id, message_id)
                         .map_err(store_error)?;
+                }
+                // Waking took the keyword off, so a woken one gets none back.
+                let mut set_keyword = previous
+                    .filter(|previous| previous.woken_at.is_none())
+                    .and_then(|previous| previous.keyword.clone());
+                let mut remove_keyword = receipt.keyword.clone();
+                if set_keyword == remove_keyword {
+                    // The same time again: the message already carries it.
+                    set_keyword = None;
+                    remove_keyword = None;
+                }
+                if same_folder && set_keyword.is_none() && remove_keyword.is_none() {
+                    continue;
                 }
                 let action = mail_sync::PendingOperation::MoveBack {
                     message_id: message_id.clone(),
                     from_folder_id: receipt.to_folder_id.clone(),
                     to_folder_id: receipt.from_folder_id.clone(),
                     unread: false,
-                    remove_keyword: receipt.keyword.clone(),
+                    remove_keyword,
+                    set_keyword,
                 };
                 store
                     .create_job(&account_id, "zurueckholen", &job_text(&action)?)
                     .map_err(store_error)?;
                 // Whatever of it was already synced in the target is no longer
                 // there — otherwise it would briefly be in both places.
-                store
-                    .forget_messages_with_message_id(&receipt.to_folder_id, message_id)
-                    .map_err(store_error)?;
+                if !same_folder {
+                    store
+                        .forget_messages_with_message_id(&receipt.to_folder_id, message_id)
+                        .map_err(store_error)?;
+                }
             }
         }
 
@@ -311,6 +364,7 @@ pub(crate) async fn move_back(
     to_folder_id: &str,
     unread: bool,
     keyword_removed: Option<&str>,
+    keyword_set: Option<&str>,
 ) -> Result<()> {
     let (_, from) = parse(from_folder_id)?;
     let (_, to) = parse(to_folder_id)?;
@@ -327,10 +381,20 @@ pub(crate) async fn move_back(
         if let Some(word) = keyword_removed {
             gone.push(mail_proto::Flag::Keyword(word.to_owned()));
         }
+        let back: Vec<_> = keyword_set
+            .map(|word| mail_proto::Flag::Keyword(word.to_owned()))
+            .into_iter()
+            .collect();
+        // It stays in its folder (a new wake time undone): the flags are the
+        // whole job, so an error counts and the job runs again.
+        if from == to {
+            backend.set_flags(&from, &location.id, &back, &gone).await?;
+            continue;
+        }
         // First the flags, then the move: afterwards it is under an
         // id we do not know.
-        if !gone.is_empty()
-            && let Err(error) = backend.set_flags(&from, &location.id, &[], &gone).await
+        if !(gone.is_empty() && back.is_empty())
+            && let Err(error) = backend.set_flags(&from, &location.id, &back, &gone).await
         {
             // A server without custom keywords rejects this. Then
             // the message comes back anyway — more important than the flag.

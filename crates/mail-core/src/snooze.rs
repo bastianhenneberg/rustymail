@@ -27,7 +27,7 @@
 use std::collections::HashMap;
 
 use crate::core::{Core, now_ms, parse, role};
-use crate::drag::{MoveReceipt, job_text, store_error};
+use crate::drag::{MoveReceipt, PreviousSnooze, job_text, store_error};
 use crate::error::{CoreError, Result};
 use crate::info::FolderRole;
 
@@ -129,6 +129,7 @@ impl Core {
             keyword: Some(word.clone()).filter(|word| !word.is_empty()),
             snoozed: true,
             failure: None,
+            previous_snoozes: Vec::new(),
         };
 
         {
@@ -277,6 +278,7 @@ impl Core {
                         to_folder_id: inbox.clone(),
                         unread,
                         remove_keyword: Some(entry.keyword.clone()).filter(|word| !word.is_empty()),
+                        set_keyword: None,
                     };
                     store
                         .create_job(&account_id, "zurueckholen", &job_text(&action)?)
@@ -339,6 +341,7 @@ fn queue_thread_snooze(
     let word = receipt.keyword.clone().unwrap_or_default();
     let already_there = receipt.from_folder_id == receipt.to_folder_id;
     let mut message_ids = Vec::with_capacity(messages.len());
+    let mut previous = Vec::new();
 
     // Rolls back when dropped, so on every `?` below.
     let transaction = store
@@ -350,6 +353,15 @@ fn queue_thread_snooze(
         let old = store
             .snooze_entry(account_id, &message_id)
             .map_err(store_error)?;
+        if let Some(old) = &old {
+            previous.push(PreviousSnooze {
+                message_id: message_id.clone(),
+                thread_id: old.thread_key.clone(),
+                until: old.until,
+                keyword: Some(old.keyword.clone()).filter(|word| !word.is_empty()),
+                woken_at: old.woken_at,
+            });
+        }
 
         // Snoozed again: the old keyword must go, otherwise
         // the message carries two times.
@@ -401,6 +413,7 @@ fn queue_thread_snooze(
 
     receipt.threads += 1;
     receipt.message_ids.extend(message_ids);
+    receipt.previous_snoozes.extend(previous);
     Ok(())
 }
 
@@ -559,7 +572,10 @@ mod tests {
                         continue;
                     }
                 }
-                flags.push(flag.clone());
+                // A set, as at a real server.
+                if !flags.contains(flag) {
+                    flags.push(flag.clone());
+                }
             }
             flags.retain(|flag| !delete.contains(flag));
             Ok(())
@@ -925,5 +941,74 @@ mod tests {
             );
             assert_eq!(core.next_wake_at(account).await.expect("read"), None);
         }
+    }
+
+    const A: &str = "a@beispiel.example";
+
+    /// Bug #1993: "Undo" after choosing another time brings back the time
+    /// before, here and at the server — also when both times are the same.
+    #[tokio::test]
+    async fn undoing_a_new_time_brings_back_the_one_before() {
+        for (own, later) in [(true, 3_600_000), (true, 0), (false, 3_600_000)] {
+            let (_, core, account, _dir) = device_with(&["a"]).await;
+            // The same mailbox, but with or without custom keywords.
+            let server = FakeServer::new(own);
+            server.contents.lock().unwrap()[0].2 = A.into();
+            core.saved_backends()
+                .expect("connections")
+                .insert(account.clone(), server.clone());
+            let thread = threads_by_subject(&core, &account).await["a"].clone();
+            let until = now_ms() + 3_600_000;
+            core.snooze(format!("{account}/INBOX"), vec![thread.clone()], until)
+                .await
+                .expect("snooze");
+            let entry = |core: &Core| {
+                let store = core.store().expect("store");
+                store.snooze_entry(&account, A).expect("read")
+            };
+            let (before, position) = (entry(&core), server.position());
+            assert!(before.is_some());
+
+            let receipt = core
+                .snooze(
+                    format!("{account}/Schlummern"),
+                    vec![thread.clone()],
+                    until + later,
+                )
+                .await
+                .expect("snooze again");
+            core.undo_move(receipt).await.expect("undo");
+
+            assert_eq!(entry(&core), before, "own {own}, later {later}");
+            assert_eq!(server.position(), position, "own {own}, later {later}");
+            let store = core.store().expect("store");
+            let shown = store
+                .messages_in_thread(&format!("{account}/Schlummern"), &thread)
+                .expect("read");
+            assert_eq!(shown.len(), 1, "still in the folder");
+        }
+    }
+
+    /// A thread that was woken and is snoozed again: undoing brings it back to
+    /// the inbox as woken, without its old keyword.
+    #[tokio::test]
+    async fn undoing_the_snooze_of_a_woken_thread_leaves_it_woken() {
+        let server = FakeServer::new(true);
+        let (core, account, _dir) = device(&server).await;
+        let message_id = "angebot@beispiel.example";
+        snooze_soon(&core, &account).await;
+        until_it_is_due().await;
+        assert_eq!(core.wake_snoozed(account.clone()).await.expect("wake"), 1);
+        let entry = |core: &Core| {
+            let store = core.store().expect("store");
+            store.snooze_entry(&account, message_id).expect("read")
+        };
+        let before = entry(&core);
+        assert!(before.as_ref().is_some_and(|row| row.woken_at.is_some()));
+
+        let receipt = snooze_soon(&core, &account).await;
+        core.undo_move(receipt).await.expect("undo");
+        assert_eq!(entry(&core), before);
+        assert_eq!(server.position(), [("INBOX".to_owned(), Vec::new())]);
     }
 }
