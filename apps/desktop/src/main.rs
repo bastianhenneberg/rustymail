@@ -94,7 +94,7 @@ use std::time::Instant;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState, TextareaState};
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
-use gpui_kit::component::scroll::ScrollableElement;
+use gpui_kit::component::scroll::{ScrollableElement, Scrollbar, ScrollbarMode};
 use gpui_kit::component::select::SelectEvent;
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, Selectable, Sizable, Theme, ThemeMode, h_flex, v_flex,
@@ -4312,7 +4312,7 @@ impl Mailbox {
                     }),
                 )
                 .track_scroll(&self.hits_scroll)
-                .flex_1()
+                .size_full()
                 .into_any_element()
             };
             let header = h_flex()
@@ -4346,7 +4346,11 @@ impl Mailbox {
                 .bg(cx.theme().sidebar.blend(cx.theme().background.opacity(0.5)))
                 .child(header)
                 .child(search_row)
-                .child(list)
+                .child(with_scrollbar(
+                    "rollbalken-treffer",
+                    list,
+                    &self.hits_scroll,
+                ))
                 .child(self.server_search_bar(cx))
                 .child(self.divider(pane_widths::Edge::List, cx));
         }
@@ -4380,7 +4384,7 @@ impl Mailbox {
                 }),
             )
             .track_scroll(&self.list_scroll)
-            .flex_1()
+            .size_full()
             .into_any_element(),
         };
 
@@ -4400,7 +4404,11 @@ impl Mailbox {
             .child(search_row)
             .children(self.filter_bar(cx))
             .children(self.calendar_row(cx))
-            .child(list)
+            .child(with_scrollbar(
+                "rollbalken-liste", // i18n: keep — element id
+                list,
+                &self.list_scroll,
+            ))
             .children(self.undo_bar(cx))
             .child(self.divider(pane_widths::Edge::List, cx))
     }
@@ -6738,6 +6746,26 @@ fn folder_rank(role: &FolderRole) -> u8 {
         FolderRole::Trash => 6,
         FolderRole::Other => 7,
     }
+}
+
+/// A list with a scrollbar at its right edge that is always there, not only
+/// while scrolling (Bastian, 24.12.2026): it shows where one is among the
+/// rows loaded so far and can be dragged and clicked. It lies over the right
+/// padding of the rows (16 px, as wide as the bar) and so covers nothing.
+fn with_scrollbar(id: &'static str, list: AnyElement, handle: &UniformListScrollHandle) -> Div {
+    div()
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .child(list)
+        .child(
+            div().absolute().inset_0().child(
+                Scrollbar::vertical(handle)
+                    .id(id)
+                    .mode(ScrollbarMode::Always),
+            ),
+        )
 }
 
 /// A button with only an icon, for toolbars. The label is in the tooltip
