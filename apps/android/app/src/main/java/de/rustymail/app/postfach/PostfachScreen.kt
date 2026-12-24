@@ -317,7 +317,10 @@ private fun KontenUndOrdner(
     Column(modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
         zustand.konten.forEach { konto ->
             NavigationDrawerItem(
-                label = { Kontozeile(konto) },
+                label = { Kontozeile(konto, zustand.syncFailures[konto.id]) },
+                badge = {
+                    SyncButton(konto, konto.id in zustand.syncingAccounts) { aktionen.syncAccount(konto.id) }
+                },
                 selected = konto.id == zustand.kontoId,
                 onClick = {
                     if (konto.id != zustand.kontoId) aktionen.kontoWaehlen(konto.id)
@@ -376,7 +379,10 @@ private fun Schubladenfuss(
 }
 
 @Composable
-private fun Kontozeile(konto: AccountInfo) {
+private fun Kontozeile(
+    konto: AccountInfo,
+    syncFailure: String?,
+) {
     Column {
         Text(konto.label, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         val zustand =
@@ -386,7 +392,8 @@ private fun Kontozeile(konto: AccountInfo) {
                 is Health.Degraded -> gesundheit.reason
                 else -> null
             }
-        zustand?.let {
+        // The fresh reason of the last press before the stored one.
+        (syncFailure ?: zustand)?.let {
             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, maxLines = 2)
         }
     }

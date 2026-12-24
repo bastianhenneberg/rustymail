@@ -227,6 +227,8 @@ private fun Postfach(
 
                 override fun aktualisieren() = postfach.aktualisieren()
 
+                override fun syncAccount(accountId: String) = postfach.accountSync.press(accountId)
+
                 override fun mehr() = postfach.mehr()
 
                 override fun oeffnen(zeile: ThreadSummary) {

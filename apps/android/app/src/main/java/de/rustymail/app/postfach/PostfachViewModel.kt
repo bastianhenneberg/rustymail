@@ -56,6 +56,10 @@ data class PostfachZustand(
     val listenstand: Int = 0,
     /** Where „Als Spam" moves to, found by the core (also by name); `null`: the account has none. */
     val spamFolder: FolderInfo? = null,
+    /** Accounts syncing at the press of their button in the drawer. */
+    val syncingAccounts: Set<String> = emptySet(),
+    /** Why the last press failed, per account; gone with the next sync that works. */
+    val syncFailures: Map<String, String> = emptyMap(),
 ) {
     /** Alles, neueste zuerst: Dann gibt es über die Liste nichts zu sagen. */
     val listeInVorgabe: Boolean get() = filter == ListFilter.ALL && sortierung == SortOrder.NEWEST_FIRST
@@ -115,6 +119,20 @@ class PostfachViewModel(
         Blaettern(zustandFluss, quelle, viewModelScope, texts) { dazu ->
             lokalLesen(dazu = dazu)
             zaehlen()
+        }
+
+    /** "Jetzt abgleichen" at an account in the drawer. */
+    val accountSync =
+        AccountSync(zustandFluss, quelle, viewModelScope, texts) { accountId ->
+            val stand = zustandFluss.value
+            if (stand.kontoId == accountId) {
+                // Its folder list never came (server away at startup): now it opens as if just chosen.
+                if (stand.ordner.isEmpty()) {
+                    kontoWaehlen(accountId)
+                } else {
+                    zustandFluss.rereadFolders(quelle.kern(), accountId, texts, spamFolder)
+                }
+            }
         }
 
     init {
@@ -222,10 +240,7 @@ class PostfachViewModel(
             lokalLesen()
             // Die Ordner neu, nicht nur ihre Zahlen: „Schlummern" entsteht beim ersten
             // Schlummern, andere legt ein anderes Gerät an.
-            stand.kontoId?.let { konto ->
-                val ordner = kern.benannteOrdner(konto, texts::folderName)
-                zustandFluss.update { it.copy(ordner = ordner, spamFolder = spamFolder(ordner)) }
-            }
+            stand.kontoId?.let { zustandFluss.rereadFolders(kern, it, texts, spamFolder) }
             zaehlen()
             // Die Körper der neuesten vorladen, damit das Öffnen nicht auf den
             // Server wartet. Ein Fehler hier ist keiner fürs Lesen.
@@ -283,6 +298,7 @@ class PostfachViewModel(
         when (ereignis) {
             is Event.SyncFinished -> {
                 blaettern.wiederErreichbar(ereignis.folderId)
+                accountSync.synced(ereignis.accountId)
                 leeresNachladen(ereignis.accountId)
                 if (ereignis.changed && ereignis.accountId == stand.kontoId) {
                     versuchen {
@@ -343,6 +359,19 @@ class PostfachViewModel(
     private companion object {
         const val SEITE = Blaettern.SEITE
         const val VORLADEN = 25u
+    }
+}
+
+private suspend fun MutableStateFlow<PostfachZustand>.rereadFolders(
+    core: CoreInterface,
+    accountId: String,
+    texts: Texts,
+    spamFolder: (List<FolderInfo>) -> FolderInfo?,
+) {
+    val folders = core.benannteOrdner(accountId, texts::folderName)
+    update {
+        // Another account chosen meanwhile: these folders are not its own.
+        if (it.kontoId == accountId) it.copy(ordner = folders, spamFolder = spamFolder(folders)) else it
     }
 }
 
