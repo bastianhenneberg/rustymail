@@ -2751,8 +2751,9 @@ fn convert_error(error: async_imap::error::Error) -> ProtocolError {
         }
         Error::No(text) | Error::Bad(text) => {
             let text = format!("{text:?}");
-            // RFC 5530: not now, but later. That is no refusal.
-            if ["[UNAVAILABLE]", "[INUSE]"]
+            // RFC 5530: not now, but later. That is no refusal. Stalwart says
+            // "[LIMIT] Too many requests, retry in 16 seconds".
+            if ["[UNAVAILABLE]", "[INUSE]", "[LIMIT]"]
                 .iter()
                 .any(|code| text.to_uppercase().contains(code))
             {

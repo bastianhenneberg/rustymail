@@ -289,9 +289,9 @@ private fun Postfach(
 
                 override fun quittungGezeigt() = postfach.umzug.quittungGezeigt()
 
-                override fun retryMove(refused: RefusedMoves) = postfach.umzug.retryMove(refused)
+                override fun retryMove(refused: RefusedMoves) = postfach.refusals.retry(refused)
 
-                override fun refusedShown() = postfach.umzug.refusedShown()
+                override fun refusedShown() = postfach.refusals.shown()
 
                 override fun setSeen(
                     threadIds: List<String>,

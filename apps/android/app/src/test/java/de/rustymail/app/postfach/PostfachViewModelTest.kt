@@ -363,7 +363,7 @@ class PostfachViewModelTest {
             testScheduler.advanceUntilIdle()
             val notice = requireNotNull(postfach.zustand.value.refused)
             assertEquals("1 Nachricht konnte nicht gelöscht werden", notice.text)
-            postfach.umzug.retryMove(notice.refused)
+            postfach.refusals.retry(notice.refused)
             testScheduler.advanceUntilIdle()
             assertEquals(listOf(refused), retried)
             assertNull(postfach.zustand.value.refused)

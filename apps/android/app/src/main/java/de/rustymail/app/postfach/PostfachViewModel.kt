@@ -106,6 +106,13 @@ class PostfachViewModel(
             zaehlen()
         }
 
+    /** Moves and deletes the server refuses. */
+    val refusals =
+        Refusals(zustandFluss, quelle, viewModelScope, texts) {
+            lokalLesen()
+            zaehlen()
+        }
+
     /** Seen/unread and flagged. */
     val flags =
         ListFlags(zustandFluss, quelle, viewModelScope, texts) {
@@ -138,7 +145,12 @@ class PostfachViewModel(
         }
 
     init {
-        viewModelScope.launch { ereignisse.collect(::verarbeiten) }
+        viewModelScope.launch {
+            ereignisse.collect {
+                refusals.take(it)
+                verarbeiten(it)
+            }
+        }
         viewModelScope.launch { quittungen.collect { q -> zustandFluss.update { it.copy(quittung = q) } } }
         viewModelScope.launch {
             versuchen {
@@ -343,12 +355,8 @@ class PostfachViewModel(
                 zustandFluss.update { it.copy(meldung = ereignis.text) }
             }
 
-            is Event.MoveRefused -> {
-                zustandFluss.update { it.copy(refused = ereignis) }
-            }
-
-            is Event.SyncRunning, is Event.NewMail -> {
-                // Zu sehen ist erst das Ergebnis: AbgleichFertig liest neu.
+            is Event.SyncRunning, is Event.NewMail, is Event.MoveRefused -> {
+                // MoveRefused: [refusals]. Zu sehen ist erst das Ergebnis: AbgleichFertig liest neu.
                 // Neue Post ist für die Benachrichtigung (Postmelder).
             }
         }
