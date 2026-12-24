@@ -3,9 +3,14 @@ package de.rustymail.app.kern
 import de.rustymail.core.Event
 import de.rustymail.core.EventListener
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.filterNot
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.receiveAsFlow
 
 /**
  * Was der Kern von sich aus meldet. [hoere] läuft auf einem Thread des Kerns,
@@ -18,8 +23,18 @@ class Ereignisse : EventListener {
 
     val alle: SharedFlow<Event> = fluss.asSharedFlow()
 
+    private val failures = Channel<Event>(PUFFER, BufferOverflow.DROP_OLDEST)
+
+    /**
+     * For the mailbox screen, which shows failures: they wait until it is
+     * there. A delete the server refuses often fails while the app is in the
+     * background, and the mail must not come back without a word (#2005).
+     */
+    val forMailbox: Flow<Event> = merge(alle.filterNot { it is Event.Failure }, failures.receiveAsFlow())
+
     override fun onEvent(event: Event) {
         fluss.tryEmit(event)
+        if (event is Event.Failure) failures.trySend(event)
     }
 
     private companion object {

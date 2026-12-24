@@ -1458,6 +1458,22 @@ impl AccountBackend for ImapBackend {
         })
     }
 
+    async fn move_located(&self, from: &str, location: &Location, to: &str) -> Result<bool> {
+        with_session!(self, RetryPolicy::NoRetry, |session| {
+            let mailbox = session.select(from).await.map_err(convert_error)?;
+            if let (Some(known), Some(now)) = (location.uidvalidity, mailbox.uid_validity)
+                && known != now
+            {
+                return Ok(false);
+            }
+            session
+                .uid_mv(&location.id, to)
+                .await
+                .map_err(convert_error)?;
+            Ok(true)
+        })
+    }
+
     async fn append(&self, path: &str, raw: &[u8], received_at: i64, flags: &[Flag]) -> Result<()> {
         with_session!(self, RetryPolicy::NoRetry, |session| {
             let flag_list = (!flags.is_empty()).then(|| {

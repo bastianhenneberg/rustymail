@@ -198,7 +198,7 @@ private fun Postfach(
         viewModel {
             PostfachViewModel(
                 graph.kern,
-                graph.ereignisse.alle,
+                graph.ereignisse.forMailbox,
                 graph.wache::ordnerZeigen,
                 graph.quittungen.alle,
                 spamFolder = { folderForRole(it, FolderRole.SPAM) },

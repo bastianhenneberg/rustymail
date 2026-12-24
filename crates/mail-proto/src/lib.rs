@@ -587,6 +587,16 @@ pub trait AccountBackend: Send + Sync {
 
     async fn move_message(&self, from: &str, id: &str, destination: &str) -> Result<()>;
 
+    /// Like `move_message`, but only while the id still means the same message.
+    /// `false`: the folder has a different UIDVALIDITY by now, and nothing was
+    /// moved. A move can wait for the network for days, and a foreign message
+    /// must not end up in the trash. JMAP ids do not change; the default is
+    /// enough there.
+    async fn move_located(&self, from: &str, location: &Location, to: &str) -> Result<bool> {
+        self.move_message(from, &location.id, to).await?;
+        Ok(true)
+    }
+
     /// Put a message into a folder (IMAP APPEND).
     ///
     /// `received_at` MUST be passed: without an internaldate the server sets

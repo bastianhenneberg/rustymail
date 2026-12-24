@@ -438,6 +438,23 @@ pub fn attachments_too_big_in(language: Language, size: impl std::fmt::Display, 
     }
 }
 
+/// 1 Nachricht konnte nicht gelöscht werden und bleibt in „{folder}“. {reason} / {count} Nachrichten konnten nicht gelöscht werden und bleiben in „{folder}“. {reason}
+///
+/// {reason} is a whole sentence, usually error_unexpected with the server's answer.
+pub fn delete_refused(count: u64, folder: impl std::fmt::Display, reason: impl std::fmt::Display) -> String {
+    delete_refused_in(crate::language(), count, folder, reason)
+}
+
+/// [`delete_refused`] in a given language.
+pub fn delete_refused_in(language: Language, count: u64, folder: impl std::fmt::Display, reason: impl std::fmt::Display) -> String {
+    match (language, count == 1) {
+        (Language::German, true) => format!("1 Nachricht konnte nicht gelöscht werden und bleibt in „{folder}“. {reason}", folder = folder, reason = reason),
+        (Language::German, false) => format!("{count} Nachrichten konnten nicht gelöscht werden und bleiben in „{folder}“. {reason}", count = count, folder = folder, reason = reason),
+        (Language::English, true) => format!("1 message could not be deleted and stays in “{folder}”. {reason}", folder = folder, reason = reason),
+        (Language::English, false) => format!("{count} messages could not be deleted and stay in “{folder}”. {reason}", count = count, folder = folder, reason = reason),
+    }
+}
+
 /// Anmeldung abgelehnt: {reason}
 pub fn error_login_rejected(reason: impl std::fmt::Display) -> String {
     error_login_rejected_in(crate::language(), reason)
@@ -885,6 +902,21 @@ pub fn move_between_accounts_in(language: Language) -> &'static str {
     match language {
         Language::German => "Zwischen zwei Konten lässt sich nichts verschieben.",
         Language::English => "Nothing can be moved between two accounts.",
+    }
+}
+
+/// 1 Nachricht konnte nicht nach „{target}“ verschoben werden und bleibt in „{folder}“. {reason} / {count} Nachrichten konnten nicht nach „{target}“ verschoben werden und bleiben in „{folder}“. {reason}
+pub fn move_refused(count: u64, target: impl std::fmt::Display, folder: impl std::fmt::Display, reason: impl std::fmt::Display) -> String {
+    move_refused_in(crate::language(), count, target, folder, reason)
+}
+
+/// [`move_refused`] in a given language.
+pub fn move_refused_in(language: Language, count: u64, target: impl std::fmt::Display, folder: impl std::fmt::Display, reason: impl std::fmt::Display) -> String {
+    match (language, count == 1) {
+        (Language::German, true) => format!("1 Nachricht konnte nicht nach „{target}“ verschoben werden und bleibt in „{folder}“. {reason}", target = target, folder = folder, reason = reason),
+        (Language::German, false) => format!("{count} Nachrichten konnten nicht nach „{target}“ verschoben werden und bleiben in „{folder}“. {reason}", count = count, target = target, folder = folder, reason = reason),
+        (Language::English, true) => format!("1 message could not be moved to “{target}” and stays in “{folder}”. {reason}", target = target, folder = folder, reason = reason),
+        (Language::English, false) => format!("{count} messages could not be moved to “{target}” and stay in “{folder}”. {reason}", count = count, target = target, folder = folder, reason = reason),
     }
 }
 
@@ -1749,6 +1781,19 @@ pub fn what_message_id_in(language: Language, message: impl std::fmt::Display) -
     match language {
         Language::German => format!("Nachrichtenkennung „{message}“", message = message),
         Language::English => format!("Message id “{message}”", message = message),
+    }
+}
+
+/// Nachricht in einem Ordner, der auf dem Server neu aufgebaut wurde
+pub fn what_message_in_rebuilt_folder() -> &'static str {
+    what_message_in_rebuilt_folder_in(crate::language())
+}
+
+/// [`what_message_in_rebuilt_folder`] in a given language.
+pub fn what_message_in_rebuilt_folder_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Nachricht in einem Ordner, der auf dem Server neu aufgebaut wurde",
+        Language::English => "Message in a folder that was rebuilt on the server",
     }
 }
 

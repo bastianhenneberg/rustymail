@@ -85,6 +85,16 @@ impl Store {
         Ok(())
     }
 
+    /// The server could not be asked: the reason is kept, but it is no failed
+    /// attempt. Otherwise a day without network would use them up.
+    pub fn job_waits(&self, id: i64, reason: &str) -> Result<()> {
+        self.connection().execute(
+            "UPDATE queue SET last_error = ?2 WHERE id = ?1",
+            params![id, reason],
+        )?;
+        Ok(())
+    }
+
     /// Jobs that have reached the cap and are stuck.
     pub fn stuck_jobs(&self, account_id: &str) -> Result<Vec<Job>> {
         let mut query = self.connection().prepare(

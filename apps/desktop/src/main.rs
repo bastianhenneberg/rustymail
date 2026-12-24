@@ -2070,6 +2070,10 @@ impl Mailbox {
             } = event
             {
                 self.new_mail(account_id, folder_id, messages, window, cx);
+            } else if let Event::Failure { text } = event {
+                // E.g. a delete the server refuses: the mail is back (#2005).
+                self.hint = Some(text);
+                cx.notify();
             } else if let Event::SyncFinished {
                 account_id,
                 folder_id,

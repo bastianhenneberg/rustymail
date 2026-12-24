@@ -870,6 +870,17 @@ impl Store {
         Ok(deleted)
     }
 
+    /// Lets the next sync read the folder completely. The messages stay.
+    pub fn forget_sync_state(&self, folder_id: &str) -> Result<()> {
+        self.connection().execute(
+            "UPDATE folders SET highestmodseq = NULL, uidnext = NULL, server_count = NULL,
+                    state = NULL, complete = NULL
+             WHERE id = ?1",
+            [folder_id],
+        )?;
+        Ok(())
+    }
+
     /// The saved sync state of a folder; `None` if the folder does not exist
     /// locally yet.
     pub fn folder_sync_state(&self, folder_id: &str) -> Result<Option<FolderSyncState>> {
@@ -1062,7 +1073,20 @@ impl Store {
     pub fn forget_message(&self, local_id: &str) -> Result<()> {
         self.connection()
             .execute("DELETE FROM messages WHERE id = ?1", [local_id])?;
+        self.forgotten.borrow_mut().push(local_id.to_owned());
         Ok(())
+    }
+
+    /// How many messages have been forgotten since the store was opened: a
+    /// mark for [`Store::forgotten_since`].
+    pub fn forgotten_count(&self) -> usize {
+        self.forgotten.borrow().len()
+    }
+
+    /// The local ids forgotten since the mark, so that an answer the server
+    /// gave before does not bring them back.
+    pub fn forgotten_since(&self, mark: usize) -> Vec<String> {
+        self.forgotten.borrow().get(mark..).unwrap_or(&[]).to_vec()
     }
 
     /// Sets or clears one word in `flags`; the others stay as they are.

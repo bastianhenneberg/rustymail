@@ -209,6 +209,8 @@ fn tidy_backup(path: &Path, now: SystemTime) {
 
 pub struct Store {
     connection: Connection,
+    /// Local ids `forget_message` took out since the store was opened.
+    forgotten: std::cell::RefCell<Vec<String>>,
 }
 
 impl Store {
@@ -239,7 +241,10 @@ impl Store {
         // line every ON DELETE CASCADE above is decoration.
         connection.pragma_update(None, "foreign_keys", true)?;
 
-        let mut store = Self { connection };
+        let mut store = Self {
+            connection,
+            forgotten: Default::default(),
+        };
         let backup_written = store.migrate(path, migrations)?;
         if let Some(path) = path
             && !backup_written

@@ -1127,6 +1127,16 @@ impl AccountBackend for JmapBackend {
             )
             .await?;
 
+        // Deleted for good in the meantime, by another device: then there is
+        // nothing left to move. IMAP answers OK to that as well.
+        if response
+            .pointer(&format!("/notUpdated/{}/type", json_pointer(id)))
+            .and_then(Value::as_str)
+            == Some("notFound")
+        {
+            return Ok(());
+        }
+
         check_not_updated(&response, id)
     }
 

@@ -19,6 +19,7 @@ use std::collections::HashSet;
 
 use crate::core::{Core, FIRST_WINDOW, now_ms, parse, store_error};
 use crate::error::{CoreError, Result};
+use crate::job_queue::OnTheWay;
 use crate::sync;
 
 /// What a backfill brought.
@@ -109,9 +110,8 @@ impl Core {
             return Ok(None);
         }
         // Already moved away here, still at the server: otherwise they would come back.
-        let pending = self.pending_moves(&account_id, folder_id)?;
-        let all_done = pending.is_empty();
-        known.extend(pending);
+        let on_the_way = OnTheWay::new(&*self.store()?, &account_id, folder_id)?;
+        known.extend(on_the_way.ids(&*self.store()?));
 
         let backend = self.backend(&account_id)?;
         loop {
@@ -127,13 +127,16 @@ impl Core {
                     reason: mail_texts::reason_backfill_no_headers(path),
                 });
             }
-            let (again, new_ones): (Vec<_>, Vec<_>) = batch
+            let (again, mut new_ones): (Vec<_>, Vec<_>) = batch
                 .headers
                 .into_iter()
                 .partition(|header| known.contains(&header.id));
-            let count = new_ones.len() as u32;
 
             let mut store = self.store()?;
+            // Also those that left while the server was answering.
+            on_the_way.hold_back(&store, &mut new_ones);
+            let all_done = on_the_way.ids(&store).is_empty();
+            let count = new_ones.len() as u32;
             // First: through these the new ones find their replies.
             sync::save_references(&mut store, folder_id, &again).map_err(store_error)?;
             sync::file_older(&mut store, &account_id, folder_id, new_ones, now_ms())
@@ -151,25 +154,6 @@ impl Core {
                 without_references.remove(&header.id);
             }
         }
-    }
-
-    /// Ids from this folder whose move is still waiting in the queue.
-    fn pending_moves(&self, account_id: &str, folder_id: &str) -> Result<Vec<String>> {
-        let jobs = self
-            .store()?
-            .jobs(account_id, u32::MAX)
-            .map_err(store_error)?;
-        Ok(jobs
-            .iter()
-            .filter_map(|action| serde_json::from_str(&action.payload_json).ok())
-            .filter_map(|operation| match operation {
-                mail_sync::PendingOperation::Move { local_id, .. } => local_id
-                    .strip_prefix(folder_id)
-                    .and_then(|rest| rest.strip_prefix('/'))
-                    .map(str::to_owned),
-                _ => None,
-            })
-            .collect())
     }
 }
 
