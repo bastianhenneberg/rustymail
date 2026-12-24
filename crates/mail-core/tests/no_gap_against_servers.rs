@@ -89,18 +89,27 @@ async fn missing(core: &Core, inbox: &str) -> Vec<u32> {
 #[ignore = "needs a mail server"]
 async fn mails_arriving_while_watching_leave_no_gap() {
     let server = server();
-    for left in server
+    let left = server
         .headers("INBOX", None, 5000)
         .await
-        .expect("left over")
-        .headers
-    {
+        .expect("left over");
+    for mail in left.headers {
         let location = mail_proto::Location {
-            id: left.id,
-            uidvalidity: None,
+            id: mail.id,
+            uidvalidity: left.uidvalidity,
         };
-        let _ = server.delete_permanently("INBOX", &location).await;
+        // Stalwart limits the requests, as in `append`.
+        while !matches!(
+            server.delete_permanently("INBOX", &location).await,
+            Ok(true)
+        ) {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
     }
+    // Mails are told apart by their number: one of an earlier run would hide
+    // a gap.
+    let left = server.headers("INBOX", None, 1).await.expect("empty");
+    assert!(left.headers.is_empty(), "the inbox is not empty");
     // The change path needs at least one known mail.
     append(&server, 0).await;
 
