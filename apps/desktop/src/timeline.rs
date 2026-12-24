@@ -23,7 +23,7 @@ pub(crate) const LINE_X: f32 = 32.0 + crate::AVATAR / 2.0;
 /// How wide it is.
 const LINE_WIDTH: f32 = 2.0;
 /// Height of the day row; the line has its dot in the middle of it.
-const DAY_ROW: f32 = 32.0;
+const DAY_ROW: f32 = 24.0;
 
 /// Which way a conversation runs from top to bottom (#11775). A choice per
 /// device, like the colour mode: a small file next to the database, no

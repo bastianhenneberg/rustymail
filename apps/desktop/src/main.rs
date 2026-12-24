@@ -97,7 +97,7 @@ use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::select::SelectEvent;
 use gpui_kit::component::{
-    ActiveTheme, Disableable, Icon, Sizable, Theme, ThemeMode, h_flex, v_flex,
+    ActiveTheme, Disableable, Icon, Selectable, Sizable, Theme, ThemeMode, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -142,9 +142,9 @@ actions!(rustymail, [OpenSearch, Undo]);
 const AVATAR: f32 = 36.0;
 /// Middle of the circle of a collapsed message (top spacing + half the
 /// circle): this is where the timeline's line meets the circle.
-const CARD_CLOSED_MIDDLE: f32 = 12.0 + AVATAR / 2.0;
+const CARD_CLOSED_MIDDLE: f32 = 8.0 + AVATAR / 2.0;
 /// The same for an open message.
-const CARD_OPEN_MIDDLE: f32 = 16.0 + AVATAR / 2.0;
+const CARD_OPEN_MIDDLE: f32 = 8.0 + AVATAR / 2.0;
 
 // Icons that gpui-kit does not bring on its own. Selected, not the whole
 // catalogue: every icon ends up in the binary.
@@ -4887,7 +4887,7 @@ impl Mailbox {
         let mut content: Vec<AnyElement> = vec![
             div()
                 .px_8()
-                .pb_4()
+                .pb_2()
                 .text_xl()
                 .font_weight(FontWeight::SEMIBOLD)
                 .whitespace_normal()
@@ -4933,8 +4933,8 @@ impl Mailbox {
             let bottom = index < latest;
             let element = match item {
                 timeline::Item::Day(on) => timeline::rail(
-                    timeline::day_row(*on, cx).mt_2(),
-                    timeline::DAY_ROW_MIDDLE + 8.0,
+                    timeline::day_row(*on, cx),
+                    timeline::DAY_ROW_MIDDLE,
                     top,
                     bottom,
                     line,
@@ -4996,7 +4996,7 @@ impl Mailbox {
                     .flex_1()
                     .overflow_y_scroll()
                     .track_scroll(&self.timeline_scroll)
-                    .pt_6()
+                    .pt_3()
                     .when(!ends_in_original, |column| column.pb_10())
                     // A press outside every original view may start a
                     // selection in the plain one: the selection in the
@@ -5056,7 +5056,7 @@ impl Mailbox {
         };
         let row = h_flex()
             .id("buendel")
-            .h(px(40.0))
+            .h(px(32.0))
             .items_center()
             .text_xs()
             .text_color(theme.muted_foreground)
@@ -5120,7 +5120,7 @@ impl Mailbox {
             .relative()
             .when(message.unread, |card| card.child(dot))
             .gap_3()
-            .py_3()
+            .py_2()
             .px_8()
             .items_center()
             .when(message.from_me, |card| card.bg(own_reason(cx)))
@@ -5189,17 +5189,19 @@ impl Mailbox {
 
         // Text mails stay text, HTML mails are drawn. Which form it is, the
         // core has decided. The toggle sits in the header with date and
-        // buttons, not above the mail.
+        // buttons, not above the mail: a symbol like its neighbors, the words
+        // are in the tooltip (#11906).
         let is_html = matches!(message.body, mail_core::Body::Html { .. });
         let in_original = is_html && self.original_view;
-        let view_button = Button::new(("ansicht", position))
-            .ghost()
+        let view_hint = if self.original_view {
+            mail_texts::plain_view()
+        } else {
+            mail_texts::original_view()
+        };
+        let view_button = tool(("ansicht", position), Symbol::FileText, view_hint)
             .xsmall()
-            .label(if self.original_view {
-                mail_texts::plain_view()
-            } else {
-                mail_texts::original_view()
-            })
+            // Held down while the plain view is on.
+            .selected(!self.original_view)
             .on_click(cx.listener(|this, _, _window, cx| {
                 this.original_view = !this.original_view;
                 cx.notify();
@@ -5402,9 +5404,9 @@ impl Mailbox {
         };
 
         let header_part = v_flex()
-            .child(div().px_8().pt_4().pb_3().child(header))
+            .child(div().px_8().py_2().child(header))
             .when(!preamble_empty, |card| {
-                card.child(indented().pb_3().child(preamble))
+                card.child(indented().pb_2().child(preamble))
             })
             .children(images_bar)
             // Above the mail, like the images bar: there it stands on the
@@ -5424,7 +5426,7 @@ impl Mailbox {
                     .when_some(own, |card, reason| card.bg(reason))
                     .child(header_part)
                     .child(mail)
-                    .pb_4(),
+                    .pb_2(),
                 CARD_OPEN_MIDDLE,
                 top,
                 bottom,
@@ -5447,7 +5449,7 @@ impl Mailbox {
             // below.
             .when(is_last, |card| card.flex_1())
             .child(mail)
-            .when(!is_last, |card| card.pb_4())
+            .when(!is_last, |card| card.pb_2())
     }
 
     /// Whom a message replies to — only if it is not the one directly above.
