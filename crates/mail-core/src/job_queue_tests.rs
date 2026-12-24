@@ -46,7 +46,7 @@ impl EventListener for Failures {
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
-enum Moves {
+pub(crate) enum Moves {
     #[default]
     Work,
     Refused,
@@ -59,12 +59,16 @@ enum Moves {
 /// A mailbox with spam and trash, answering like IMAP without a change log or
 /// like JMAP (`jmap`).
 #[derive(Default)]
-struct Server {
-    spam: Mutex<Vec<Headers>>,
+pub(crate) struct Server {
+    pub(crate) spam: Mutex<Vec<Headers>>,
     trash: Mutex<Vec<String>>,
     offline: Mutex<bool>,
-    moves: Mutex<Moves>,
+    pub(crate) moves: Mutex<Moves>,
     move_calls: Mutex<usize>,
+    /// Too much is new for `changes`: only so many of the newest come.
+    pub(crate) window: Mutex<Option<usize>>,
+    /// How often all ids were asked for.
+    pub(crate) id_questions: Mutex<usize>,
     uidvalidity: Mutex<u32>,
     /// Stops reading between the server's answer and its arrival here.
     hold: Mutex<Option<(Arc<Notify>, Arc<Notify>)>>,
@@ -78,7 +82,7 @@ impl Server {
         }
     }
 
-    fn state(&self) -> SyncState {
+    pub(crate) fn state(&self) -> SyncState {
         SyncState {
             uidvalidity: Some(*self.uidvalidity.lock().unwrap()),
             uidnext: Some(1000),
@@ -125,14 +129,20 @@ impl AccountBackend for Server {
     async fn headers(&self, path: &str, _: Option<&str>, _: u32) -> mail_proto::Result<Page> {
         self.reachable()?;
         let headers = match path {
-            "j" => self.spam.lock().unwrap().clone(),
+            "j" => {
+                let mut spam = self.spam.lock().unwrap().clone();
+                if let Some(window) = *self.window.lock().unwrap() {
+                    spam.drain(..spam.len() - window);
+                }
+                spam
+            }
             _ => Vec::new(),
         };
         let state = self.state();
         self.on_the_wire().await;
         Ok(Page {
             headers,
-            next_cursor: None,
+            next_cursor: self.window.lock().unwrap().map(|_| "more".into()),
             uidvalidity: state.uidvalidity,
             sync_state: Some(state),
         })
@@ -144,7 +154,7 @@ impl AccountBackend for Server {
         known: &[String],
     ) -> mail_proto::Result<Option<Changes>> {
         self.reachable()?;
-        if since.uidvalidity != self.state().uidvalidity {
+        if since.uidvalidity != self.state().uidvalidity || self.window.lock().unwrap().is_some() {
             return Ok(None);
         }
         let there: Vec<String> = {
@@ -162,6 +172,36 @@ impl AccountBackend for Server {
             sync_state: state,
             ..Changes::default()
         }))
+    }
+    async fn new_ids(
+        &self,
+        _: &str,
+        uidvalidity: Option<u32>,
+        cursor: &str,
+    ) -> mail_proto::Result<Option<mail_proto::IdList>> {
+        self.reachable()?;
+        *self.id_questions.lock().unwrap() += 1;
+        let from: u32 = cursor.parse().expect("UID");
+        let spam = self.spam.lock().unwrap();
+        let ids = spam.iter().map(|mail| mail.id.clone());
+        Ok(Some(mail_proto::IdList {
+            ids: ids
+                .filter(|id| id.parse::<u32>().unwrap() >= from)
+                .collect(),
+            uidvalidity,
+            cursor: None,
+        }))
+    }
+    async fn headers_of(
+        &self,
+        _: &str,
+        _: Option<u32>,
+        ids: &[String],
+    ) -> mail_proto::Result<Option<Vec<Headers>>> {
+        self.reachable()?;
+        let spam = self.spam.lock().unwrap();
+        let wanted = spam.iter().filter(|mail| ids.contains(&mail.id));
+        Ok(Some(wanted.cloned().collect()))
     }
     async fn raw_message(&self, _: &str, _: &str) -> mail_proto::Result<Vec<u8>> {
         Err(ProtocolError::NotImplemented("Test"))
@@ -216,18 +256,18 @@ impl AccountBackend for Server {
     }
 }
 
-const SPAM: &str = "k1/j";
+pub(crate) const SPAM: &str = "k1/j";
 
-struct Phone {
-    core: Arc<Core>,
-    server: Arc<Server>,
+pub(crate) struct Phone {
+    pub(crate) core: Arc<Core>,
+    pub(crate) server: Arc<Server>,
     failures: Arc<Failures>,
     _dir: tempfile::TempDir,
 }
 
 impl Phone {
     /// Mails 1 to `count` in spam, synced once.
-    async fn new(count: u32) -> Self {
+    pub(crate) async fn new(count: u32) -> Self {
         let dir = tempfile::tempdir().expect("directory");
         let failures = Arc::new(Failures::default());
         let core = Core::new(
@@ -269,11 +309,11 @@ impl Phone {
         phone
     }
 
-    async fn sync(&self) {
+    pub(crate) async fn sync(&self) {
         self.core.sync(SPAM.into()).await.expect("sync");
     }
 
-    fn shown(&self) -> Vec<u32> {
+    pub(crate) fn shown(&self) -> Vec<u32> {
         let store = self.core.store().expect("store");
         let mut ids: Vec<u32> = store
             .server_ids(SPAM)
@@ -298,7 +338,7 @@ impl Phone {
             .collect()
     }
 
-    async fn delete(&self, numbers: &[u32]) {
+    pub(crate) async fn delete(&self, numbers: &[u32]) {
         self.core
             .put_threads_away(SPAM.into(), self.threads(numbers), FolderRole::Trash)
             .await
@@ -314,7 +354,7 @@ impl Phone {
             .expect("queued");
     }
 
-    fn sql(&self, sql: &str) {
+    pub(crate) fn sql(&self, sql: &str) {
         let store = self.core.store().expect("store");
         store.connection().execute_batch(sql).expect("sql");
     }

@@ -396,4 +396,4 @@ impl OnTheWay {
 
 #[cfg(test)]
 #[path = "job_queue_tests.rs"]
-mod tests;
+pub(crate) mod tests;

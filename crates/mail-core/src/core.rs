@@ -79,6 +79,8 @@ pub struct Core {
     /// When the server was last checked per account for mail snoozed
     /// elsewhere (`wake_snoozed`).
     pub(crate) snooze_check: Mutex<HashMap<String, i64>>,
+    /// When a folder was last checked for gaps (`close_gaps`).
+    pub(crate) gap_check: Mutex<HashMap<String, crate::gaps::GapCheck>>,
     /// When a sync turns into `NewMail` (see `new_mail`).
     pub(crate) new_mail_ledger: crate::new_mail::NewMailLedger,
     /// What the mailbox assistant is currently doing or has ready per
@@ -117,6 +119,7 @@ impl Core {
             self_ref: self_ref.clone(),
             sync_locks: Mutex::new(HashMap::new()),
             snooze_check: Mutex::new(HashMap::new()),
+            gap_check: Mutex::new(HashMap::new()),
             new_mail_ledger: Default::default(),
             assistant_ledger: crate::assistant::AssistantLedger::new(&dir),
         });
@@ -1295,7 +1298,12 @@ impl Core {
             _ => None,
         };
 
-        let synced = match changes {
+        // What the server has announced but not handed out.
+        let hole = changes.as_ref().and_then(|changes| {
+            crate::gaps::first_hole(asked_from.as_ref()?.uidnext?, changes)
+        });
+        let mut skipped = None;
+        let mut synced = match changes {
             Some(mut changes) => {
                 // After the changes: what arrives in between is then missing
                 // here but in the number, and that is right.
@@ -1321,6 +1329,11 @@ impl Core {
                 let (synced, rebuilt) = self
                     .full_sync(&*backend, &account_id, &folder_id, &path, &on_the_way)
                     .await?;
+                // The newest window only. Between it and what was here before
+                // there may be more new mail than fits into it.
+                if !rebuilt && !known.is_empty() {
+                    skipped = asked_from.as_ref().and_then(|state| state.uidnext);
+                }
                 if rebuilt {
                     self.give_up_moves_from(&*backend, &account_id, &folder_id)
                         .await?;
@@ -1329,6 +1342,22 @@ impl Core {
             }
         };
         tracing::debug!(%folder_id, ?synced, "synced");
+        if let Some(block) = skipped {
+            self.look_again(&folder_id, block)?;
+        }
+        let gaps_closed = match self.close_gaps(&*backend, &folder_id).await {
+            Ok(closed) => {
+                synced.new_unread.extend(closed.new_unread);
+                closed.count
+            }
+            Err(error) => {
+                tracing::warn!(%folder_id, %error, "not checked for gaps");
+                0
+            }
+        };
+        if let Some(hole) = hole {
+            self.look_again(&folder_id, hole)?;
+        }
         // What is new now has its paper clip before the list shows it.
         let detected = self
             .detect_attachments(&*backend, &folder_id, &path, 1)
@@ -1346,6 +1375,7 @@ impl Core {
             || unread_now.get(&folder_id).copied() != unread_before
             || synced.flags > 0
             || synced.removed > 0
+            || gaps_closed > 0
             || vanished > 0
             || detected.with_attachment > 0;
 

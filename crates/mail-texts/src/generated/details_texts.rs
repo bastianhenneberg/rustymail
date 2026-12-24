@@ -412,6 +412,19 @@ pub fn proto_folder_not_created_in(language: Language, name: impl std::fmt::Disp
     }
 }
 
+/// Der Server gibt die Ordnerliste nicht heraus
+pub fn proto_folders_withheld() -> &'static str {
+    proto_folders_withheld_in(crate::language())
+}
+
+/// [`proto_folders_withheld`] in a given language.
+pub fn proto_folders_withheld_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Der Server gibt die Ordnerliste nicht heraus",
+        Language::English => "The server does not hand out the folder list",
+    }
+}
+
 /// Begrüssung vor STARTTLS: {greeting}
 pub fn proto_greeting_before_starttls(greeting: impl std::fmt::Display) -> String {
     proto_greeting_before_starttls_in(crate::language(), greeting)

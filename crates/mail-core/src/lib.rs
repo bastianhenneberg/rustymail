@@ -33,6 +33,7 @@ pub mod drag;
 pub mod error;
 pub mod event;
 pub mod info;
+mod gaps;
 mod job_queue;
 pub mod keyring;
 mod language;
