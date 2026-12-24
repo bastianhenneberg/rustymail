@@ -310,16 +310,65 @@ Der Kern lässt bewusst offen, was plattformeigen ist:
 | Datenverzeichnis | von der Plattform zugewiesen — der Kern sucht sich keines aus | dito |
 | Datumsformat | `DateFormatter`, lokalisiert | `DateTimeFormatter` |
 | Mailtext | `WKWebView` hinter der `Abschottung`, schlicht SwiftUI über `Block` | WebView hinter der `Wand`, schlicht Compose über `Block` |
-| Benachrichtigungen | APNs — **braucht einen serverseitigen Watcher**, siehe #9866 | FCM |
+| Benachrichtigungen | APNs — **braucht einen serverseitigen Watcher**, offen (#9866) | Push über UnifiedPush bei JMAP (siehe unten); bei IMAP nur, solange der Prozess lebt |
 
 Der letzte Punkt ist kein Detail: iOS erlaubt keine dauerhafte
 IMAP-Verbindung im Hintergrund. Ohne einen Dienst, der IDLE hält und per APNs
 weckt, gibt es keine Benachrichtigungen — nur Nachsehen beim Öffnen.
 
-Android ist kaum weiter: Seit #11431 meldet die App neue Post, solange ihr
+Android: Seit #11431 meldet die App neue Post, solange ihr
 Prozess im Hintergrund noch läuft (`Postmelder`, `Wache`). Ab Android 15 sperrt
 das System einer App im Hintergrund aber nach wenigen Sekunden das Netz und
 friert sie nach etwa einer Minute ein (gemessen 15.12.2026 auf API 36:
 `dumpsys netpolicy` zeigt `blocked=APP_BACKGROUND`, danach `freezing` im
-Logcat). Was danach ankommt, sieht man erst beim Öffnen. FCM oder ein
-Vordergrunddienst bleiben ein eigener Auftrag.
+Logcat). Was danach ankommt, weckt die App bei JMAP-Konten per Push. Bei IMAP
+sieht man es erst beim Öffnen.
+
+### Push auf Android (#9866)
+
+Neue Post meldet sich auch bei geschlossener App, ohne Google-Konto und ohne
+eigenen Dienst:
+
+```
+Mailserver ──(Web Push, verschlüsselt)──▶ Push-Server, z. B. ntfy
+                                              │
+Handy: Verteiler-App (ntfy) ◀─────────────────┘
+          └─▶ PushReceiver ─▶ PushJobs ─▶ Core::push_received ─▶ Abgleich ─▶ Meldung
+```
+
+- **Kern** (`crates/mail-core/src/push.rs`): meldet das Handy per JMAP
+  `PushSubscription` an (RFC 8620 §7.2, nur `EmailDelivery`), bestätigt,
+  verlängert, meldet ab und gleicht nach einem Klingeln den Eingang ab.
+- **App** (`apps/android/…/push/`): `Pushes.refresh()` stellt den Sollzustand
+  her und läuft beim Öffnen, bei jeder Änderung und einmal am Tag. Netzarbeit
+  liegt in `PushJobs` (JobScheduler), weil Android 15 einer App im Hintergrund
+  das Netz sperrt, einem laufenden Auftrag aber nicht.
+- **Verschlüsselung** macht der UnifiedPush-Connector (Tink). Der Push-Server
+  sieht, wann etwas ankommt, aber weder Absender noch Inhalt. Auch der
+  entschlüsselte Inhalt sagt nur „es gibt Neues“.
+- **Abgemeldet** wird beim Ausschalten, vor dem Entfernen des Kontos und wenn
+  der Verteiler verschwindet. Wird die App deinstalliert, läuft die Anmeldung
+  beim Server aus (Stalwart: 7 Tage).
+
+Grenzen (gemessen mit Stalwart 1.2.4 und 0.16.13, 24.12.2026):
+
+- Der Push-Server braucht `https` und eine öffentliche Adresse. Stalwart lehnt
+  private Adressen und das Tailnet (100.64.0.0/10) ab.
+- Stalwart schickt je Konto höchstens eine Bestätigung pro Minute und
+  verschluckt die nächste manchmal. Bleibt sie aus, meldet sich die App nach
+  2, 4, 8 … Minuten neu an, auch geschlossen.
+- Stalwart vor 0.16.14 will die Schlüssel mit `=` am Ende und schickt den
+  Inhalt als base64. Beides ist berücksichtigt; auf dem Gerät geprüft ist 1.2.4.
+- Der Verteiler muss im Hintergrund laufen dürfen. ntfy ohne Ausnahme von der
+  Akku-Optimierung bekommt nach einem Neustart keine Verbindung (API 36:
+  `Background started FGS: Disallowed`); ntfy fragt danach, wenn man es
+  öffnet. Kommt zweimal keine Bestätigung an, sagen die Einstellungen das.
+- „Beenden erzwingen“ in den Android-Einstellungen hält auch Push auf, bis
+  die App wieder geöffnet wird.
+
+**Nachstellen im Emulator:** Stalwart und ntfy brauchen TLS und müssen
+einander über eine Adresse erreichen, die Stalwart nicht für privat hält. Die
+Test-CA gehört nur in den Conscrypt-Speicher des Emulators
+(`/apex/com.android.conscrypt/cacerts`): Liegt sie auch in
+`/system/etc/security/cacerts`, gilt sie als öffentlich, und die Prüfung
+scheitert ohne Sperrdaten mit `Revoked`.

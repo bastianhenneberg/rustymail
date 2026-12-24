@@ -9,7 +9,9 @@
 //!   not ring.
 //! - **Not on the first sync of a folder since start.** Then everything that
 //!   came since the last run is "new", or for a fresh account the whole
-//!   contents. That is old stock, not an arrival.
+//!   contents. That is old stock, not an arrival. The exception is a sync
+//!   that a push asked for (`push`): there the server has just said that
+//!   something was delivered.
 //! - **Not after a new UIDVALIDITY.** The folder is then read again
 //!   completely (see `Core::full_sync`).
 //! - **Not what this program itself put into the inbox** — an undo after
@@ -87,6 +89,12 @@ impl NewMailLedger {
             .lock()
             .map(|mut synced| synced.insert(folder_id.to_owned()))
             .unwrap_or(true)
+    }
+
+    /// The next sync of this folder may ring, even if it is the first since
+    /// start (see `push`).
+    pub(crate) fn expect_new_mail(&self, folder_id: &str) {
+        self.first_sync(folder_id);
     }
 
     pub(crate) fn self_filed(&self, message_ids: &[String]) {
@@ -543,6 +551,83 @@ mod tests {
         probe.mailbox.deliver("INBOX", "1", "Angekommen", vec![]);
         assert!(probe.sync("Archiv").await.is_empty());
         assert_eq!(probe.sync("INBOX").await, [["Angekommen"]]);
+    }
+
+    const RING: &[u8] = br#"{"@type":"StateChange","changed":{"c":{"EmailDelivery":"s1"}}}"#;
+
+    impl Setup {
+        /// Like after a new start of the process: the contents are there,
+        /// the memory of the last run is gone.
+        fn restart(&self) {
+            self.core.new_mail_ledger.synced.lock().unwrap().clear();
+        }
+
+        async fn ring(&self) -> Vec<Vec<String>> {
+            self.core
+                .push_received(self.account.clone(), RING.to_vec())
+                .await
+                .expect("push");
+            self.listener.new_mail()
+        }
+    }
+
+    /// The push starts the app: its first sync has to ring, or no closed
+    /// app ever reports anything. Counter-check: an ordinary first sync
+    /// stays quiet.
+    #[tokio::test]
+    async fn a_push_rings_on_the_first_sync_of_a_run() {
+        let probe = Setup::new(true).await;
+        probe.mailbox.deliver("INBOX", "1", "Alt", vec![]);
+        probe.sync("INBOX").await;
+
+        probe.restart();
+        probe.mailbox.deliver("INBOX", "2", "Angebot", vec![]);
+        assert_eq!(probe.ring().await, [["Angebot"]]);
+        assert!(probe.ring().await.is_empty(), "once, not on every push");
+
+        probe.restart();
+        probe.mailbox.deliver("INBOX", "3", "Still", vec![]);
+        assert!(probe.sync("INBOX").await.is_empty(), "without a push");
+    }
+
+    /// A push for an inbox that was never read: its contents are old stock.
+    #[tokio::test]
+    async fn a_push_before_the_first_sync_stays_quiet() {
+        let probe = Setup::new(true).await;
+        for number in 1..=5 {
+            let id = number.to_string();
+            probe
+                .mailbox
+                .deliver("INBOX", &id, &format!("Bestand {id}"), vec![]);
+        }
+        assert!(probe.ring().await.is_empty());
+
+        probe.mailbox.deliver("INBOX", "6", "Neu", vec![]);
+        assert_eq!(probe.ring().await, [["Neu"]]);
+    }
+
+    /// What is no ring syncs nothing, and a server without push (this
+    /// mailbox) is no error.
+    #[tokio::test]
+    async fn other_push_messages_do_not_sync() {
+        let probe = Setup::new(true).await;
+        probe.sync("INBOX").await;
+        probe.mailbox.deliver("INBOX", "1", "Neu", vec![]);
+        for content in [
+            &b"hello"[..],
+            br#"{"@type":"PushVerification","pushSubscriptionId":"c","verificationCode":"x"}"#,
+        ] {
+            let outcome = probe
+                .core
+                .push_received(probe.account.clone(), content.to_vec())
+                .await
+                .expect("ignored");
+            assert_eq!(outcome, crate::PushOutcome::Ignored);
+        }
+        assert!(probe.listener.new_mail().is_empty());
+        let account = probe.account.clone();
+        assert_eq!(probe.core.push_server(account.clone()).await.unwrap(), None);
+        assert!(!probe.core.push_renew(account, "d".into()).await.unwrap());
     }
 
     /// The server rebuilds the inbox: everything unknown, nothing new.

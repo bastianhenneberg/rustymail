@@ -266,6 +266,13 @@
     <string name="port_not_a_number">Der Port für den %1$s ist keine Zahl zwischen 1 und 65535.</string>
     <string name="proofread">Rechtschreibung</string>
     <string name="proofreading">%1$s prüft die Rechtschreibung …</string>
+    <string name="push_choose_distributor">Mehrere Apps können Push weiterleiten. Wähle eine aus.</string>
+    <string name="push_distributor_refused">%1$s hat keine Push-Adresse vergeben. Öffne %1$s einmal und schalte den Schalter hier aus und wieder ein.</string>
+    <string name="push_needs_distributor">Dafür braucht das Handy eine App, die Push weiterleitet, zum Beispiel ntfy. Ein Google-Konto ist nicht nötig.</string>
+    <string name="push_not_for_imap">Bei IMAP-Konten meldet sich neue Post nur, solange Android die App im Hintergrund laufen lässt.</string>
+    <string name="push_nothing_arrives">Über %1$s kommt nichts an. Öffne %1$s einmal und erlaube dort den Betrieb im Hintergrund ohne Akku-Optimierung.</string>
+    <string name="push_through">Über %1$s. Dort ist zu sehen, wann neue Post kommt, aber nicht, von wem und was darin steht.</string>
+    <string name="push_while_closed">Auch bei geschlossener App</string>
     <string name="quote_attribution">Am %1$s schrieb %2$s:</string>
     <string name="quote_date_pattern">dd.MM.yyyy \'um\' HH:mm</string>
     <plurals name="quoted_hidden">

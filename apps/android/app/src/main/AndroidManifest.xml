@@ -6,6 +6,10 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Wach bleiben, solange die Anmeldeseite im Browser offen ist (AnmeldeDienst). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- A job may only wait for a network with this (Android 14 on, push/PushJobs). -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- The daily extension of the push subscriptions, also after a restart (push/PushJobs). -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Neue Versionen aus der App heraus (aktualisierung/): Android fragt trotzdem
          jedes Mal. Lint warnt wegen der Regeln von Google Play; dort gibt es die App nicht. -->
     <uses-permission
@@ -34,6 +38,19 @@
             android:name=".kern.AnmeldeDienst"
             android:exported="false"
             android:foregroundServiceType="shortService" />
+        <!-- What the UnifiedPush distributor hands over (address, messages), through
+             the connector library's receiver. -->
+        <service
+            android:name=".push.PushReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.PUSH_EVENT" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".push.PushJobs"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- Nur für Android: das Ergebnis der eigenen Installations-Session. -->
         <receiver
             android:name=".aktualisierung.Installationsmelder"

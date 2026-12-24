@@ -181,6 +181,9 @@ dependencies {
     implementation("androidx.navigation3:navigation3-runtime:1.2.2")
     implementation("androidx.navigation3:navigation3-ui:1.2.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    // UnifiedPush (Apache-2.0): wakes the app through a distributor such as ntfy,
+    // without Google Play services. Brings Tink (Apache-2.0) for Web Push.
+    implementation("org.unifiedpush.android:connector:3.3.6")
     implementation(project(":core"))
 
     testImplementation(bom)

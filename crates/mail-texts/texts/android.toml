@@ -487,6 +487,34 @@ en = "On new mail"
 de = "Wenn die App nicht vorn ist: Absender und Betreff neuer Mails im Eingang."
 en = "When the app is not in front: sender and subject of new mail in the inbox."
 
+[push_while_closed]
+de = "Auch bei geschlossener App"
+en = "Also while the app is closed"
+
+[push_needs_distributor]
+de = "Dafür braucht das Handy eine App, die Push weiterleitet, zum Beispiel ntfy. Ein Google-Konto ist nicht nötig."
+en = "For this the phone needs an app that forwards pushes, such as ntfy. No Google account is needed."
+
+[push_choose_distributor]
+de = "Mehrere Apps können Push weiterleiten. Wähle eine aus."
+en = "Several apps can forward pushes. Choose one."
+
+[push_through]
+de = "Über {app}. Dort ist zu sehen, wann neue Post kommt, aber nicht, von wem und was darin steht."
+en = "Through {app}. It can see when new mail comes, but not who it is from or what it says."
+
+[push_not_for_imap]
+de = "Bei IMAP-Konten meldet sich neue Post nur, solange Android die App im Hintergrund laufen lässt."
+en = "For IMAP accounts, new mail is announced only while Android lets the app run in the background."
+
+[push_nothing_arrives]
+de = "Über {app} kommt nichts an. Öffne {app} einmal und erlaube dort den Betrieb im Hintergrund ohne Akku-Optimierung."
+en = "Nothing arrives through {app}. Open {app} once and allow it to run in the background without battery optimization."
+
+[push_distributor_refused]
+de = "{app} hat keine Push-Adresse vergeben. Öffne {app} einmal und schalte den Schalter hier aus und wieder ein."
+en = "{app} did not give out a push address. Open {app} once, then turn this switch off and on again."
+
 [notifications_not_allowed]
 de = "Android erlaubt RustyMail keine Benachrichtigungen."
 en = "Android does not allow RustyMail to show notifications."

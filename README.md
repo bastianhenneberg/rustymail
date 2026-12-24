@@ -736,8 +736,9 @@ Druck darauf öffnet das Gespräch bzw. den Eingang.
   der Prozess lebt — **ab Android 15 sperrt das System einer App im
   Hintergrund aber nach wenigen Sekunden das Netz** (`dumpsys netpolicy`:
   `blocked=APP_BACKGROUND`) und friert sie nach etwa einer Minute ein
-  (gemessen 15.12.2026, API 36). Verlässlich im Hintergrund geht es nur mit
-  Push oder einem Vordergrunddienst — ein eigener Auftrag.
+  (gemessen 15.12.2026, API 36). Danach weckt bei JMAP-Konten **Push** über
+  einen UnifiedPush-Verteiler wie ntfy die App, auch die geschlossene
+  (#9866, [docs/MOBIL.md](docs/MOBIL.md)). Bei IMAP bleibt es beim Öffnen.
 
 Dasselbe gilt für das **offene Gespräch** und die **offene Suche**: Eine neue
 Nachricht hängt sich zugeklappt und ungelesen an, und gelesen ist sie erst,

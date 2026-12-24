@@ -11,8 +11,8 @@ import kotlinx.coroutines.sync.withLock
  * `Beobachtung` des Kerns (IMAP IDLE, sonst im Takt). Geht die App in den
  * Hintergrund, endet sie — außer [wachBleiben] sagt ja (neue Post soll sich
  * melden und darf es): Dann läuft sie weiter, solange Android den Prozess
- * leben lässt, nur ohne gezeigten Ordner. Einen Dienst, der den Prozess
- * hält, oder Push gibt es nicht.
+ * leben lässt, nur ohne gezeigten Ordner. Danach weckt Push die App
+ * (`push/`), wo das Konto und das Handy es können.
  */
 class Wache(
     private val quelle: KernQuelle,

@@ -5,8 +5,10 @@ package de.rustymail.app.kern
 import de.rustymail.app.XmlTexts
 import de.rustymail.core.Event
 import de.rustymail.core.NewMessage
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -168,4 +170,24 @@ class PostmelderTest {
         assertEquals("kunde@beispiel.example: (no subject)", text.lines()[1])
         assertEquals("… and 1 more", text.lines().last())
     }
+
+    /** A push job may only end once the notification is up. */
+    @Test
+    fun settle_waits_for_a_notification_in_the_making() =
+        runTest {
+            val name = CompletableDeferred<String?>()
+            val slow = Postmelder(XmlTexts.GERMAN, einstellung, schirm, { vorn }) { name.await() }
+            launch { slow.melden(post(neu("a"))) }
+            var settled = false
+            launch {
+                slow.settle()
+                settled = true
+            }
+            runCurrent()
+            assertFalse(settled)
+            name.complete(null)
+            runCurrent()
+            assertTrue(settled)
+            assertEquals(1, schirm.gezeigt.size)
+        }
 }

@@ -29,6 +29,9 @@ import de.rustymail.core.NewAccount
 import de.rustymail.core.OllamaAddressInfo
 import de.rustymail.core.OutgoingMail
 import de.rustymail.core.Provider
+import de.rustymail.core.PushOutcome
+import de.rustymail.core.PushServer
+import de.rustymail.core.PushTarget
 import de.rustymail.core.RemoteContentState
 import de.rustymail.core.SearchResult
 import de.rustymail.core.Signature
@@ -378,4 +381,27 @@ class HintergrundKern(
         folderId: String,
         threadId: String,
     ) = kern.assistantForgetState(folderId, threadId)
+
+    override suspend fun pushServer(accountId: String): PushServer? = auf { pushServer(accountId) }
+
+    override suspend fun pushSubscribe(
+        accountId: String,
+        deviceId: String,
+        target: PushTarget,
+    ) = auf { pushSubscribe(accountId, deviceId, target) }
+
+    override suspend fun pushRenew(
+        accountId: String,
+        deviceId: String,
+    ): Boolean = auf { pushRenew(accountId, deviceId) }
+
+    override suspend fun pushUnsubscribe(
+        accountId: String,
+        deviceId: String,
+    ) = auf { pushUnsubscribe(accountId, deviceId) }
+
+    override suspend fun pushReceived(
+        accountId: String,
+        content: ByteArray,
+    ): PushOutcome = auf { pushReceived(accountId, content) }
 }

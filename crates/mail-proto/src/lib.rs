@@ -334,6 +334,56 @@ pub trait Notifier: Send {
     async fn wait(&mut self, at_most: std::time::Duration) -> Result<Notice>;
 }
 
+/// Where a push service takes messages for this device, and the keys that
+/// make them readable only there (Web Push, RFC 8291). Whoever knows the
+/// address can wake the device, so it is kept out of `Debug`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PushTarget {
+    pub url: String,
+    /// The device's public P-256 key, base64url.
+    pub p256dh: String,
+    /// The shared secret, base64url.
+    pub auth: String,
+}
+
+impl std::fmt::Debug for PushTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PushTarget(<redacted>)")
+    }
+}
+
+/// Subscriptions with which the server itself wakes a device through a push
+/// service (JMAP `PushSubscription`, RFC 8620 §7.2). Unlike a [`Notifier`]
+/// it needs no open connection.
+///
+/// `device` names this installation; the server keeps it as
+/// `deviceClientId`. A device has at most one subscription per login.
+#[async_trait]
+pub trait PushSubscriptions: Send + Sync {
+    /// The server's VAPID key (RFC 9749), if it signs its pushes. Some push
+    /// services hand out an address only for a named key.
+    async fn vapid_key(&self) -> Result<Option<String>>;
+
+    /// Subscribes `device` to delivered mail and replaces what it had. The
+    /// server then sends a verification to `target`; until [`confirm`]
+    /// nothing else comes.
+    ///
+    /// [`confirm`]: PushSubscriptions::confirm
+    async fn subscribe(&self, device: &str, target: &PushTarget) -> Result<()>;
+
+    /// Sends the code of a verification back. `false`: this subscription is
+    /// gone, usually because a newer one has replaced it meanwhile.
+    async fn confirm(&self, subscription_id: &str, code: &str) -> Result<bool>;
+
+    /// Extends the subscription of `device` for as long as the server lets
+    /// it. `false`: there is no confirmed one (expired, or removed because
+    /// the push service no longer knew the address) — subscribe again.
+    async fn renew(&self, device: &str) -> Result<bool>;
+
+    /// Removes every subscription of `device`. None there is no error.
+    async fn unsubscribe(&self, device: &str) -> Result<()>;
+}
+
 /// Where a message lies in its folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Location {
@@ -521,6 +571,12 @@ pub trait AccountBackend: Send + Sync {
     /// there.
     async fn notifier(&self, _path: &str) -> Result<Option<Box<dyn Notifier>>> {
         Ok(None)
+    }
+
+    /// Push subscriptions, if the protocol has them: JMAP does, IMAP does
+    /// not.
+    fn push_subscriptions(&self) -> Option<&dyn PushSubscriptions> {
+        None
     }
 
     /// The complete message as a raw RFC 5322 message. It is parsed once,
