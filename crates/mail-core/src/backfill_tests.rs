@@ -37,12 +37,14 @@ impl EventListener for Recorder {
 
 /// A folder with messages, ascending by UID. Computes like the real server:
 /// first page, changes since a sync state, what is missing.
-struct FolderServer {
-    mails: Mutex<Vec<Headers>>,
+pub(crate) struct FolderServer {
+    pub(crate) mails: Mutex<Vec<Headers>>,
     uidvalidity: Mutex<u32>,
     /// Like JMAP: a `state`, but neither count nor UIDVALIDITY.
     without_count: bool,
     move_fails: bool,
+    /// Without network: reading and writing fail.
+    pub(crate) offline: Mutex<bool>,
     fetched: Mutex<usize>,
     /// How many mails were asked about per request (`has_attachments`).
     /// The server does not know mail 7; every tenth has an attachment.
@@ -51,6 +53,19 @@ struct FolderServer {
 }
 
 impl FolderServer {
+    fn reachable(&self) -> mail_proto::Result<()> {
+        match *self.offline.lock().unwrap() {
+            true => Err(mail_proto::ProtocolError::Unreachable("Test".into())),
+            false => Ok(()),
+        }
+    }
+
+    pub(crate) fn unread_count(&self) -> u32 {
+        let mails = self.mails.lock().unwrap();
+        let unread = mails.iter().filter(|m| !m.flags.contains(&Flag::Seen));
+        unread.count() as u32
+    }
+
     fn state(&self) -> SyncState {
         let mails = self.mails.lock().unwrap();
         let uidnext = mails.iter().map(uid).max().unwrap_or(0) + 1;
@@ -105,6 +120,7 @@ impl AccountBackend for FolderServer {
         state: &SyncState,
         known: &[String],
     ) -> mail_proto::Result<Option<Changes>> {
+        self.reachable()?;
         let now = self.state();
         let since = match &state.state {
             Some(state) => state.parse().unwrap(),
@@ -170,10 +186,32 @@ impl AccountBackend for FolderServer {
     async fn raw_message(&self, _: &str, _: &str) -> mail_proto::Result<Vec<u8>> {
         Err(mail_proto::ProtocolError::NotImplemented("Test"))
     }
-    async fn set_flags(&self, _: &str, _: &str, _: &[Flag], _: &[Flag]) -> mail_proto::Result<()> {
+    async fn set_flags(
+        &self,
+        _: &str,
+        id: &str,
+        add: &[Flag],
+        remove: &[Flag],
+    ) -> mail_proto::Result<()> {
+        self.reachable()?;
+        for mail in self.mails.lock().unwrap().iter_mut() {
+            if mail.id == id {
+                mail.flags.retain(|flag| !remove.contains(flag));
+                mail.flags.extend(add.iter().cloned());
+            }
+        }
         Ok(())
     }
+    async fn unread(
+        &self,
+        paths: &[String],
+    ) -> mail_proto::Result<std::collections::HashMap<String, u32>> {
+        self.reachable()?;
+        let count = self.unread_count();
+        Ok(paths.iter().map(|path| (path.clone(), count)).collect())
+    }
     async fn move_message(&self, _: &str, id: &str, _: &str) -> mail_proto::Result<()> {
+        self.reachable()?;
         if self.move_fails {
             return Err(mail_proto::ProtocolError::Unreachable("Test".into()));
         }
@@ -198,10 +236,10 @@ impl AccountBackend for FolderServer {
 }
 
 const TAG_MS: i64 = 24 * 60 * 60 * 1000;
-const INBOX: &str = "k1/INBOX";
+pub(crate) const INBOX: &str = "k1/INBOX";
 
 /// Mail number `n` arrived `n` days after the beginning and is seen.
-fn mail(n: u32) -> Headers {
+pub(crate) fn mail(n: u32) -> Headers {
     Headers {
         id: n.to_string(),
         message_id: Some(format!("<m{n}@x>")),
@@ -218,15 +256,15 @@ fn mail(n: u32) -> Headers {
     }
 }
 
-struct Setup {
-    core: Arc<Core>,
-    server: Arc<FolderServer>,
+pub(crate) struct Setup {
+    pub(crate) core: Arc<Core>,
+    pub(crate) server: Arc<FolderServer>,
     recorder: Arc<Recorder>,
     _folder: tempfile::TempDir,
 }
 
 impl Setup {
-    fn new(mails: Vec<Headers>) -> Self {
+    pub(crate) fn new(mails: Vec<Headers>) -> Self {
         Self::with(mails, |_| {})
     }
 
@@ -260,6 +298,7 @@ impl Setup {
             uidvalidity: Mutex::new(1),
             without_count: false,
             move_fails: false,
+            offline: Mutex::default(),
             fetched: Mutex::new(0),
             structures: Mutex::default(),
             structures_fail: Mutex::default(),
@@ -277,11 +316,11 @@ impl Setup {
         }
     }
 
-    async fn sync(&self) {
+    pub(crate) async fn sync(&self) {
         self.core.sync(INBOX.into()).await.expect("sync");
     }
 
-    async fn backfill(&self) -> BackfillResult {
+    pub(crate) async fn backfill(&self) -> BackfillResult {
         self.core
             .backfill_older(INBOX.into())
             .await
@@ -289,7 +328,7 @@ impl Setup {
     }
 
     /// Backfills until nothing more comes, and counts the calls.
-    async fn to_the_end(&self) -> Vec<u32> {
+    pub(crate) async fn to_the_end(&self) -> Vec<u32> {
         let mut fetched = Vec::new();
         loop {
             let batch = self.backfill().await;
@@ -302,7 +341,7 @@ impl Setup {
     }
 
     /// The UIDs on the device, ascending.
-    fn here(&self) -> Vec<u32> {
+    pub(crate) fn here(&self) -> Vec<u32> {
         let store = self.core.store().expect("store");
         let mut uids: Vec<u32> = store
             .server_ids(INBOX)
@@ -314,7 +353,7 @@ impl Setup {
         uids
     }
 
-    async fn list(&self) -> crate::ThreadPage {
+    pub(crate) async fn list(&self) -> crate::ThreadPage {
         self.core
             .thread_list(INBOX.into(), ListFilter::All, None, 5_000, None)
             .await

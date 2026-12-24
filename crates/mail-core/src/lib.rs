@@ -47,6 +47,7 @@ pub mod snooze;
 mod sort_order;
 mod sync;
 pub mod thread;
+mod unread;
 mod watcher;
 
 pub use account::{

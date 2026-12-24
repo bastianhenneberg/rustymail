@@ -84,6 +84,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("015_anhang", include_str!("schema/015_anhang.sql")),
     ("016_assistent", include_str!("schema/016_assistent.sql")),
     (ENGLISH_NAMES, include_str!("schema/017_english_names.sql")),
+    (
+        "018_unread_at_server",
+        include_str!("schema/018_unread_at_server.sql"),
+    ),
 ];
 
 /// The migration that renames every table, column, index and trigger. Before
@@ -411,7 +415,10 @@ mod tests {
         store.set_remote_content("b@x.example").expect("set");
         store.set_remote_content("a@x.example").expect("set");
         store.set_remote_content("a@x.example").expect("duplicate");
-        assert_eq!(store.remote_content().expect("read"), ["a@x.example", "b@x.example"]);
+        assert_eq!(
+            store.remote_content().expect("read"),
+            ["a@x.example", "b@x.example"]
+        );
         assert!(store.account("k1").expect("read").is_some());
     }
 
@@ -443,9 +450,7 @@ mod tests {
 
         let store = Store::set_up(connection, None, MIGRATIONS).expect("migrate");
         assert_eq!(store.sort_order("k1/INBOX").expect("read"), None);
-        store
-            .save_sort_order("k1/INBOX", "absender")
-            .expect("save");
+        store.save_sort_order("k1/INBOX", "absender").expect("save");
         assert_eq!(
             store.sort_order("k1/INBOX").expect("read").as_deref(),
             Some("absender")
@@ -693,7 +698,8 @@ mod tests {
             &format!("INSERT INTO gibt_es_nicht VALUES (1);\n{middle}"),
         );
         let mut broken: Vec<(&'static str, &str)> = MIGRATIONS.to_vec();
-        broken.last_mut().expect("017").1 = &broken_sql;
+        let is_017 = |(name, _): &&mut (&str, &str)| *name == ENGLISH_NAMES;
+        broken.iter_mut().find(is_017).expect("017").1 = &broken_sql;
 
         let connection = Connection::open(&path).expect("open");
         let failure = Store::set_up(connection, Some(&path), &broken)
@@ -722,6 +728,57 @@ mod tests {
         // The next start with the real migration gets through.
         let store = Store::open(&path).expect("migrate");
         assert!(store.account("k").expect("read").is_some());
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A device at version 17 with mail: right after the update the number is
+    /// what it was, and with the first answer of the server it is the
+    /// server's. `folders.unread` is not read and stays as it is.
+    #[test]
+    fn the_unread_number_survives_the_step_from_version_17() {
+        let dir = temp_dir("unread");
+        let path = dir.join("postfach.sqlite3");
+        let until_17 = MIGRATIONS
+            .iter()
+            .position(|(name, _)| *name == ENGLISH_NAMES)
+            .expect("017");
+        let connection = Connection::open(&path).expect("open");
+        let old = Store::set_up(connection, Some(&path), &MIGRATIONS[..=until_17]).expect("017");
+        old.connection()
+            .execute_batch(
+                "INSERT INTO accounts (id, label, address, protocol)
+                   VALUES ('k', 'Ich', 'ich@beispiel.example', 'imap');
+                 INSERT INTO folders (id, account_id, path, unread)
+                   VALUES ('k/INBOX', 'k', 'INBOX', 99), ('k/Leer', 'k', 'Leer', 99);
+                 INSERT INTO messages (id, account_id, folder_id, server_id, thread_key, sent_at, seen)
+                   VALUES ('k/INBOX/1', 'k', 'k/INBOX', '1', 't1', 1, 0),
+                          ('k/INBOX/2', 'k', 'k/INBOX', '2', 't2', 2, 0),
+                          ('k/INBOX/3', 'k', 'k/INBOX', '3', 't3', 3, 1);",
+            )
+            .expect("contents");
+        drop(old);
+
+        let store = Store::open(&path).expect("migrate");
+        let number = |folder: &str| store.unread_per_folder("k").expect("count")[folder];
+        assert_eq!((number("k/INBOX"), number("k/Leer")), (2, 0));
+
+        store.save_server_unread("k/INBOX", 7).expect("save");
+        assert_eq!(number("k/INBOX"), 7);
+        store.save_seen("k/INBOX/1", true).expect("seen");
+        assert_eq!(number("k/INBOX"), 6);
+        store.unread_came_here("k/INBOX", 2).expect("backfill");
+        assert_eq!(number("k/INBOX"), 4, "two changed sides, none is here yet");
+
+        let old_column: Vec<u32> = store
+            .connection()
+            .prepare("SELECT unread FROM folders")
+            .expect("query")
+            .query_map([], |row| row.get(0))
+            .expect("query")
+            .collect::<rusqlite::Result<_>>()
+            .expect("rows");
+        assert_eq!(old_column, [99, 99]);
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
     }

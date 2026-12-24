@@ -161,29 +161,86 @@ impl Store {
         Ok(missing)
     }
 
-    /// Unread messages per folder of an account, counted from the local
-    /// data. IMAP only delivers the number when asked separately (STATUS per
-    /// folder), and a local count is right immediately when something is
-    /// marked as seen, without asking the server again.
-    /// Folders without unread mail are missing from the answer.
+    /// The unread number of every folder of an account: what lies here unread
+    /// plus what only the server has (`schema/018_unread_at_server.sql`).
+    /// Without asking the server, and right at once when something is marked
+    /// as seen. Folders without unread mail are in it with 0.
     pub fn unread_per_folder(
         &self,
         account_id: &str,
     ) -> Result<std::collections::HashMap<String, u32>> {
-        let mut query = self.connection().prepare(
-            "SELECT folder_id, count(*) FROM messages
-             WHERE account_id = ?1 AND seen = 0
-             GROUP BY folder_id",
-        )?;
-        let rows = query.query_map([account_id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?))
-        })?;
-        let mut per_folder = std::collections::HashMap::new();
-        for row in rows {
-            let (folder, count) = row?;
-            per_folder.insert(folder, count);
-        }
+        let per_folder = self
+            .connection()
+            .prepare(
+                "SELECT id, unread_at_server + (SELECT count(*) FROM messages
+                                                WHERE folder_id = folders.id AND seen = 0)
+                 FROM folders WHERE account_id = ?1",
+            )?
+            .query_map([account_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
         Ok(per_folder)
+    }
+
+    /// Unread messages of a folder on this device.
+    pub fn unread_here(&self, folder_id: &str) -> Result<u32> {
+        Ok(self.connection().query_row(
+            "SELECT count(*) FROM messages WHERE folder_id = ?1 AND seen = 0",
+            [folder_id],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Notes the server's unread number of a folder. The caller makes sure
+    /// that it belongs to the messages stored here right now.
+    pub fn save_server_unread(&self, folder_id: &str, unread: u32) -> Result<()> {
+        let at_server = unread.saturating_sub(self.unread_here(folder_id)?);
+        self.connection().execute(
+            "UPDATE folders SET unread_at_server = ?2
+             WHERE id = ?1 AND unread_at_server <> ?2",
+            params![folder_id, at_server],
+        )?;
+        Ok(())
+    }
+
+    /// So many unread messages that only the server had are now here as well.
+    pub fn unread_came_here(&self, folder_id: &str, count: u32) -> Result<()> {
+        self.connection().execute(
+            "UPDATE folders SET unread_at_server = max(0, unread_at_server - ?2) WHERE id = ?1",
+            params![folder_id, count],
+        )?;
+        Ok(())
+    }
+
+    /// Creates the folders the server lists and that have no row yet, so that
+    /// their unread number has a place before anyone opens them. Each with
+    /// id, path and delimiter.
+    pub fn save_listed_folders(
+        &mut self,
+        account_id: &str,
+        folders: &[(String, String, char)],
+    ) -> Result<()> {
+        let tx = self.connection.transaction()?;
+        {
+            let mut statement = tx.prepare(
+                "INSERT INTO folders (id, account_id, path, delimiter)
+                 VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING",
+            )?;
+            for (id, path, delimiter) in folders {
+                statement.execute(params![id, account_id, path, delimiter.to_string()])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Id and path of every folder of an account.
+    pub fn folder_paths(&self, account_id: &str) -> Result<Vec<(String, String)>> {
+        let folders = self
+            .connection()
+            .prepare("SELECT id, path FROM folders WHERE account_id = ?1 ORDER BY id")?
+            .query_map([account_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(folders)
     }
 
     /// The thread key of a known Message-Id.
@@ -805,7 +862,8 @@ impl Store {
             // UIDNEXT from the old folder would make the new sync skip
             // messages.
             "UPDATE folders SET uidvalidity = ?2, highestmodseq = NULL, uidnext = NULL,
-                    server_count = NULL, state = NULL, complete = NULL
+                    server_count = NULL, state = NULL, complete = NULL,
+                    unread_at_server = 0
              WHERE id = ?1",
             params![folder_id, uidvalidity],
         )?;

@@ -140,7 +140,10 @@ Persisted names stay byte for byte, otherwise existing devices lose their data:
 | Seite | Page | |
 | Marke (Seiten-/Abfragemarke) | cursor | `weiter_ab` → `next_cursor` |
 | Stand (Ordner beim Server) | SyncState | UIDVALIDITY/UIDNEXT/MODSEQ/JMAP state |
+| Änderungsprotokoll (Server) | change log (`ChangeLog`, `LoggedChanges`) | IMAP CONDSTORE/QRESYNC (RFC 7162): what the server says changed since a MODSEQ |
 | Zustand | state | JMAP `state` |
+| Ungelesen-Zahl des Servers | server's unread count (`AccountBackend::unread`) | IMAP `STATUS (UNSEEN)`, JMAP `unreadEmails` |
+| ungelesen, nur beim Server | `unread_at_server` | column since 018: unread mails of a folder that are not on the device. Shown = this + unread here. Not `folders.unread`, which was never filled |
 | Ordnerstand (gespeichert) | FolderSyncState | |
 | Ordnerzustand (mail-sync) | FolderState | |
 | Änderungen | Changes | |

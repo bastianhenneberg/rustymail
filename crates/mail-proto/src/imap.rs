@@ -57,6 +57,9 @@ type Outbox = mail_send::SmtpClient<tokio_rustls::client::TlsStream<TcpStream>>;
 struct LivenessGuard<S> {
     inner: S,
     closed: bool,
+    /// What `ImapBackend::open_session` switched on. It holds for exactly
+    /// this connection and therefore lives and dies with it.
+    change_log: ChangeLog,
     /// Tests only: pretends the server hung up — reading returns
     /// the end, writes vanish. Exactly the silent end described above.
     #[cfg(feature = "test-support")]
@@ -68,6 +71,7 @@ impl<S> LivenessGuard<S> {
         Self {
             inner,
             closed: false,
+            change_log: ChangeLog::None,
             #[cfg(feature = "test-support")]
             dropped: false,
         }
@@ -141,6 +145,17 @@ impl<S: futures::io::AsyncWrite + Unpin> futures::io::AsyncWrite for LivenessGua
     }
 }
 
+/// How far the server keeps track of what changes in a folder (RFC 7162).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChangeLog {
+    /// Not at all: flags are compared mail by mail.
+    None,
+    /// CONDSTORE: names the changed flags, not the deletions.
+    Flags,
+    /// QRESYNC: names both.
+    FlagsAndDeletions,
+}
+
 /// Whether a command may be sent again after a connection error. Reading
 /// yes — reading twice does no harm. Appending and moving no: whether the
 /// server executed them before the break, nobody knows, and executed twice
@@ -170,7 +185,7 @@ macro_rules! with_session {
         let mut first_attempt = true;
         loop {
             if locked.is_none() {
-                *locked = Some(backend.log_in().await?);
+                *locked = Some(backend.open_session().await?);
             }
             // Taken out for the duration of the command. If the caller drops
             // the future (deadline, cancellation), the session with its
@@ -312,6 +327,42 @@ impl ImapBackend {
         }
     }
 
+    /// Logs in and switches on the server's change log, if it has one.
+    ///
+    /// Without being asked, not every server says that it has one: Dovecot
+    /// leaves HIGHESTMODSEQ out of its answer to EXAMINE until some client
+    /// has used CONDSTORE (measured with 2.4.5, #11673). ENABLE is only
+    /// allowed before the first folder is opened (RFC 5161), hence here and
+    /// not in `changes`.
+    ///
+    /// Not for the notifier: with QRESYNC the server reports a deletion as
+    /// VANISHED instead of EXPUNGE, and it has no use for either.
+    async fn open_session(&self) -> Result<ServerSession> {
+        let mut session = self.log_in().await?;
+        let capabilities = session.capabilities().await.map_err(convert_error)?;
+        let (extension, change_log) = if !capabilities.has_str("ENABLE") {
+            return Ok(session);
+        } else if capabilities.has_str("QRESYNC") {
+            ("QRESYNC", ChangeLog::FlagsAndDeletions)
+        } else if capabilities.has_str("CONDSTORE") {
+            ("CONDSTORE", ChangeLog::Flags)
+        } else {
+            return Ok(session);
+        };
+        match session
+            .run_command_and_check_ok(format!("ENABLE {extension}"))
+            .await
+        {
+            Ok(()) => session.get_mut().change_log = change_log,
+            // Offered and then refused: go on without.
+            Err(async_imap::error::Error::No(_) | async_imap::error::Error::Bad(_)) => {
+                tracing::debug!(host = %self.access.host, extension, "ENABLE rejected");
+            }
+            Err(error) => return Err(convert_error(error)),
+        }
+        Ok(session)
+    }
+
     async fn log_in_with(&self, secret: &str) -> Result<ServerSession> {
         #[cfg(feature = "test-support")]
         crate::test_net::check(&self.access.host)
@@ -441,7 +492,7 @@ impl ImapBackend {
         }
 
         if locked.is_none() {
-            *locked = Some(self.log_in().await?);
+            *locked = Some(self.open_session().await?);
         }
         if let Ok(mut last_used) = self.last_used.lock() {
             *last_used = std::time::Instant::now();
@@ -957,6 +1008,18 @@ impl AccountBackend for ImapBackend {
         })
     }
 
+    async fn unread(&self, paths: &[String]) -> Result<HashMap<String, u32>> {
+        with_session!(self, RetryPolicy::Retry, |session| {
+            tokio::time::timeout(self.backfill_timeout, count_unread(session, paths))
+                .await
+                .unwrap_or_else(|_| {
+                    Err(ProtocolError::Unreachable(
+                        mail_texts::proto_no_response().to_owned(),
+                    ))
+                })
+        })
+    }
+
     async fn headers(&self, path: &str, cursor: Option<&str>, count: u32) -> Result<Page> {
         with_session!(self, RetryPolicy::Retry, |session| {
             let (uids, sync_state) = Self::uids_descending(session, path).await?;
@@ -1222,20 +1285,17 @@ impl AccountBackend for ImapBackend {
         Ok(findings)
     }
 
-    /// The changes path for IMAP — without QRESYNC, with CONDSTORE as a shortcut.
+    /// The changes path for IMAP.
     ///
     /// - **New** is whatever lies from the remembered UIDNEXT on: `UID FETCH n:*`.
-    /// - **Flags and vanished messages** via the known UIDs:
-    ///   `UID FETCH <known> (UID FLAGS)`. What the server does not return
-    ///   there no longer exists. That is a few bytes per message
-    ///   instead of the headers.
-    /// - **With CONDSTORE** and an unchanged HIGHESTMODSEQ no flag has
-    ///   changed; then the flag fetch is skipped. Only when the
-    ///   count does not add up does `UID SEARCH` ask what is missing.
-    ///
-    /// Deliberately NOT: `CHANGEDSINCE` and `VANISHED` (QRESYNC). Both save
-    /// a bit more with large windows, but the test server supports neither,
-    /// and a path that only runs against other people's servers is an untested one.
+    /// - **Flags and deletions** from the server's change log since the
+    ///   remembered HIGHESTMODSEQ (`changed_since`): a few bytes, no matter
+    ///   how many mails are on the device.
+    /// - **Deletions with CONDSTORE alone** are not in the log. The count
+    ///   tells whether there are any; only then does `UID SEARCH` ask which.
+    /// - **Without a change log**, or without a usable HIGHESTMODSEQ, via the
+    ///   known UIDs: `UID FETCH <known> (UID FLAGS)`, about 40 bytes per
+    ///   mail. What the server does not return there no longer exists.
     async fn changes(
         &self,
         path: &str,
@@ -1292,48 +1352,45 @@ impl AccountBackend for ImapBackend {
                 headers.sort_by_key(|line| std::cmp::Reverse(line.id.parse::<u32>().unwrap_or(0)));
             }
 
-            let sets = uid_sets(&known_uids);
-            let modseq_unchanged = matches!(
-                (sync_state.highestmodseq, now.highestmodseq),
-                (Some(old), Some(new)) if old == new
-            );
-            let mut flags = Vec::new();
-            let mut present: HashSet<u32> = HashSet::new();
-            if !modseq_unchanged {
-                for set in &sets {
-                    let mut stream = session
-                        .uid_fetch(set, "(UID FLAGS)")
-                        .await
-                        .map_err(convert_error)?;
-                    while let Some(response) = stream.next().await {
-                        let response = response.map_err(convert_error)?;
-                        if let Some(uid) = response.uid {
-                            present.insert(uid);
-                            flags.push((
-                                uid.to_string(),
-                                response.flags().map(|flag| from_imap_flag(&flag)).collect(),
-                            ));
-                        }
-                    }
+            let nothing_missing = now.count == Some(old_count + headers.len() as u32);
+            let log = match (sync_state.highestmodseq, now.highestmodseq) {
+                (Some(old), Some(new)) if old == new => Some(LoggedChanges::default()),
+                (Some(old), Some(new)) if old < new => {
+                    changed_since(session, &known_uids, old).await?
                 }
-            } else if now.count == Some(old_count + headers.len() as u32) {
-                present.extend(&known_uids);
-            }
-            // Gone is only what the search does not find. If the server rejects
-            // the FETCH above, simply nothing comes — and without this question
-            // the whole folder would be "deleted".
-            if known_uids.iter().any(|uid| !present.contains(uid)) {
-                present.clear();
-                for set in &sets {
-                    present.extend(find_uids(session, &format!("UID {set}")).await?);
+                // Never asked before, or the server started counting anew.
+                _ => None,
+            };
+            let (flags, removed) = match log {
+                Some(LoggedChanges {
+                    flags,
+                    vanished: Some(vanished),
+                }) => {
+                    let gone = |uid: &u32| vanished.iter().any(|range| range.contains(uid));
+                    (flags, known_uids.iter().copied().filter(gone).collect())
                 }
-            }
-
-            let removed = known_uids
-                .iter()
-                .filter(|uid| !present.contains(uid))
-                .map(u32::to_string)
+                Some(log) if nothing_missing => (log.flags, Vec::new()),
+                Some(log) => (log.flags, no_longer_there(session, &known_uids).await?),
+                None => {
+                    let flags = fetch_flags(session, &known_uids).await?;
+                    let answered: HashSet<u32> = flags.iter().map(|(uid, _)| *uid).collect();
+                    // Gone is only what the search does not find. If the
+                    // server rejects the FETCH, simply nothing comes, and
+                    // without this question the whole folder would be
+                    // "deleted".
+                    let removed = if known_uids.iter().all(|uid| answered.contains(uid)) {
+                        Vec::new()
+                    } else {
+                        no_longer_there(session, &known_uids).await?
+                    };
+                    (flags, removed)
+                }
+            };
+            let flags = flags
+                .into_iter()
+                .map(|(uid, flags)| (uid.to_string(), flags))
                 .collect();
+            let removed = removed.iter().map(u32::to_string).collect();
 
             Ok(Some(Changes {
                 headers,
@@ -2362,6 +2419,175 @@ async fn find_uids(session: &mut ServerSession, key: &str) -> Result<Vec<u32>> {
     search_uids(session, &[SearchPart::Text(key.to_owned())])
         .await?
         .map_err(|reason| ProtocolError::Unexpected(mail_texts::proto_search_rejected(reason)))
+}
+
+/// `STATUS (UNSEEN)` for every folder, sent in one go: with twenty folders
+/// one after the other would be twenty round trips. In groups, so that
+/// neither side waits for the other to empty its buffer.
+///
+/// A folder that is refused (deleted in the meantime, no right to look) is
+/// missing from the answer, the others count.
+async fn count_unread(
+    session: &mut ServerSession,
+    paths: &[String],
+) -> Result<HashMap<String, u32>> {
+    use async_imap::imap_proto::{MailboxDatum, Response, StatusAttribute};
+
+    let mut unread = HashMap::new();
+    for group in paths.chunks(50) {
+        let mut last = None;
+        for path in group {
+            // As the server named it in LIST. A line break would end the
+            // command; no folder is called that.
+            if path.contains(['\r', '\n']) {
+                continue;
+            }
+            let quoted = path.replace('\\', "\\\\").replace('"', "\\\"");
+            let command = format!("STATUS \"{quoted}\" (UNSEEN)");
+            last = Some(session.run_command(command).await.map_err(convert_error)?);
+        }
+        while let Some(expected) = &last {
+            let response = session
+                .read_response()
+                .await
+                .map_err(|error| ProtocolError::Unreachable(error.to_string()))?
+                .ok_or_else(connection_lost)?;
+            match response.parsed() {
+                Response::MailboxData(MailboxDatum::Status { mailbox, status }) => {
+                    for attribute in status {
+                        if let StatusAttribute::Unseen(count) = attribute {
+                            unread.insert(mailbox.to_string(), *count);
+                        }
+                    }
+                }
+                // The server answers in the order of the commands.
+                Response::Done { tag, .. } if tag == expected => break,
+                _ => {}
+            }
+        }
+    }
+    Ok(unread)
+}
+
+/// UIDs with their complete flags.
+type UidFlags = Vec<(u32, Vec<Flag>)>;
+
+/// The flags of these UIDs. Deleted ones are missing from the answer — and
+/// all of them if the server rejects the command.
+async fn fetch_flags(session: &mut ServerSession, uids: &[u32]) -> Result<UidFlags> {
+    let mut flags = Vec::new();
+    for set in uid_sets(uids) {
+        let mut stream = session
+            .uid_fetch(set, "(UID FLAGS)")
+            .await
+            .map_err(convert_error)?;
+        while let Some(response) = stream.next().await {
+            let response = response.map_err(convert_error)?;
+            if let Some(uid) = response.uid {
+                flags.push((
+                    uid,
+                    response.flags().map(|flag| from_imap_flag(&flag)).collect(),
+                ));
+            }
+        }
+    }
+    Ok(flags)
+}
+
+/// Which of these UIDs the open folder no longer has.
+async fn no_longer_there(session: &mut ServerSession, uids: &[u32]) -> Result<Vec<u32>> {
+    let mut present: HashSet<u32> = HashSet::new();
+    for set in uid_sets(uids) {
+        present.extend(find_uids(session, &format!("UID {set}")).await?);
+    }
+    Ok(uids
+        .iter()
+        .copied()
+        .filter(|uid| !present.contains(uid))
+        .collect())
+}
+
+/// What the server's change log names.
+#[derive(Default)]
+struct LoggedChanges {
+    flags: UidFlags,
+    /// The deleted UIDs, possibly with others the folder never had.
+    /// `None`: the log does not name deletions (CONDSTORE without QRESYNC).
+    vanished: Option<Vec<std::ops::RangeInclusive<u32>>>,
+}
+
+/// What the change log of the open folder says about the range of these UIDs
+/// (sorted ascending) since `modseq`. `None`: the server keeps none, or it
+/// rejects the question; then everything has to be compared.
+///
+/// Driven by hand: async-imap neither hands out VANISHED nor tells a rejected
+/// FETCH from one without changes, and that would lose them for good, because
+/// the next question starts at the new HIGHESTMODSEQ.
+async fn changed_since(
+    session: &mut ServerSession,
+    uids: &[u32],
+    modseq: u64,
+) -> Result<Option<LoggedChanges>> {
+    use async_imap::imap_proto::{AttributeValue, Response, Status};
+
+    let (Some(first), Some(last)) = (uids.first(), uids.last()) else {
+        return Ok(None);
+    };
+    let (modifier, mut vanished) = match session.get_ref().change_log {
+        ChangeLog::None => return Ok(None),
+        ChangeLog::Flags => ("", None),
+        ChangeLog::FlagsAndDeletions => (" VANISHED", Some(Vec::new())),
+    };
+    let tag = session
+        .run_command(format!(
+            "UID FETCH {first}:{last} (UID FLAGS) (CHANGEDSINCE {modseq}{modifier})"
+        ))
+        .await
+        .map_err(convert_error)?;
+    let mut flags = Vec::new();
+    loop {
+        let response = session
+            .read_response()
+            .await
+            .map_err(|error| ProtocolError::Unreachable(error.to_string()))?
+            .ok_or_else(connection_lost)?;
+        match response.parsed() {
+            Response::Fetch(_, attributes) => {
+                let mut uid = None;
+                let mut list = None;
+                for attribute in attributes {
+                    match attribute {
+                        AttributeValue::Uid(value) => uid = Some(*value),
+                        AttributeValue::Flags(words) => {
+                            list = Some(
+                                words
+                                    .iter()
+                                    .map(|word| from_imap_flag(&word.to_string().into()))
+                                    .collect(),
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+                flags.extend(uid.zip(list));
+            }
+            Response::Vanished { uids, .. } => {
+                if let Some(vanished) = &mut vanished {
+                    vanished.extend(uids.iter().cloned());
+                }
+            }
+            Response::Done {
+                tag: done, status, ..
+            } if *done == tag => {
+                if *status == Status::Ok {
+                    return Ok(Some(LoggedChanges { flags, vanished }));
+                }
+                tracing::debug!("CHANGEDSINCE rejected, comparing all flags");
+                return Ok(None);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// This many of the newest messages does `compare_locally` look at,

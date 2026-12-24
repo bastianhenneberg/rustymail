@@ -142,6 +142,8 @@ pub(crate) trait PostOffice: Send + Sync {
     async fn notifier(&self, path: &str) -> Result<Option<Box<dyn Notifier>>>;
     async fn sync(&self, folder_id: &str) -> Result<()>;
     fn synced_folders(&self) -> Result<Vec<String>>;
+    /// Fetch the unread numbers of all folders, also of those never synced.
+    async fn refresh_unread(&self) -> Result<()>;
 }
 
 pub(crate) fn start(post_office: Arc<dyn PostOffice>, intervals: Intervals) -> Watch {
@@ -311,6 +313,9 @@ impl WatcherState {
                     }
                 }
                 Err(error) => tracing::debug!(%error, "folder list for the interval missing"),
+            }
+            if let Err(error) = post_office.refresh_unread().await {
+                tracing::debug!(%error, "unread numbers not refreshed");
             }
             self.others_due = Instant::now() + self.intervals.others;
         }
@@ -495,6 +500,7 @@ mod tests {
     #[derive(Default)]
     struct TestOffice {
         synced: Mutex<Vec<String>>,
+        unread_refreshed: AtomicU32,
         notify: AtomicU32,
         /// The test puts the sender of the next notifier here.
         rings: Mutex<Option<mpsc::UnboundedSender<Option<()>>>>,
@@ -526,6 +532,10 @@ mod tests {
         }
         async fn sync(&self, folder_id: &str) -> Result<()> {
             self.synced.lock().unwrap().push(folder_id.to_owned());
+            Ok(())
+        }
+        async fn refresh_unread(&self) -> Result<()> {
+            self.unread_refreshed.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
         fn synced_folders(&self) -> Result<Vec<String>> {
@@ -591,6 +601,11 @@ mod tests {
         assert!((4..=7).contains(&inbox), "inbox {inbox}");
         assert!((3..=7).contains(&archive), "Archiv {archive}");
         assert!((1..=2).contains(&sent), "Gesendet {sent}");
+        // The numbers of all folders in the same round.
+        assert_eq!(
+            office.unread_refreshed.load(Ordering::SeqCst) as usize,
+            sent
+        );
         assert_eq!(office.notify.load(Ordering::SeqCst), 0);
     }
 
