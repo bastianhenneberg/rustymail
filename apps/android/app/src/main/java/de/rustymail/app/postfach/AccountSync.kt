@@ -92,8 +92,13 @@ internal fun SyncButton(
 
 @Composable
 private fun Modifier.turning(): Modifier {
-    val angle by rememberInfiniteTransition(label = "sync")
-        .animateFloat(0f, FULL_TURN, infiniteRepeatable(tween(TURN_MS, easing = LinearEasing)), label = "angle")
+    val transition = rememberInfiniteTransition(label = "sync") // i18n: keep — name in the animation inspector
+    val angle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = FULL_TURN,
+        animationSpec = infiniteRepeatable(tween(TURN_MS, easing = LinearEasing)),
+        label = "angle", // i18n: keep — name in the animation inspector
+    )
     // Read while drawing, so that a turn does not compose the row again.
     return graphicsLayer { rotationZ = angle }
 }
