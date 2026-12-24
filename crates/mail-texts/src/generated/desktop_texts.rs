@@ -1361,6 +1361,23 @@ pub fn draft_saved_in(language: Language) -> &'static str {
     }
 }
 
+/// Entwurf gelöscht / {count} Entwürfe gelöscht
+///
+/// Next to the undo button. Not in the trash: a draft is gone at the server as well.
+pub fn drafts_deleted(count: u64) -> String {
+    drafts_deleted_in(crate::language(), count)
+}
+
+/// [`drafts_deleted`] in a given language.
+pub fn drafts_deleted_in(language: Language, count: u64) -> String {
+    match (language, count == 1) {
+        (Language::German, true) => "Entwurf gelöscht".to_owned(),
+        (Language::German, false) => format!("{count} Entwürfe gelöscht", count = count),
+        (Language::English, true) => "Draft deleted".to_owned(),
+        (Language::English, false) => format!("{count} drafts deleted", count = count),
+    }
+}
+
 /// Wird gezeichnet …
 pub fn drawing_ellipsis() -> &'static str {
     drawing_ellipsis_in(crate::language())

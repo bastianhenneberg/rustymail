@@ -421,7 +421,68 @@ impl Core {
     }
 }
 
+/// Not exported: the phones ask before they discard and have no way back.
 impl Core {
+    /// Deletes rows of the "Entwürfe" folder, here and at the server, with a
+    /// way back ([`Self::restore_drafts`]). `keys` are the `thread_id`s from
+    /// `drafts`; the result has one entry per key, the id of the draft. One
+    /// that fails does not stop the others.
+    ///
+    /// Not `move_threads`: a row here is a draft, not a thread, and one that
+    /// only exists on this device has no message that could be moved. One from
+    /// another program is taken over first, as when opening it.
+    pub async fn discard_drafts(
+        &self,
+        folder_id: String,
+        keys: Vec<String>,
+    ) -> Vec<Result<String>> {
+        let mut results = Vec::with_capacity(keys.len());
+        for key in keys {
+            results.push(self.set_draft_aside(&folder_id, key).await);
+        }
+        if results.iter().any(Result::is_ok) {
+            self.drafts_to_server(&folder_id).await;
+        }
+        results
+    }
+
+    async fn set_draft_aside(&self, folder_id: &str, key: String) -> Result<String> {
+        let id = match key.strip_prefix(OWN) {
+            Some(id) => id.to_owned(),
+            None => self.open_draft(folder_id.to_owned(), key).await?.id,
+        };
+        if self.store()?.set_draft_aside(&id).map_err(store_error)? {
+            Ok(id)
+        } else {
+            Err(absent(&id))
+        }
+    }
+
+    /// Brings back what [`Self::discard_drafts`] deleted. The server gets a
+    /// new copy.
+    pub async fn restore_drafts(&self, folder_id: String, draft_ids: Vec<String>) -> Result<()> {
+        let mut outcome = Ok(());
+        for id in draft_ids {
+            if !self.store()?.bring_draft_back(&id).map_err(store_error)? {
+                outcome = outcome.and(Err(absent(&id)));
+            }
+        }
+        self.drafts_to_server(&folder_id).await;
+        outcome
+    }
+
+    /// Right away if possible. If it fails, that is no error: here everything
+    /// is right, and the next sync takes it along.
+    async fn drafts_to_server(&self, folder_id: &str) {
+        let sent = match parse(folder_id) {
+            Ok((account_id, _)) => self.upload_drafts(&account_id, true).await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = sent {
+            tracing::debug!(%error, "drafts not at the server yet");
+        }
+    }
+
     /// `wait: false` gives up if a transfer is already running: a sync
     /// should not wait behind 25 MB of attachment.
     pub(crate) async fn upload_drafts(&self, account_id: &str, wait: bool) -> Result<()> {
@@ -1200,6 +1261,62 @@ mod tests {
         assert_eq!(list.len(), 1);
         let again = core.open_draft(folder_id, local_id).await.expect("again");
         assert_eq!(again.id, pending.id);
+    }
+
+    /// #2003: a row of "Entwürfe" is deleted by the key the list gives it, an
+    /// own draft as well as one from another program. A key that is none does
+    /// not stop the others, and the way back brings the content.
+    #[tokio::test]
+    async fn rows_of_the_drafts_folder_are_deleted_and_come_back() {
+        let dir = tempfile::tempdir().expect("directory");
+        let core = core_in(dir.path());
+        let account_id = account(&core).await;
+        let folder_id = format!("{account_id}/Drafts");
+        store_message(&core, &account_id, "Drafts", "7", WITH_ATTACHMENT);
+        core.save_draft("a".into(), 1, content(&account_id, "Eigener"))
+            .await
+            .expect("save");
+        let list = async || core.drafts(folder_id.clone()).await.expect("list");
+        let mut keys: Vec<String> = list().await.into_iter().map(|row| row.thread_id).collect();
+        assert_eq!(keys.len(), 2);
+        keys.insert(1, format!("{OWN}weg"));
+
+        let results = core.discard_drafts(folder_id.clone(), keys).await;
+        assert!(matches!(results[1], Err(CoreError::NotFound { .. })));
+        let ids: Vec<String> = results.into_iter().flatten().collect();
+        assert_eq!(ids.len(), 2);
+        assert!(list().await.is_empty());
+        // The server's copy has to go, nothing goes up again.
+        {
+            let store = core.store().expect("store");
+            let gone = store.outdated_draft_copies(&account_id).expect("copies");
+            assert_eq!(gone.len(), 1);
+            assert_eq!(gone[0].remote_id.as_deref(), Some("7"));
+            assert!(
+                store
+                    .drafts_to_upload(&account_id)
+                    .expect("none")
+                    .is_empty()
+            );
+        }
+
+        core.restore_drafts(folder_id.clone(), ids.clone())
+            .await
+            .expect("back");
+        let back = list().await;
+        assert_eq!(back.len(), 2);
+        assert!(back.iter().any(|row| row.has_attachment));
+        let own = core.draft_row("a").expect("own");
+        assert_eq!(own.fields.text, "Eigener");
+        assert_eq!(own.fields.bcc, "geheim@beispiel.example");
+        assert_eq!(
+            core.store()
+                .expect("store")
+                .drafts_to_upload(&account_id)
+                .expect("both")
+                .len(),
+            2
+        );
     }
 
     #[tokio::test]

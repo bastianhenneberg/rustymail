@@ -333,6 +333,13 @@ de.other = "{count:n} archiviert"
 en.one = "Archived"
 en.other = "{count:n} archived"
 
+[drafts_deleted]
+de.one = "Entwurf gelöscht"
+de.other = "{count:n} Entwürfe gelöscht"
+en.one = "Draft deleted"
+en.other = "{count:n} drafts deleted"
+note = "Next to the undo button. Not in the trash: a draft is gone at the server as well."
+
 [put_in_trash]
 de.one = "In den Papierkorb gelegt"
 de.other = "{count:n} in den Papierkorb gelegt"

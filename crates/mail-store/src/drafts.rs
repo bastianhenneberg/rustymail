@@ -428,6 +428,37 @@ impl Store {
         Ok(())
     }
 
+    /// Deleted from the list, with a way back ([`Self::bring_draft_back`]): as
+    /// after [`Self::finish_draft`] it is in no list and its copies have to
+    /// go, but the content stays until the next clean-up. `false`: there is no
+    /// open draft with this id.
+    pub fn set_draft_aside(&mut self, id: &str) -> Result<bool> {
+        let tx = self.connection.transaction()?;
+        let changed = tx.execute(
+            "UPDATE drafts SET state = 'verschwunden' WHERE id = ?1 AND state = 'offen'",
+            [id],
+        )?;
+        if changed > 0 {
+            tx.execute(
+                "UPDATE draft_copies SET is_current = 0, attempts = 0 WHERE draft_id = ?1",
+                [id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(changed > 0)
+    }
+
+    /// Undoes [`Self::set_draft_aside`]. The server may already have deleted
+    /// its copy, so it counts as one the server does not know. `false`: the
+    /// content is gone.
+    pub fn bring_draft_back(&self, id: &str) -> Result<bool> {
+        Ok(self.connection().execute(
+            "UPDATE drafts SET state = 'offen', revision = revision + 1, attempts = 0
+             WHERE id = ?1 AND state = 'verschwunden'",
+            [id],
+        )? > 0)
+    }
+
     /// Before submission: it goes out under this Message-Id. If it is still
     /// there after a crash, it is unknown whether the mail is out.
     /// `false` if there is no open draft with this id or an attempt is already
@@ -983,6 +1014,49 @@ mod tests {
         assert_eq!(s.clean_up_drafts(1_000).expect("clean up"), 0);
         s.draft_copy_gone(cc).expect("gone");
         assert_eq!(s.clean_up_drafts(1_000).expect("clean up"), 1);
+    }
+
+    /// Set aside it is in no list and its copy has to go; brought back it has
+    /// its whole content again and goes to the server once more.
+    #[test]
+    fn set_aside_and_brought_back_with_its_content() {
+        let mut s = store();
+        s.write_draft(&header("e"), &fields("eins"), 1, 10)
+            .expect("new");
+        s.add_draft_files(
+            "e",
+            &[(
+                "f".into(),
+                DraftFileContent {
+                    filename: "plan.txt".into(),
+                    media_type: "text/plain".into(),
+                    content: b"Der Plan".to_vec(),
+                },
+            )],
+            11,
+        )
+        .expect("attach");
+        upload(&mut s, "e", "11");
+        assert!(s.drafts_to_upload("k1").expect("uploaded").is_empty());
+
+        assert!(s.set_draft_aside("e").expect("aside"));
+        assert!(!s.set_draft_aside("e").expect("only once"));
+        assert!(s.pending_drafts("k1").expect("list").is_empty());
+        assert_eq!(s.outdated_draft_copies("k1").expect("copy").len(), 1);
+        assert!(s.drafts_to_upload("k1").expect("none").is_empty());
+
+        assert!(s.bring_draft_back("e").expect("back"));
+        let back = s.pending_drafts("k1").expect("list");
+        assert_eq!(back[0].fields, fields("eins"));
+        assert_eq!(back[0].changed_at, 11);
+        assert_eq!(s.draft_file_contents("e").expect("files").len(), 1);
+        assert_eq!(s.drafts_to_upload("k1").expect("again"), ["e"]);
+        // The old copy goes all the same, otherwise there would be two.
+        assert_eq!(s.outdated_draft_copies("k1").expect("copy").len(), 1);
+
+        // Finished means finished: no way back.
+        s.finish_draft("e", 20).expect("finish");
+        assert!(!s.bring_draft_back("e").expect("gone"));
     }
 
     #[test]

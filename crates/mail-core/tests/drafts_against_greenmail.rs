@@ -344,6 +344,87 @@ async fn two_devices_write_the_same_draft() {
     assert!(at_server(folder, &subject).await.is_empty());
 }
 
+/// #2003: deleted from the list, own ones and one from another program, they
+/// are gone at the server; undone, each is there again exactly once.
+#[tokio::test]
+#[ignore = "braucht den GreenMail-Container mit Benutzer `abgleich`"]
+async fn drafts_deleted_from_the_list_are_gone_at_the_server_and_come_back() {
+    let g = device().await;
+    let subject = subject("Listenentwurf");
+    let folder = path(&g.drafts);
+    for id in ["eins", "zwei"] {
+        g.core
+            .save_draft(id.into(), 1, content(&g.account_id, &subject, id))
+            .await
+            .expect("save");
+    }
+    server()
+        .append(
+            folder,
+            format!(
+                "From: {USERNAME}@localhost\r\nTo: {USERNAME}@localhost\r\nSubject: {subject}\r\n\
+                 Message-ID: <{}@woanders.example>\r\n\r\nvom anderen Programm\r\n",
+                subject.replace(' ', ".")
+            )
+            .as_bytes(),
+            1_797_000_000_000,
+            &[Flag::Draft],
+        )
+        .await
+        .expect("append");
+    g.core.sync(g.drafts.clone()).await.expect("sync");
+    assert_eq!(at_server(folder, &subject).await.len(), 3);
+    let rows = async || -> Vec<String> {
+        g.core
+            .drafts(g.drafts.clone())
+            .await
+            .expect("list")
+            .into_iter()
+            .filter(|row| row.subject == subject)
+            .map(|row| row.thread_id)
+            .collect()
+    };
+    let keys = rows().await;
+    assert_eq!(keys.len(), 3);
+
+    let ids: Vec<String> = g
+        .core
+        .discard_drafts(g.drafts.clone(), keys)
+        .await
+        .into_iter()
+        .map(|result| result.expect("deleted"))
+        .collect();
+    assert!(at_server(folder, &subject).await.is_empty());
+    g.core.sync(g.drafts.clone()).await.expect("sync");
+    assert!(rows().await.is_empty(), "a sync brings none of them back");
+
+    g.core
+        .restore_drafts(g.drafts.clone(), ids.clone())
+        .await
+        .expect("undo");
+    g.core.sync(g.drafts.clone()).await.expect("sync");
+    let mut texts: Vec<&str> = Vec::new();
+    let present = at_server(folder, &subject).await;
+    for text in ["eins", "vom anderen Programm", "zwei"] {
+        if present.iter().any(|(_, _, raw)| raw.contains(text)) {
+            texts.push(text);
+        }
+    }
+    assert_eq!(present.len(), 3);
+    assert_eq!(texts, ["eins", "vom anderen Programm", "zwei"]);
+    assert_eq!(rows().await.len(), 3);
+
+    // Clean up.
+    for id in ids {
+        g.core.discard_draft(id).await.expect("gone");
+    }
+    g.core
+        .sync_drafts(g.account_id.clone())
+        .await
+        .expect("clean up");
+    assert!(at_server(folder, &subject).await.is_empty());
+}
+
 /// The app dies after the server has accepted the message and before it
 /// knows that.
 #[tokio::test]

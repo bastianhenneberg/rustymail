@@ -94,11 +94,55 @@ impl Render for DragImage {
     }
 }
 
+/// What "Rückgängig" needs from the core's answer.
+enum WayBack {
+    /// One per target folder, all from the same one; never empty.
+    Moves(Vec<MoveReceipt>),
+    /// Deleted drafts, by id, and their folder.
+    Drafts {
+        folder_id: String,
+        draft_ids: Vec<String>,
+    },
+}
+
+impl WayBack {
+    /// The folder the rows come back to.
+    fn folder_id(&self) -> Option<&str> {
+        match self {
+            Self::Moves(receipts) => receipts
+                .first()
+                .map(|receipt| receipt.from_folder_id.as_str()),
+            Self::Drafts { folder_id, .. } => Some(folder_id),
+        }
+    }
+
+    async fn go(self, core: &mail_core::Core) -> Result<(), String> {
+        match self {
+            Self::Moves(receipts) => {
+                // One that cannot come back does not hold up the others.
+                let mut outcome = Ok(());
+                for receipt in receipts {
+                    if let Err(error) = core.undo_move(receipt).await {
+                        outcome = outcome.and(Err(error.to_string()));
+                    }
+                }
+                outcome
+            }
+            Self::Drafts {
+                folder_id,
+                draft_ids,
+            } => core
+                .restore_drafts(folder_id, draft_ids)
+                .await
+                .map_err(|error| error.to_string()),
+        }
+    }
+}
+
 /// The latest move, as long as it can be undone.
 pub(crate) struct Latest {
-    /// Come with the core's answer, one per target folder; while there are
-    /// none, "Rückgängig" is off.
-    receipts: Vec<MoveReceipt>,
+    /// Comes with the core's answer; until then "Rückgängig" is off.
+    way_back: Option<WayBack>,
     /// The rows as they stood before — on undo they come back right away,
     /// not only after the sync.
     rows: Vec<ThreadSummary>,
@@ -213,6 +257,10 @@ impl Mailbox {
             folder_id,
             thread_ids,
         } = self.target_row(position)?;
+        // A draft is no conversation: no folder could take it.
+        if self.is_drafts(&folder_id) {
+            return None;
+        }
         let row = self.threads.get(position)?;
         let label = match thread_ids.len() {
             1 => row.subject.clone(),
@@ -361,6 +409,13 @@ impl Mailbox {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_drafts(&threads.folder_id) {
+            // The menus offer nothing but deleting there.
+            if target == FolderRole::Trash {
+                self.delete_drafts(threads, window, cx);
+            }
+            return;
+        }
         let Some(core) = self.core.clone() else {
             return;
         };
@@ -396,6 +451,61 @@ impl Mailbox {
                     .map_err(|error| error.to_string())
             },
             move |this, result, window, cx| this.last_acknowledged(state, vec![result], window, cx),
+        );
+    }
+
+    /// Rows of "Entwürfe": they are drafts, not conversations, so nothing can
+    /// be moved into the trash. They are gone at the server too, with undo.
+    fn delete_drafts(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
+        // One of them is open: what is in the form belongs to it, otherwise
+        // undo would bring back less than was there.
+        if target.thread_ids.iter().any(|id| self.row_is_form(id))
+            && !self.close_compose(window, cx)
+        {
+            return;
+        }
+        let Some(core) = self.core.clone() else {
+            return;
+        };
+        let Target {
+            folder_id,
+            thread_ids,
+        } = target;
+        if let Some(result) = self.search_result.as_mut() {
+            result.hits.retain(|hits| {
+                !(hits.folder_id == folder_id && thread_ids.contains(&hits.row.thread_id))
+            });
+        }
+        let rows = self.take_out_rows(&folder_id, &thread_ids);
+        let text = mail_texts::drafts_deleted(thread_ids.len() as u64);
+        self.hint = None;
+        let state = self.start_last(rows, text, thread_ids.clone());
+        cx.notify();
+
+        let asked = folder_id.clone();
+        self.in_core(
+            window,
+            cx,
+            async move { core.discard_drafts(asked, thread_ids).await },
+            move |this, results, window, cx| {
+                let mut draft_ids = Vec::new();
+                let mut failure = None;
+                for result in results {
+                    match result {
+                        Ok(id) => draft_ids.push(id),
+                        Err(error) => {
+                            tracing::warn!(%error, "draft not deleted");
+                            failure.get_or_insert(error.to_string());
+                        }
+                    }
+                }
+                let deleted = draft_ids.len();
+                let way_back = (deleted > 0).then_some(WayBack::Drafts {
+                    folder_id,
+                    draft_ids,
+                });
+                this.settle_last(state, way_back, deleted, 0, failure, window, cx);
+            },
         );
     }
 
@@ -459,7 +569,7 @@ impl Mailbox {
     ) -> u64 {
         self.filing.last_state += 1;
         self.filing.latest = Some(Latest {
-            receipts: Vec::new(),
+            way_back: None,
             rows,
             text,
             thread_ids,
@@ -476,7 +586,6 @@ impl Mailbox {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let current = self.filing.last_state == state;
         let mut receipts = Vec::new();
         let mut failure = None;
         for result in results {
@@ -493,36 +602,54 @@ impl Mailbox {
                 }
             }
         }
+        let moved = receipts
+            .iter()
+            .map(|receipt| receipt.threads as usize)
+            .sum();
+        let without_id = receipts
+            .iter()
+            .map(|receipt| u64::from(receipt.without_id))
+            .sum();
+        let way_back = (!receipts.is_empty()).then_some(WayBack::Moves(receipts));
+        self.settle_last(state, way_back, moved, without_id, failure, window, cx);
+    }
+
+    /// The core is done with step `state`: `done` rows are gone, `way_back`
+    /// undoes that (`None`: nothing happened).
+    #[allow(clippy::too_many_arguments)]
+    fn settle_last(
+        &mut self,
+        state: u64,
+        way_back: Option<WayBack>,
+        done: usize,
+        without_id: u64,
+        failure: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(reason) = failure {
             // What was already gone locally, the list brings back from the
             // store. What did move, the notice below counts and undoes.
             self.hint = Some(reason);
             self.reload_list(window, cx);
         }
-        if current {
-            if receipts.is_empty() {
+        if self.filing.last_state == state {
+            if way_back.is_none() {
                 self.filing.latest = None;
             } else {
                 if let Some(latest) = self.filing.latest.as_mut() {
                     // The core skips what is gone already: „2 von 3 …“.
                     latest.text = crate::multi_select::partial_text(
                         &latest.text,
-                        receipts
-                            .iter()
-                            .map(|receipt| receipt.threads as usize)
-                            .sum(),
+                        done,
                         latest.thread_ids.len(),
                     );
-                    let without_id: u64 = receipts
-                        .iter()
-                        .map(|receipt| u64::from(receipt.without_id))
-                        .sum();
                     if without_id > 0 {
                         latest
                             .text
                             .push_str(&mail_texts::without_message_id_not_undoable(without_id));
                     }
-                    latest.receipts = receipts;
+                    latest.way_back = way_back;
                 }
                 // The counts in the sidebar: unread mail has moved.
                 self.refresh_folders(window, cx);
@@ -547,15 +674,13 @@ impl Mailbox {
         let Some(core) = self.core.clone() else {
             return;
         };
-        let Some(latest) = self.filing.latest.take_if(|z| !z.receipts.is_empty()) else {
+        let Some(latest) = self.filing.latest.take_if(|z| z.way_back.is_some()) else {
             return;
         };
-        // All parts of one move come from the same folder.
-        let Some(from) = latest
-            .receipts
-            .first()
-            .map(|receipt| receipt.from_folder_id.clone())
-        else {
+        let Some(way_back) = latest.way_back else {
+            return;
+        };
+        let Some(from) = way_back.folder_id().map(str::to_owned) else {
             return;
         };
         self.filing._hide = None;
@@ -576,16 +701,7 @@ impl Mailbox {
         self.in_core(
             window,
             cx,
-            async move {
-                // One that cannot come back does not hold up the others.
-                let mut outcome = Ok(());
-                for receipt in latest.receipts {
-                    if let Err(error) = core.undo_move(receipt).await {
-                        outcome = outcome.and(Err(error.to_string()));
-                    }
-                }
-                outcome
-            },
+            async move { way_back.go(&core).await },
             |this, result, window, cx| {
                 if let Err(reason) = result {
                     tracing::warn!(%reason, "undo failed");
@@ -601,7 +717,7 @@ impl Mailbox {
     /// Below the list: "Verschoben nach … · Rückgängig".
     pub(crate) fn undo_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let latest = self.filing.latest.as_ref()?;
-        let ready = !latest.receipts.is_empty();
+        let ready = latest.way_back.is_some();
         let theme = cx.theme();
         Some(
             h_flex()
