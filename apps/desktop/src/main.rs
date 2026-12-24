@@ -7068,7 +7068,7 @@ mod tests {
     /// (`secondary-f`, 18.12.2026).
     #[test]
     fn every_key_can_be_bound() {
-        assert_eq!(mailbox_keys().len(), 6);
+        assert_eq!(mailbox_keys().len(), 7);
         assert!(editor::keys().len() >= 45);
         assert_eq!(
             ctrl!("f"),
