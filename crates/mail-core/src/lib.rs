@@ -72,7 +72,7 @@ pub use compose_document::{
 };
 pub use core::{Core, CoreConfig};
 pub use draft::{Draft, DraftContent};
-pub use drag::{MoveReceipt, folder_for_role, folder_info_for_role};
+pub use drag::{MoveReceipt, PreviousSnooze, folder_for_role, folder_info_for_role};
 pub use error::core_error_text;
 pub use error::{CoreError, Result};
 pub use event::{Event, EventListener, NewMessage};

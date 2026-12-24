@@ -217,6 +217,7 @@ fn database_from_before_r1_reads_completely() {
                 to_folder_id: "o1".into(),
                 unread: true,
                 remove_keyword: Some("$schlummer-1700000900000".into()),
+                set_keyword: None,
             },
         ]
     );

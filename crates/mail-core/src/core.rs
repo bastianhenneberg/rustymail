@@ -1766,6 +1766,7 @@ impl Core {
                 to_folder_id,
                 unread,
                 remove_keyword: keyword_removed,
+                set_keyword: keyword_set,
             } => {
                 crate::drag::move_back(
                     backend,
@@ -1774,6 +1775,7 @@ impl Core {
                     &to_folder_id,
                     unread,
                     keyword_removed.as_deref(),
+                    keyword_set.as_deref(),
                 )
                 .await
             }

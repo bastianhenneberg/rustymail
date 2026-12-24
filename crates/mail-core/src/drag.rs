@@ -39,10 +39,28 @@ pub struct MoveReceipt {
     pub snoozed: bool,
     /// Why the move stopped halfway, as a sentence for the person; `None`
     /// when it went through. The receipt then covers what had moved until
-    /// then: `threads` counts the complete threads, `message_ids` also
-    /// carries the messages of the one it stopped in. Undoing works for them.
+    /// then, only whole threads: the one it stopped in stays where it is.
     #[cfg_attr(feature = "ffi", uniffi(default = None))]
     pub failure: Option<String>,
+    /// What these messages had before this snooze: another wake time, or that
+    /// they were woken. Undoing brings it back instead of leaving a thread in
+    /// "Schlummern" that nobody wakes.
+    #[cfg_attr(feature = "ffi", uniffi(default = []))]
+    pub previous_snoozes: Vec<PreviousSnooze>,
+}
+
+/// The snooze a message had before it was snoozed again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct PreviousSnooze {
+    pub message_id: String,
+    pub thread_id: String,
+    /// Unix milliseconds.
+    pub until: i64,
+    /// The keyword at the server; `None` when only this device knew the time.
+    pub keyword: Option<String>,
+    /// When it was woken; `None` when it was still asleep.
+    pub woken_at: Option<i64>,
 }
 
 pub(crate) fn store_error(error: impl std::fmt::Display) -> CoreError {
@@ -151,6 +169,7 @@ impl Core {
             keyword: None,
             snoozed: false,
             failure: None,
+            previous_snoozes: Vec::new(),
         };
 
         {
@@ -158,7 +177,7 @@ impl Core {
             for thread_id in &thread_ids {
                 if let Err(error) = queue_thread_move(&store, &account_id, thread_id, &mut receipt)
                 {
-                    if receipt.message_ids.is_empty() && receipt.without_id == 0 {
+                    if receipt.threads == 0 {
                         return Err(error);
                     }
                     tracing::warn!(%error, moved = receipt.threads, "move stopped halfway");
@@ -168,7 +187,7 @@ impl Core {
             }
         }
 
-        if receipt.threads == 0 && receipt.failure.is_none() {
+        if receipt.threads == 0 {
             return Err(CoreError::NotFound {
                 what: mail_texts::what_threads_to_move().to_owned(),
             });
@@ -220,7 +239,8 @@ impl Core {
 
     /// Undoes a move: the messages go back into their old
     /// folder, found by their Message-ID. If it was a snooze, the
-    /// snooze is thereby cancelled.
+    /// snooze is thereby cancelled, and the wake time from before it, if
+    /// there was one, applies again.
     ///
     /// Without network the way back waits in the queue; the messages
     /// reappear as soon as the server is reachable.
@@ -233,27 +253,59 @@ impl Core {
 
         {
             let store = self.store()?;
+            let same_folder = receipt.from_folder_id == receipt.to_folder_id;
             for message_id in &receipt.message_ids {
-                if receipt.snoozed {
+                let previous = receipt
+                    .previous_snoozes
+                    .iter()
+                    .find(|previous| previous.message_id == *message_id);
+                if let Some(previous) = previous {
+                    store
+                        .save_snooze(&mail_store::SnoozeRow {
+                            account_id: account_id.clone(),
+                            message_id: message_id.clone(),
+                            thread_key: previous.thread_id.clone(),
+                            until: previous.until,
+                            keyword: previous.keyword.clone().unwrap_or_default(),
+                            woken_at: previous.woken_at,
+                        })
+                        .map_err(store_error)?;
+                } else if receipt.snoozed {
                     store
                         .forget_snooze(&account_id, message_id)
                         .map_err(store_error)?;
+                }
+                // Waking took the keyword off, so a woken one gets none back.
+                let mut set_keyword = previous
+                    .filter(|previous| previous.woken_at.is_none())
+                    .and_then(|previous| previous.keyword.clone());
+                let mut remove_keyword = receipt.keyword.clone();
+                if set_keyword == remove_keyword {
+                    // The same time again: the message already carries it.
+                    set_keyword = None;
+                    remove_keyword = None;
+                }
+                if same_folder && set_keyword.is_none() && remove_keyword.is_none() {
+                    continue;
                 }
                 let action = mail_sync::PendingOperation::MoveBack {
                     message_id: message_id.clone(),
                     from_folder_id: receipt.to_folder_id.clone(),
                     to_folder_id: receipt.from_folder_id.clone(),
                     unread: false,
-                    remove_keyword: receipt.keyword.clone(),
+                    remove_keyword,
+                    set_keyword,
                 };
                 store
                     .create_job(&account_id, "zurueckholen", &job_text(&action)?)
                     .map_err(store_error)?;
                 // Whatever of it was already synced in the target is no longer
                 // there — otherwise it would briefly be in both places.
-                store
-                    .forget_messages_with_message_id(&receipt.to_folder_id, message_id)
-                    .map_err(store_error)?;
+                if !same_folder {
+                    store
+                        .forget_messages_with_message_id(&receipt.to_folder_id, message_id)
+                        .map_err(store_error)?;
+                }
             }
         }
 
@@ -270,8 +322,8 @@ impl Core {
 }
 
 /// Puts the moves of one thread into the queue and takes its messages out of
-/// the folder. Each message is on the receipt as soon as its job exists: from
-/// then on the server moves it, even if the next step fails.
+/// the folder. All in one transaction, and only after it is the thread on the
+/// receipt; if any step fails, the whole thread stays where it is.
 fn queue_thread_move(
     store: &mail_store::Store,
     account_id: &str,
@@ -284,6 +336,13 @@ fn queue_thread_move(
     if messages.is_empty() {
         return Ok(());
     }
+    let mut message_ids = Vec::with_capacity(messages.len());
+    let mut without_id = 0;
+    // Rolls back when dropped, so on every `?` below.
+    let transaction = store
+        .connection()
+        .unchecked_transaction()
+        .map_err(store_error)?;
     for message in messages {
         let action = mail_sync::PendingOperation::Move {
             local_id: message.id.clone(),
@@ -293,12 +352,16 @@ fn queue_thread_move(
             .create_job(account_id, "verschieben", &job_text(&action)?)
             .map_err(store_error)?;
         match message.message_id {
-            Some(message_id) if !message_id.is_empty() => receipt.message_ids.push(message_id),
-            _ => receipt.without_id += 1,
+            Some(message_id) if !message_id.is_empty() => message_ids.push(message_id),
+            _ => without_id += 1,
         }
         store.forget_message(&message.id).map_err(store_error)?;
     }
+    transaction.commit().map_err(store_error)?;
+
     receipt.threads += 1;
+    receipt.message_ids.extend(message_ids);
+    receipt.without_id += without_id;
     Ok(())
 }
 
@@ -311,6 +374,7 @@ pub(crate) async fn move_back(
     to_folder_id: &str,
     unread: bool,
     keyword_removed: Option<&str>,
+    keyword_set: Option<&str>,
 ) -> Result<()> {
     let (_, from) = parse(from_folder_id)?;
     let (_, to) = parse(to_folder_id)?;
@@ -327,10 +391,20 @@ pub(crate) async fn move_back(
         if let Some(word) = keyword_removed {
             gone.push(mail_proto::Flag::Keyword(word.to_owned()));
         }
+        let back: Vec<_> = keyword_set
+            .map(|word| mail_proto::Flag::Keyword(word.to_owned()))
+            .into_iter()
+            .collect();
+        // It stays in its folder (a new wake time undone): the flags are the
+        // whole job, so an error counts and the job runs again.
+        if from == to {
+            backend.set_flags(&from, &location.id, &back, &gone).await?;
+            continue;
+        }
         // First the flags, then the move: afterwards it is under an
         // id we do not know.
-        if !gone.is_empty()
-            && let Err(error) = backend.set_flags(&from, &location.id, &[], &gone).await
+        if !(gone.is_empty() && back.is_empty())
+            && let Err(error) = backend.set_flags(&from, &location.id, &back, &gone).await
         {
             // A server without custom keywords rejects this. Then
             // the message comes back anyway — more important than the flag.
@@ -589,27 +663,63 @@ mod tests {
         );
     }
 
-    /// Stopped inside a thread: its moved message is on the receipt, but the
-    /// thread does not count. If nothing moved at all, it stays an error.
+    /// The job exists, but the message cannot be taken out of the folder: the
+    /// whole thread stays, here and at the server, and is not on the receipt.
     #[tokio::test]
-    async fn a_thread_that_moved_in_part_is_undoable_but_not_counted() {
-        let setup = setup(&[("a1", "a"), ("a2", "a")]).await;
-        break_at(&setup, 2);
+    async fn a_thread_that_cannot_leave_the_folder_is_not_moved() {
+        let setup = setup(&[("a", "a"), ("b1", "b"), ("b2", "b")]).await;
+        let store = || setup.core.store().expect("store");
+        store()
+            .connection()
+            .execute_batch(
+                "CREATE TEMP TRIGGER broken BEFORE DELETE ON messages
+                 WHEN OLD.id LIKE '%/INBOX/3'
+                 BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+            )
+            .expect("trigger");
         let target = format!("{}/Archive", setup.account);
         let receipt = setup
             .core
-            .move_threads(setup.inbox.clone(), vec!["a".into()], target.clone())
+            .move_threads(
+                setup.inbox.clone(),
+                vec!["a".into(), "b".into()],
+                target.clone(),
+            )
             .await
             .expect("receipt");
-        assert_eq!(receipt.threads, 0);
-        assert_eq!(receipt.message_ids, ["a1@beispiel.example"]);
+        assert_eq!(receipt.threads, 1);
+        assert_eq!(receipt.message_ids, ["a@beispiel.example"]);
         assert!(receipt.failure.is_some());
+        assert_eq!(setup.server.moved.lock().unwrap().len(), 1);
+        let left = store().messages_in_thread(&setup.inbox, "b").expect("read");
+        assert_eq!(left.len(), 2);
 
-        let again = setup
+        // On its own it is an error, and no job is left behind.
+        let alone = setup
+            .core
+            .move_threads(setup.inbox.clone(), vec!["b".into()], target)
+            .await;
+        assert!(matches!(alone, Err(CoreError::Store { .. })), "{alone:?}");
+        assert!(store().jobs(&setup.account, 10).expect("read").is_empty());
+    }
+
+    /// Stopped inside a thread: none of it moves, not even the message whose
+    /// job had worked. If nothing moved at all, it stays an error.
+    #[tokio::test]
+    async fn a_thread_never_moves_in_part() {
+        let setup = setup(&[("a1", "a"), ("a2", "a")]).await;
+        break_at(&setup, 2);
+        let target = format!("{}/Archive", setup.account);
+        let result = setup
             .core
             .move_threads(setup.inbox.clone(), vec!["a".into()], target)
             .await;
-        assert!(matches!(again, Err(CoreError::Store { .. })), "{again:?}");
+        assert!(matches!(result, Err(CoreError::Store { .. })), "{result:?}");
+        let store = setup.core.store().expect("store");
+        let left = store.messages_in_thread(&setup.inbox, "a").expect("read");
+        assert_eq!(left.len(), 2);
+        assert!(store.jobs(&setup.account, 10).expect("read").is_empty());
+        assert!(setup.server.moved.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

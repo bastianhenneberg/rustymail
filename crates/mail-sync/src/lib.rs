@@ -125,6 +125,10 @@ pub enum PendingOperation {
         /// The keyword to remove (`$schlummer-…`).
         #[serde(rename = "schluesselwort_weg", default)]
         remove_keyword: Option<String>,
+        /// The keyword to set instead: undoing a new wake time brings back
+        /// the one before. Missing in jobs stored by older versions.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        set_keyword: Option<String>,
     },
 }
 

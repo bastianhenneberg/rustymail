@@ -539,6 +539,7 @@ German.
 | `Tresor` | `Keyring` |  |
 | `Verbindungsdaten` | `ConnectionSettings` |  |
 | `Verschiebung` | `MoveReceipt` | what undo needs after a move |
+| — | `PreviousSnooze` | the wake time a message had before it was snoozed again; new, never had a German name |
 | `Verschluesselung` | `TlsMode` |  |
 | `Zitat` | `Quote` |  |
 | `Ergebnis<T>` | `Result<T>` | `type Result<T, E = CoreError>`, so `Result<T, E>` keeps working |
