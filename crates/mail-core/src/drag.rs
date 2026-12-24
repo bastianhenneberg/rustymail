@@ -39,8 +39,7 @@ pub struct MoveReceipt {
     pub snoozed: bool,
     /// Why the move stopped halfway, as a sentence for the person; `None`
     /// when it went through. The receipt then covers what had moved until
-    /// then: `threads` counts the complete threads, `message_ids` also
-    /// carries the messages of the one it stopped in. Undoing works for them.
+    /// then, only whole threads: the one it stopped in stays where it is.
     #[cfg_attr(feature = "ffi", uniffi(default = None))]
     pub failure: Option<String>,
     /// What these messages had before this snooze: another wake time, or that
@@ -178,7 +177,7 @@ impl Core {
             for thread_id in &thread_ids {
                 if let Err(error) = queue_thread_move(&store, &account_id, thread_id, &mut receipt)
                 {
-                    if receipt.message_ids.is_empty() && receipt.without_id == 0 {
+                    if receipt.threads == 0 {
                         return Err(error);
                     }
                     tracing::warn!(%error, moved = receipt.threads, "move stopped halfway");
@@ -188,7 +187,7 @@ impl Core {
             }
         }
 
-        if receipt.threads == 0 && receipt.failure.is_none() {
+        if receipt.threads == 0 {
             return Err(CoreError::NotFound {
                 what: mail_texts::what_threads_to_move().to_owned(),
             });
@@ -323,8 +322,8 @@ impl Core {
 }
 
 /// Puts the moves of one thread into the queue and takes its messages out of
-/// the folder. Each message is on the receipt as soon as its job exists: from
-/// then on the server moves it, even if the next step fails.
+/// the folder. All in one transaction, and only after it is the thread on the
+/// receipt; if any step fails, the whole thread stays where it is.
 fn queue_thread_move(
     store: &mail_store::Store,
     account_id: &str,
@@ -337,6 +336,13 @@ fn queue_thread_move(
     if messages.is_empty() {
         return Ok(());
     }
+    let mut message_ids = Vec::with_capacity(messages.len());
+    let mut without_id = 0;
+    // Rolls back when dropped, so on every `?` below.
+    let transaction = store
+        .connection()
+        .unchecked_transaction()
+        .map_err(store_error)?;
     for message in messages {
         let action = mail_sync::PendingOperation::Move {
             local_id: message.id.clone(),
@@ -346,12 +352,16 @@ fn queue_thread_move(
             .create_job(account_id, "verschieben", &job_text(&action)?)
             .map_err(store_error)?;
         match message.message_id {
-            Some(message_id) if !message_id.is_empty() => receipt.message_ids.push(message_id),
-            _ => receipt.without_id += 1,
+            Some(message_id) if !message_id.is_empty() => message_ids.push(message_id),
+            _ => without_id += 1,
         }
         store.forget_message(&message.id).map_err(store_error)?;
     }
+    transaction.commit().map_err(store_error)?;
+
     receipt.threads += 1;
+    receipt.message_ids.extend(message_ids);
+    receipt.without_id += without_id;
     Ok(())
 }
 
@@ -653,27 +663,63 @@ mod tests {
         );
     }
 
-    /// Stopped inside a thread: its moved message is on the receipt, but the
-    /// thread does not count. If nothing moved at all, it stays an error.
+    /// The job exists, but the message cannot be taken out of the folder: the
+    /// whole thread stays, here and at the server, and is not on the receipt.
     #[tokio::test]
-    async fn a_thread_that_moved_in_part_is_undoable_but_not_counted() {
-        let setup = setup(&[("a1", "a"), ("a2", "a")]).await;
-        break_at(&setup, 2);
+    async fn a_thread_that_cannot_leave_the_folder_is_not_moved() {
+        let setup = setup(&[("a", "a"), ("b1", "b"), ("b2", "b")]).await;
+        let store = || setup.core.store().expect("store");
+        store()
+            .connection()
+            .execute_batch(
+                "CREATE TEMP TRIGGER broken BEFORE DELETE ON messages
+                 WHEN OLD.id LIKE '%/INBOX/3'
+                 BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+            )
+            .expect("trigger");
         let target = format!("{}/Archive", setup.account);
         let receipt = setup
             .core
-            .move_threads(setup.inbox.clone(), vec!["a".into()], target.clone())
+            .move_threads(
+                setup.inbox.clone(),
+                vec!["a".into(), "b".into()],
+                target.clone(),
+            )
             .await
             .expect("receipt");
-        assert_eq!(receipt.threads, 0);
-        assert_eq!(receipt.message_ids, ["a1@beispiel.example"]);
+        assert_eq!(receipt.threads, 1);
+        assert_eq!(receipt.message_ids, ["a@beispiel.example"]);
         assert!(receipt.failure.is_some());
+        assert_eq!(setup.server.moved.lock().unwrap().len(), 1);
+        let left = store().messages_in_thread(&setup.inbox, "b").expect("read");
+        assert_eq!(left.len(), 2);
 
-        let again = setup
+        // On its own it is an error, and no job is left behind.
+        let alone = setup
+            .core
+            .move_threads(setup.inbox.clone(), vec!["b".into()], target)
+            .await;
+        assert!(matches!(alone, Err(CoreError::Store { .. })), "{alone:?}");
+        assert!(store().jobs(&setup.account, 10).expect("read").is_empty());
+    }
+
+    /// Stopped inside a thread: none of it moves, not even the message whose
+    /// job had worked. If nothing moved at all, it stays an error.
+    #[tokio::test]
+    async fn a_thread_never_moves_in_part() {
+        let setup = setup(&[("a1", "a"), ("a2", "a")]).await;
+        break_at(&setup, 2);
+        let target = format!("{}/Archive", setup.account);
+        let result = setup
             .core
             .move_threads(setup.inbox.clone(), vec!["a".into()], target)
             .await;
-        assert!(matches!(again, Err(CoreError::Store { .. })), "{again:?}");
+        assert!(matches!(result, Err(CoreError::Store { .. })), "{result:?}");
+        let store = setup.core.store().expect("store");
+        let left = store.messages_in_thread(&setup.inbox, "a").expect("read");
+        assert_eq!(left.len(), 2);
+        assert!(store.jobs(&setup.account, 10).expect("read").is_empty());
+        assert!(setup.server.moved.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
