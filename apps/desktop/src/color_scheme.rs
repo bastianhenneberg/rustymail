@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui_kit::component::{Theme, ThemeConfig, ThemeMode, ThemeRegistry};
-use gpui_kit::{App, Hsla};
+use gpui_kit::{App, Hsla, Rgba};
 
 const COLOR_TABLE: &str = include_str!("../../../farben/bienenstock.json");
 const BEEHIVE_LIGHT: &str = "Bienenstock Hell"; // i18n: keep — theme id in the kit's registry, never shown
@@ -143,11 +143,27 @@ pub(crate) fn hit_font(theme: &Theme) -> Option<Hsla> {
     is_beehive(theme).then_some(theme.foreground)
 }
 
+/// WCAG contrast of two opaque colors.
+pub(crate) fn contrast(front: Hsla, back: Hsla) -> f32 {
+    let brightness = |color: Hsla| {
+        let Rgba { r, g, b, .. } = color.into();
+        let linear = |value: f32| {
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    };
+    let (a, b) = (brightness(front), brightness(back));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use core::prelude::v1::test;
-    use gpui_kit::Rgba;
 
     const MODES: [ThemeMode; 2] = [ThemeMode::Light, ThemeMode::Dark];
 
@@ -550,21 +566,5 @@ mod tests {
             8 => Some(num.to_be_bytes()),
             _ => None,
         }
-    }
-
-    fn contrast(front: Hsla, back: Hsla) -> f32 {
-        let brightness = |color: Hsla| {
-            let Rgba { r, g, b, .. } = color.into();
-            let linear = |value: f32| {
-                if value <= 0.04045 {
-                    value / 12.92
-                } else {
-                    ((value + 0.055) / 1.055).powf(2.4)
-                }
-            };
-            0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
-        };
-        let (a, b) = (brightness(front), brightness(back));
-        (a.max(b) + 0.05) / (a.min(b) + 0.05)
     }
 }

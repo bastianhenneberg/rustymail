@@ -30,6 +30,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use mail_core::{AssistantError, AssistantSource, ComposeKind, FolderSuggestion};
 
+use crate::assistant_panel::{assistant_heading, assistant_panel, mark};
 use crate::assistant_settings::origin;
 use crate::context_menu::Target;
 use crate::settings::Section;
@@ -793,7 +794,7 @@ impl Mailbox {
         };
         let running = entry.running();
         let theme = cx.theme();
-        let frame = card_frame(Card::Reply, theme.border, cx)
+        let frame = card_frame(Card::Reply, cx)
             .child(self.card_head(Card::Reply, entry.title.clone(), origin, cx))
             .child(
                 div()
@@ -827,7 +828,11 @@ impl Mailbox {
                     | Display::Done { text: notice, .. } => h_flex()
                         .gap_2()
                         .items_start()
-                        .child(Icon::new(Symbol::CircleX).small().text_color(theme.danger))
+                        .child(
+                            Icon::new(Symbol::CircleX)
+                                .small()
+                                .text_color(mark(theme.danger, theme)),
+                        )
                         .child(
                             div()
                                 .flex_1()
@@ -904,22 +909,7 @@ impl Mailbox {
     }
 
     fn card_head(&self, kind: Card, title: String, origin: &str, cx: &Context<Self>) -> Div {
-        h_flex()
-            .gap_1p5()
-            .items_center()
-            .child(
-                Icon::new(Symbol::Sparkles)
-                    .small()
-                    .text_color(cx.theme().muted_foreground),
-            )
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-            .child(
-                quiet(mail_texts::suggestion_check(origin), cx)
-                    .flex_1()
-                    .min_w_0()
-                    .truncate(),
-            )
-            .child(self.card_close(kind, cx))
+        assistant_heading(title, origin, cx).child(self.card_close(kind, cx))
     }
 
     /// A finished folder or summary, and what is running or went wrong with
@@ -935,11 +925,11 @@ impl Mailbox {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
-        let frame = |color: Hsla| card_frame(kind, color, cx);
+        let frame = card_frame(kind, cx);
         let close = self.card_close(kind, cx);
 
         let card = match display {
-            Display::Running { origin, ollama } => frame(theme.border).child(
+            Display::Running { origin, ollama } => frame.child(
                 h_flex()
                     .gap_2()
                     .items_center()
@@ -953,7 +943,7 @@ impl Mailbox {
                             .child(kind.running(&origin, ollama)),
                     ),
             ),
-            Display::Done { text, origin } => frame(theme.border)
+            Display::Done { text, origin } => frame
                 .child(self.card_head(kind, kind.title().to_owned(), &origin, cx))
                 // A suggested folder stands on its button.
                 .when(move_to.is_none(), |card| {
@@ -984,7 +974,7 @@ impl Mailbox {
                         ),
                     )
                 }),
-            Display::Hint { notice } => frame(theme.border).child(
+            Display::Hint { notice } => frame.child(
                 h_flex()
                     .gap_2()
                     .items_start()
@@ -1015,11 +1005,15 @@ impl Mailbox {
             Display::Error {
                 notice,
                 to_settings,
-            } => frame(theme.danger.opacity(0.5)).child(
+            } => frame.child(
                 h_flex()
                     .gap_2()
                     .items_start()
-                    .child(Icon::new(Symbol::CircleX).small().text_color(theme.danger))
+                    .child(
+                        Icon::new(Symbol::CircleX)
+                            .small()
+                            .text_color(mark(theme.danger, theme)),
+                    )
                     .child(
                         v_flex()
                             .flex_1()
@@ -1046,18 +1040,8 @@ impl Mailbox {
     }
 }
 
-fn card_frame(kind: Card, border: Hsla, cx: &App) -> Stateful<Div> {
-    v_flex()
-        .id(kind.id())
-        .mt_3()
-        .p_3()
-        .gap_2()
-        .rounded_md()
-        .border_1()
-        .border_color(border)
-        .bg(cx.theme().muted.opacity(0.5))
-        .text_sm()
-        .font_weight(FontWeight::NORMAL)
+fn card_frame(kind: Card, cx: &App) -> Stateful<Div> {
+    assistant_panel(cx).id(kind.id()).mt_3()
 }
 
 #[cfg(test)]

@@ -56,6 +56,7 @@ macro_rules! shortcut {
 mod account_password;
 mod account_setup;
 mod assistant;
+mod assistant_panel;
 mod assistant_settings;
 mod browser_login;
 mod color_scheme;

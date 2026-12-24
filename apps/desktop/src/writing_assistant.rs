@@ -14,6 +14,9 @@ use gpui_kit::*;
 use mail_core::{AssistantError, AssistantSource, DiffKind, DiffPiece, Tone, text_diff};
 
 use crate::assistant::{Display, error_display, running_with, who};
+use crate::assistant_panel::{
+    HIGHLIGHT, assistant_heading, assistant_sparkles, assistant_surface, mark,
+};
 use crate::assistant_settings::origin;
 use crate::editor::{NothingToRevise, Revision};
 use crate::{Mailbox, Symbol, quiet, tool};
@@ -329,22 +332,14 @@ fn close_button(id: &'static str, handle: &WeakEntity<Mailbox>) -> Button {
 }
 
 fn row(cx: &App) -> Div {
-    h_flex()
+    assistant_surface(h_flex(), cx)
         .w_full()
+        // Two of them can stand below each other.
+        .mb_0p5()
         .px_3()
         .py_1p5()
         .gap_2()
         .items_center()
-        .border_b_1()
-        .border_color(cx.theme().border)
-        .bg(cx.theme().muted.opacity(0.5))
-        .text_sm()
-}
-
-fn sparkles(cx: &App) -> Icon {
-    Icon::new(Symbol::Sparkles)
-        .small()
-        .text_color(cx.theme().muted_foreground)
 }
 
 fn suggestion_label(
@@ -354,7 +349,7 @@ fn suggestion_label(
     cx: &App,
 ) -> AnyElement {
     row(cx)
-        .child(sparkles(cx))
+        .child(assistant_sparkles(cx))
         .child(quiet(mail_texts::suggestion_check(origin), cx).flex_shrink_0())
         .child(
             div()
@@ -455,7 +450,9 @@ fn panel(panel: &Panel, handle: &WeakEntity<Mailbox>, cx: &App) -> Option<AnyEle
                 Display::Running { .. } | Display::Done { .. } => return None,
             };
             let icon = if error {
-                Icon::new(Symbol::CircleX).small().text_color(theme.danger)
+                Icon::new(Symbol::CircleX)
+                    .small()
+                    .text_color(mark(theme.danger, theme))
             } else {
                 Icon::new(Symbol::Info)
                     .small()
@@ -499,17 +496,17 @@ fn preview(
 ) -> AnyElement {
     let theme = cx.theme();
     let removed = HighlightStyle {
-        color: Some(theme.danger),
-        background_color: Some(theme.danger.opacity(0.12)),
+        color: Some(mark(theme.danger, theme)),
+        background_color: Some(theme.danger.opacity(HIGHLIGHT)),
         strikethrough: Some(StrikethroughStyle {
             thickness: px(1.0),
-            color: Some(theme.danger),
+            color: Some(mark(theme.danger, theme)),
         }),
         ..Default::default()
     };
     let added = HighlightStyle {
-        color: Some(theme.success),
-        background_color: Some(theme.success.opacity(0.15)),
+        color: Some(mark(theme.success, theme)),
+        background_color: Some(theme.success.opacity(HIGHLIGHT)),
         font_weight: Some(FontWeight::SEMIBOLD),
         ..Default::default()
     };
@@ -539,27 +536,9 @@ fn preview(
         Job::Proofread => mail_texts::proofread().to_owned(),
         Job::Rephrase(tone) => format!("{} {}", mail_texts::rephrase_how(), tone_name(tone)),
     };
-    v_flex()
+    assistant_surface(v_flex(), cx)
         .w_full()
-        .border_b_1()
-        .border_color(theme.border)
-        .bg(theme.muted.opacity(0.5))
-        .text_sm()
-        .child(
-            h_flex()
-                .px_3()
-                .pt_2()
-                .gap_1p5()
-                .items_center()
-                .child(sparkles(cx))
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-                .child(
-                    quiet(mail_texts::suggestion_check(origin), cx)
-                        .flex_1()
-                        .min_w_0()
-                        .truncate(),
-                ),
-        )
+        .child(assistant_heading(title, origin, cx).px_3().pt_2())
         .child(
             div()
                 .id("ueberarbeitung") // i18n: keep — element id
@@ -580,7 +559,7 @@ fn preview(
                     row.child(
                         Icon::new(Symbol::TriangleAlert)
                             .small()
-                            .text_color(theme.warning),
+                            .text_color(mark(theme.warning, theme)),
                     )
                     .child(mail_texts::formatting_lost(lost as u64))
                 })
