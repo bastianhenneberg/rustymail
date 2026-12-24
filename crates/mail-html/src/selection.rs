@@ -2,7 +2,8 @@
 //!
 //! Blitz keeps the selection itself (anchor and focus per text block) and paints
 //! it while rasterising. Added here is what Blitz does not know for ordinary
-//! text: a double click selects a word, a triple click a paragraph.
+//! text: a double click selects a word, a triple click a paragraph; and beside
+//! the text (between two paragraphs, in the margin) the nearest text counts.
 //! Also, which vertical range a selection has changed
 //! — only the tiles there are rasterised again.
 
@@ -71,11 +72,67 @@ pub(crate) fn link_at(document: &BaseDocument, x: f32, y: f32) -> Option<Link> {
     None
 }
 
+/// The text position at a point, or the nearest one if there is no text right
+/// there, as in a browser. Nearest is first of all vertically: in the gap
+/// between two columns the text beside it, between two paragraphs the closer one.
+fn nearest_text_position(document: &BaseDocument, x: f32, y: f32) -> Option<(NodeId, usize)> {
+    if let Some(found) = document.find_text_position(x, y) {
+        return Some(found);
+    }
+    let mut nearest: Option<((f32, f32), NodeId)> = None;
+    let mut open = vec![document.root_element().id];
+    while let Some(id) = open.pop() {
+        let Some(node) = document.get_node(id) else {
+            continue;
+        };
+        if let Some(children) = node.layout_children.borrow().as_ref() {
+            open.extend(children.iter().copied());
+        }
+        let size = node.final_layout().size;
+        let has_text = block_text(document, id).is_some_and(|text| !text.trim().is_empty());
+        if !node.flags.is_inline_root() || !has_text || size.width <= 0.0 || size.height <= 0.0 {
+            continue;
+        }
+        let place = node.absolute_position(0.0, 0.0);
+        let beyond = |at: f32, from: f32, length: f32| (from - at).max(at - from - length).max(0.0);
+        let distance = (
+            beyond(y, place.y, size.height),
+            beyond(x, place.x, size.width),
+        );
+        if nearest.is_none_or(|(least, _)| distance < least) {
+            nearest = Some((distance, id));
+        }
+    }
+    let (_, id) = nearest?;
+    let node = document.get_node(id)?;
+    let place = node.absolute_position(0.0, 0.0);
+    let layout = node.final_layout();
+    // Into the content box, where the text's own coordinates begin. Just
+    // inside its edges: beyond them is no line.
+    let height = layout.size.height
+        - layout.padding.top
+        - layout.padding.bottom
+        - layout.border.top
+        - layout.border.bottom;
+    let top = y - place.y - layout.padding.top - layout.border.top;
+    let offset = node.text_offset_at_point(
+        x - place.x - layout.padding.left - layout.border.left,
+        top.clamp(0.0, (height - 1.0).max(0.0)),
+    )?;
+    Some((id, offset))
+}
+
 /// Performs a step. Returns whether anything may have changed.
 pub(crate) fn step(document: &mut BaseDocument, step: SelectionStep) -> bool {
     match step {
         SelectionStep::Start { x, y, clicks } => {
-            let Some((block, pos)) = document.find_text_position(x, y) else {
+            // A double click beside the text means no word.
+            let found = if clicks <= 1 {
+                nearest_text_position(document, x, y)
+            } else {
+                document.find_text_position(x, y)
+            };
+            let Some((block, pos)) = found else {
                 let had = document.has_text_selection();
                 document.clear_text_selection();
                 return had;
@@ -90,7 +147,17 @@ pub(crate) fn step(document: &mut BaseDocument, step: SelectionStep) -> bool {
             document.set_text_selection(block, extent.start, block, extent.end);
             true
         }
-        SelectionStep::Extend { x, y } => document.extend_text_selection_to_point(x, y),
+        SelectionStep::Extend { x, y } => {
+            // Not Blitz's `extend_text_selection_to_point`: beside the text it
+            // does nothing. As the worker drops all but the last of the
+            // waiting steps, whoever let go between two paragraphs had
+            // nothing selected at all (#11905).
+            let Some((block, pos)) = nearest_text_position(document, x, y) else {
+                return false;
+            };
+            document.update_selection_focus(block, pos);
+            true
+        }
         SelectionStep::Clear => {
             let had = document.has_text_selection();
             document.clear_text_selection();

@@ -2832,6 +2832,50 @@ mod tests {
         assert_eq!(selection::text(&page.document), None);
     }
 
+    /// #11905: whoever drags lets go anywhere, often between two paragraphs or
+    /// beside the text; and begins there, too.
+    #[test]
+    fn beside_the_text_the_nearest_text_counts() {
+        let (mut page, _) = render_with(
+            r#"<body style="margin:0;font-size:20px;line-height:30px">
+               <p style="margin:0 40px 60px">Erster Absatz hier</p>
+               <p style="margin:0 40px 60px">Zweiter Absatz dort</p></body>"#,
+            400.0,
+            HashMap::new(),
+        );
+        let mut drag = |from: (f32, f32), to: (f32, f32)| {
+            page.select(SelectionStep::Start {
+                x: from.0,
+                y: from.1,
+                clicks: 1,
+            });
+            page.select(SelectionStep::Extend { x: to.0, y: to.1 });
+            selection::text(&page.document)
+        };
+        let first = Some("Erster Absatz hier".to_owned());
+        let both = Some("Erster Absatz hier\nZweiter Absatz dort".to_owned());
+        // Begun in the text, let go in the gap, closer to the first one.
+        assert_eq!(drag((41.0, 15.0), (390.0, 40.0)), first);
+        // Begun in the left margin, let go in the right one.
+        assert_eq!(drag((5.0, 15.0), (395.0, 105.0)), both);
+        // Let go far below the last line, and dragged upwards above the first.
+        assert_eq!(drag((5.0, 15.0), (395.0, 170.0)), both);
+        assert_eq!(drag((395.0, 105.0), (2.0, 0.0)), both);
+        // A click alone still selects nothing, a double click in the gap neither.
+        let click = page.select(SelectionStep::Start {
+            x: 200.0,
+            y: 60.0,
+            clicks: 1,
+        });
+        assert!(!click.selection);
+        let double = page.select(SelectionStep::Start {
+            x: 200.0,
+            y: 60.0,
+            clicks: 2,
+        });
+        assert!(!double.selection);
+    }
+
     #[test]
     fn double_click_selects_the_word_triple_click_the_paragraph() {
         let (mut page, _) = render_with(
