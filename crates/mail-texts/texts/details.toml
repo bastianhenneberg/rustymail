@@ -164,11 +164,28 @@ en = "characters not allowed in a METADATA value"
 de = "METADATA abgelehnt: {reason}"
 en = "METADATA rejected: {reason}"
 
-# ---------------------------------------------------------------- mail-proto: JMAP
+# ---------------------------------------------------------------- mail-proto: the server refuses the login
 
-[proto_jmap_session_rejected]
-de = "JMAP-Sitzung abgelehnt"
-en = "JMAP session rejected"
+[proto_credentials_refused]
+de = "Der Server nimmt Benutzername oder Passwort nicht an."
+en = "The server does not accept the username or password."
+note = "Follows “Login rejected: ” (error_login_rejected). For password logins over IMAP, SMTP and JMAP."
+
+[proto_credentials_refused_answer]
+de = "Der Server nimmt Benutzername oder Passwort nicht an. Seine Antwort: „{answer}“"
+en = "The server does not accept the username or password. Its answer: “{answer}”"
+note = "{answer} is what the server wrote, usually English, without password or token."
+
+[proto_access_refused]
+de = "Der Server nimmt den Zugang vom Anbieter nicht an."
+en = "The server does not accept the access from the provider."
+note = "Like proto_credentials_refused, but for a browser login (Google, Microsoft): there is no password."
+
+[proto_access_refused_answer]
+de = "Der Server nimmt den Zugang vom Anbieter nicht an. Seine Antwort: „{answer}“"
+en = "The server does not accept the access from the provider. Its answer: “{answer}”"
+
+# ---------------------------------------------------------------- mail-proto: JMAP
 
 [proto_session_document]
 de = "Sitzungsdokument: {error}"
@@ -177,10 +194,6 @@ en = "Session document: {error}"
 [proto_no_mail_account]
 de = "kein Mail-Konto im Sitzungsdokument"
 en = "no mail account in the session document"
-
-[proto_jmap_call_rejected]
-de = "JMAP-Aufruf abgelehnt"
-en = "JMAP call rejected"
 
 [proto_no_answer_to]
 de = "keine Antwort auf {method}"
@@ -218,10 +231,6 @@ en = "Email/import without an id"
 [proto_changes_without_state]
 de = "Email/changes ohne newState"
 en = "Email/changes without newState"
-
-[proto_download_rejected]
-de = "Herunterladen abgelehnt"
-en = "Download rejected"
 
 [proto_download_status]
 de = "Herunterladen: {status}"
@@ -270,10 +279,6 @@ en = "neither a Drafts nor a Sent folder to submit from"
 [proto_submission_rejected]
 de = "Einlieferung abgelehnt: {kind} {description}"
 en = "Submission rejected: {kind} {description}"
-
-[proto_jmap_push_rejected]
-de = "JMAP-Push abgelehnt"
-en = "JMAP push rejected"
 
 [proto_push_stream_ended]
 de = "der Server hat den Push-Strom beendet"

@@ -149,7 +149,7 @@ impl JmapBackend {
 
                 if response.status() == reqwest::StatusCode::UNAUTHORIZED {
                     return Err(ProtocolError::LoginRejected(
-                        mail_texts::proto_jmap_session_rejected().to_owned(),
+                        mail_texts::proto_credentials_refused().to_owned(),
                     ));
                 }
 
@@ -249,7 +249,7 @@ impl JmapBackend {
 
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
             return Err(ProtocolError::LoginRejected(
-                mail_texts::proto_jmap_call_rejected().to_owned(),
+                mail_texts::proto_credentials_refused().to_owned(),
             ));
         }
         // Later, not never.
@@ -459,7 +459,7 @@ impl JmapBackend {
         let status = response.status();
         if status == reqwest::StatusCode::UNAUTHORIZED {
             return Err(ProtocolError::LoginRejected(
-                mail_texts::proto_download_rejected().to_owned(),
+                mail_texts::proto_credentials_refused().to_owned(),
             ));
         }
         if status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
@@ -1493,7 +1493,7 @@ impl AccountBackend for JmapBackend {
             .map_err(|error| ProtocolError::Unreachable(format!("Push: {error}")))?;
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
             return Err(ProtocolError::LoginRejected(
-                mail_texts::proto_jmap_push_rejected().to_owned(),
+                mail_texts::proto_credentials_refused().to_owned(),
             ));
         }
         if !response.status().is_success() {

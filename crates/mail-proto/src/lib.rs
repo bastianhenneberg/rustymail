@@ -20,6 +20,7 @@ pub mod jmap;
 pub mod logging;
 pub mod oauth;
 pub mod reference;
+mod refusal;
 pub mod role;
 pub mod sasl;
 #[cfg(feature = "test-support")]
