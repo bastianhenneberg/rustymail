@@ -22,6 +22,7 @@ import de.rustymail.core.RefusedMoves
 import de.rustymail.core.SortOrder
 import de.rustymail.core.ThreadPage
 import de.rustymail.core.ThreadSummary
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.runTest
@@ -49,6 +50,9 @@ class PostfachViewModelTest {
     private var entwuerfe = emptyList<ThreadSummary>()
     private var beimServer = emptyList<ThreadSummary>()
     private var eingang = listOf(zeile("a", am = 2_000), zeile("b", am = 1_000))
+
+    /** The core asks the server for the folders before it moves anything. */
+    private var moveMayRun = CompletableDeferred(Unit)
 
     private val kern =
         object : CoreInterface by unbenutzterKern() {
@@ -111,6 +115,7 @@ class PostfachViewModelTest {
                 threadIds: List<String>,
                 toFolderId: String,
             ): MoveReceipt {
+                moveMayRun.await()
                 umzuege += Triple(folderId, threadIds, toFolderId)
                 eingang = eingang.filter { it.threadId !in threadIds }
                 return MoveReceipt(folderId, toFolderId, threadIds.size.toUInt(), listOf("<m@x>"), 0u, null, false)
@@ -385,6 +390,46 @@ class PostfachViewModelTest {
             testScheduler.advanceUntilIdle()
             assertEquals(listOf(quittung.verschiebung), zurueck)
             assertNull(postfach.zustand.value.quittung)
+        }
+
+    private fun rowsOf(mailbox: PostfachViewModel): List<String> {
+        val rows = mailbox.zustand.value.zeilen
+        return rows.map { it.threadId }
+    }
+
+    /** The rows came back for a moment and left again: the list jumped twice (#11980). */
+    @Test
+    fun a_sync_while_rows_are_leaving_does_not_bring_them_back() =
+        runTest(haupt.dispatcher) {
+            val postfach = postfach()
+            testScheduler.advanceUntilIdle()
+            moveMayRun = CompletableDeferred()
+            postfach.umzug.wegraeumen(listOf("a"), Ziel.PAPIERKORB)
+            testScheduler.advanceUntilIdle()
+            ereignisse.emit(Event.SyncFinished("k1", "k1/INBOX", 0u, true))
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("b"), rowsOf(postfach))
+            ereignisse.emit(Event.RowsChanged("k1/INBOX", eingang))
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("b"), rowsOf(postfach))
+            moveMayRun.complete(Unit)
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("b"), rowsOf(postfach))
+        }
+
+    /** What the core could not move is in the list again. */
+    @Test
+    fun rows_that_could_not_leave_come_back() =
+        runTest(haupt.dispatcher) {
+            val postfach = postfach()
+            testScheduler.advanceUntilIdle()
+            moveMayRun = CompletableDeferred()
+            postfach.umzug.wegraeumen(listOf("a"), Ziel.PAPIERKORB)
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("b"), rowsOf(postfach))
+            moveMayRun.completeExceptionally(CoreException.NotFound("Papierkorb"))
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("a", "b"), rowsOf(postfach))
         }
 
     @Test

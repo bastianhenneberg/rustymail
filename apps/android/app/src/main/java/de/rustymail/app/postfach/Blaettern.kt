@@ -100,7 +100,7 @@ class Blaettern(
                     if (jetzt.listenstand != stand.listenstand || jetzt.weitereMarke != marke) return@update jetzt
                     val schon = jetzt.zeilen.map { it.threadId }.toSet()
                     jetzt.copy(
-                        zeilen = jetzt.zeilen + seite.rows.filter { it.threadId !in schon },
+                        zeilen = jetzt.zeilen + jetzt.staying(seite.rows).filter { it.threadId !in schon },
                         weitereMarke = seite.nextCursor,
                         geblaettert = true,
                     )
