@@ -83,7 +83,7 @@ class Umzuege(
     /** Entwürfe aus der Liste verwerfen. Der Schlüssel der Zeile öffnet erst den Entwurf. */
     fun entwuerfeVerwerfen(schluessel: List<String>) {
         val ordnerId = zustandFluss.value.ordnerId ?: return
-        entfernen(schluessel)
+        zustandFluss.takeOut(ordnerId, schluessel)
         bereich.launch {
             versuchen {
                 val kern = quelle.kern()
@@ -96,6 +96,7 @@ class Umzuege(
                     }
                 zustandFluss.update { it.copy(meldung = text) }
             }
+            zustandFluss.left(ordnerId, schluessel)
             versuchen { neuLesen() }
         }
     }
@@ -107,23 +108,17 @@ class Umzuege(
     ) {
         val ordnerId = zustandFluss.value.ordnerId ?: return
         if (threadIds.isEmpty()) return
-        entfernen(threadIds)
+        zustandFluss.takeOut(ordnerId, threadIds)
         bereich.launch {
             versuchen {
                 val kern = quelle.kern()
                 val quittung = umzug(kern, ordnerId)
                 zustandFluss.update { it.copy(quittung = quittung) }
             }
+            zustandFluss.left(ordnerId, threadIds)
             versuchen {
                 neuLesen()
             }
-        }
-    }
-
-    private fun entfernen(threadIds: List<String>) {
-        val weg = threadIds.toSet()
-        zustandFluss.update { jetzt ->
-            jetzt.copy(zeilen = jetzt.zeilen.filter { it.threadId !in weg }, auswahl = jetzt.auswahl - weg)
         }
     }
 
@@ -135,3 +130,21 @@ class Umzuege(
         }
     }
 }
+
+/** The rows go at once; until [left] nothing the store says brings them back. */
+private fun MutableStateFlow<PostfachZustand>.takeOut(
+    folderId: String,
+    threadIds: List<String>,
+) = update { now ->
+    now.copy(
+        zeilen = now.zeilen.filter { it.threadId !in threadIds },
+        auswahl = now.auswahl - threadIds.toSet(),
+        leaving = now.leaving + threadIds.map { folderId to it },
+    )
+}
+
+/** The core has answered: From here on the store says what is in the folder, also what had to stay. */
+private fun MutableStateFlow<PostfachZustand>.left(
+    folderId: String,
+    threadIds: List<String>,
+) = update { now -> now.copy(leaving = now.leaving - threadIds.map { folderId to it }.toSet()) }

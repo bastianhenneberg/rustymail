@@ -23,6 +23,9 @@ actor Attrappe: KernDienst {
     var nachholenAnhalten = false
     /// Holds the next account sync until `releaseSync`.
     var syncHolds = false
+    /// Holds the next move until `releaseMove`: The core asks the server for its folders first.
+    var moveHolds = false
+    private var heldMove: CheckedContinuation<Void, Never>?
     private var heldSync: CheckedContinuation<Void, Never>?
     private var angehaltenesNachholen: CheckedContinuation<Void, Never>?
     /// Was `sortierungSetzen` je Ordner gemerkt hat.
@@ -188,6 +191,14 @@ actor Attrappe: KernDienst {
     func releaseSync() {
         heldSync?.resume()
         heldSync = nil
+    }
+
+    /// Whether a move is being held right now.
+    var holdsMove: Bool { heldMove != nil }
+
+    func releaseMove() {
+        heldMove?.resume()
+        heldMove = nil
     }
 
     func aeltereNachholen(ordnerId: String) async throws -> BackfillResult {
@@ -386,6 +397,10 @@ actor Attrappe: KernDienst {
     }
 
     func gespraecheWegraeumen(ordnerId: String, threadIds: [String], ziel: FolderRole) async throws -> MoveReceipt {
+        if moveHolds {
+            moveHolds = false
+            await withCheckedContinuation { heldMove = $0 }
+        }
         try ruf("wegraeumen:\(ziel)")
         return umziehen(ordnerId, threadIds)
     }

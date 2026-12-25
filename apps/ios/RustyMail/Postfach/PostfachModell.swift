@@ -16,7 +16,17 @@ final class PostfachModell {
     private(set) var kontoId: String?
     private(set) var ordner: [FolderInfo] = []
     private(set) var ordnerId: String?
-    private(set) var zeilen: [ThreadSummary] = []
+    private(set) var zeilen: [ThreadSummary] = [] {
+        willSet {
+            let (old, new) = (zeilen.map(\.threadId), newValue.map(\.threadId))
+            if old != new { rowsWillChange?(old, new) }
+        }
+    }
+    /// Called while the screen still shows the old rows, so that it can hold its place.
+    @ObservationIgnored var rowsWillChange: ((_ from: [String], _ to: [String]) -> Void)?
+    /// Rows on their way out, by folder: The store may still have them, the
+    /// list does not show them again (#11980).
+    private var leaving: [String: Set<String>] = [:]
     /// Gibt es ältere Zeilen? Dann die Marke für die nächste Seite.
     private(set) var weitereMarke: String?
     /// Gilt, bis ein Ordner gewählt wird.
@@ -196,7 +206,7 @@ final class PostfachModell {
             // Inzwischen neu gelesen, und sie endet woanders: Angehängt fehlten dazwischen Zeilen.
             guard listenstand == stand, weitereMarke == marke else { return }
             let schon = Set(zeilen.map(\.threadId))
-            zeilen += seite.rows.filter { !schon.contains($0.threadId) }
+            zeilen += staying(seite.rows).filter { !schon.contains($0.threadId) }
             weitereMarke = seite.nextCursor
             geblaettert = true
         }
@@ -258,7 +268,7 @@ final class PostfachModell {
             let nachKennung = Dictionary(neue.map { ($0.threadId, $0) }, uniquingKeysWith: { _, letzte in letzte })
             let alt = zeilen.map { nachKennung[$0.threadId] ?? $0 }
             let bekannt = Set(alt.map(\.threadId))
-            zeilen = (alt + neue.filter { !bekannt.contains($0.threadId) })
+            zeilen = (alt + staying(neue).filter { !bekannt.contains($0.threadId) })
                 .sorted { $0.lastMessageAt > $1.lastMessageAt }
         case let .rowsGone(ordnerId, threadIds):
             guard ordnerId == self.ordnerId else { return }
@@ -404,7 +414,7 @@ final class PostfachModell {
     /// Entwürfe aus der Liste verwerfen. Der Schlüssel der Zeile öffnet erst den Entwurf.
     func entwuerfeVerwerfen(_ schluessel: [String]) async {
         guard let ordnerId, !schluessel.isEmpty else { return }
-        entfernen(schluessel)
+        entfernen(schluessel, from: ordnerId)
         await versuchen {
             let kern = try await quelle.kern()
             for eintrag in schluessel {
@@ -416,6 +426,7 @@ final class PostfachModell {
             ))
             if let kontoId { try? await kern.entwuerfeAbgleichen(kontoId: kontoId) }
         }
+        left(schluessel, from: ordnerId)
         await versuchen { try await lokalLesen() }
     }
 
@@ -425,19 +436,33 @@ final class PostfachModell {
         _ umzug: (any KernDienst, String) async throws -> Quittung
     ) async {
         guard let ordnerId, !threadIds.isEmpty else { return }
-        entfernen(threadIds)
+        entfernen(threadIds, from: ordnerId)
         await versuchen {
             melden(try await umzug(quelle.kern(), ordnerId))
         }
+        left(threadIds, from: ordnerId)
         await versuchen {
             try await lokalLesen()
             try await zaehlen()
         }
     }
 
-    private func entfernen(_ threadIds: [String]) {
+    private func entfernen(_ threadIds: [String], from folderId: String) {
         let weg = Set(threadIds)
+        leaving[folderId, default: []].formUnion(weg)
         zeilen.removeAll { weg.contains($0.threadId) }
+    }
+
+    /// The core has answered: From here on the store says what is in the
+    /// folder, also what had to stay.
+    private func left(_ threadIds: [String], from folderId: String) {
+        leaving[folderId]?.subtract(threadIds)
+    }
+
+    /// Without the rows of this folder that are on their way out.
+    private func staying(_ rows: [ThreadSummary]) -> [ThreadSummary] {
+        guard let ordnerId, let gone = leaving[ordnerId], !gone.isEmpty else { return rows }
+        return rows.filter { !gone.contains($0.threadId) }
     }
 
     // MARK: Lesen
@@ -498,7 +523,9 @@ final class PostfachModell {
         while listenstand == stand {
             // So viele wie schon gezeigt, damit ein Neulesen nicht zurückblättert.
             let gezeigt = zeilen.count
-            let anzahl = vonVorn ? Self.seite : max(Self.seite, UInt32(gezeigt)) + dazu
+            // Those on their way out take up places in the store's answer that nobody sees.
+            let belegt = UInt32(gezeigt + (leaving[ordnerId]?.count ?? 0))
+            let anzahl = vonVorn ? Self.seite : max(Self.seite, belegt) + dazu
             let sortierung = try await kern.sortierung(ordnerId: ordnerId)
             let seite = try await kern.gespraechsliste(
                 ordnerId: ordnerId, filter: filter, marke: nil, anzahl: anzahl, behalten: nil
@@ -513,7 +540,7 @@ final class PostfachModell {
     /// Zeigt `seite` — wenn seit der Frage weder Ordner noch Filter noch Sortierung gewechselt wurden.
     private func uebernehmen(_ stand: Int, _ seite: ThreadPage, _ sortierung: RustyMailKern.SortOrder) {
         guard listenstand == stand else { return }
-        zeilen = seite.rows
+        zeilen = staying(seite.rows)
         weitereMarke = seite.nextCursor
         self.sortierung = sortierung
         aeltereBeimServer = seite.olderAtServer

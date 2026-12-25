@@ -189,6 +189,8 @@ apps/ios/build.sh --testserver parity     # Zeitleiste, Zahl, Reihenfolge, Bilde
 apps/ios/build.sh --testserver nachholen   # Ältere Mails nachholen; vorher
                                         # docs/nachholen_testpost.py, und auf dem Mac
                                         # docs/nachholen_vermittler.py vor GreenMail
+apps/ios/build.sh --testserver listposition # Mehrere löschen, die Liste bleibt stehen; vorher
+                                        # docs/list_position_testpost.py (GreenMail auf 14993/14465)
 apps/ios/build.sh --testserver accountsync # „Jetzt abgleichen“ am Konto; auf
                                         # 5993/5792 docs/account_sync_proxy.py vor GreenMail,
                                         # dessen SMTPS auf 5465

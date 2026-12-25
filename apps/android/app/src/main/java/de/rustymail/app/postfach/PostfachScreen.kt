@@ -208,6 +208,9 @@ private fun Kopfleiste(
  * gefunden). Wer weiter unten liest, wird nicht verschoben. Nach einem
  * anderen Filter oder einer anderen Sortierung beginnt die Liste oben.
  *
+ * When rows leave the list, the first one in sight that stays keeps its place
+ * on the screen (#11980).
+ *
  * Als SideEffect: Er läuft nach der Komposition, aber vor dem Messen, das die
  * Position sonst schon an die alte Zeile gebunden hätte.
  */
@@ -220,10 +223,13 @@ private fun ObenBleiben(
     SideEffect {
         if (gesehen.zeilen !== zustand.zeilen) {
             val andereListe = gesehen.listenstand != zustand.listenstand
+            val vorher = gesehen.zeilen
             gesehen.zeilen = zustand.zeilen
             gesehen.listenstand = zustand.listenstand
             if (andereListe || (liste.firstVisibleItemIndex == 0 && liste.firstVisibleItemScrollOffset == 0)) {
                 liste.requestScrollToItem(0)
+            } else {
+                liste.keepPlace(vorher, zustand.zeilen)
             }
         }
     }

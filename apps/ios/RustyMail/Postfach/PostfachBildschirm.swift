@@ -14,6 +14,7 @@ struct PostfachBildschirm: View {
     @State private var erschienen = false
     @State private var editMode: EditMode = .inactive
     @State private var selection: Set<String> = []
+    @State private var anchor = ListAnchor()
 
     @Environment(\.farben) private var farben
 
@@ -115,6 +116,7 @@ struct PostfachBildschirm: View {
             Listenabschluss(modell: modell)
         }
         .listStyle(.plain)
+        .background(ListAnchorProbe(anchor: anchor))
         .environment(\.editMode, $editMode)
         // Eine andere Wahl beginnt oben, wie weit auch gerollt war.
         .id(modell.gezeigterStand)
@@ -159,6 +161,7 @@ struct PostfachBildschirm: View {
                     .accessibilityIdentifier("suchen")
                     if !modell.istEntwuerfe, !modell.zeilen.isEmpty {
                         Button(T.select, systemImage: "checkmark.circle") {
+                            holdPlace()
                             withAnimation { editMode = .active }
                         }
                         .accessibilityIdentifier("auswaehlen")
@@ -208,6 +211,7 @@ struct PostfachBildschirm: View {
         .task {
             // Das erste Erscheinen lädt; jedes weitere (zurück aus einem
             // Gespräch, den Einstellungen) zieht Gelesenes und Geändertes nach.
+            modell.rowsWillChange = { [anchor] in anchor.willChange(from: $0, to: $1) }
             if erschienen {
                 await modell.neuLesen()
             } else {
@@ -216,6 +220,7 @@ struct PostfachBildschirm: View {
             }
         }
         .task { await modell.hoeren(umgebung.ereignisse.strom()) }
+        .onChange(of: kontoHinweis == nil, initial: true) { _, none in anchor.section = none ? 0 : 1 }
         .onChange(of: umgebung.leiste.bestand) {
             Task { await modell.neuLesen() }
         }
@@ -240,7 +245,14 @@ struct PostfachBildschirm: View {
 
     private var allSelected: Bool { !modell.zeilen.isEmpty && selection.count == modell.zeilen.count }
 
+    /// Choosing builds every row anew; the list stays where it is.
+    private func holdPlace() {
+        let rows = modell.zeilen.map(\.threadId)
+        anchor.willChange(from: rows, to: rows)
+    }
+
     private func endSelecting() {
+        holdPlace()
         withAnimation { editMode = .inactive }
         selection = []
     }

@@ -44,6 +44,8 @@ data class PostfachZustand(
     val refused: Event.MoveRefused? = null,
     /** Mit langem Druck gewählte Gespräche; leer heisst: keine Auswahl. */
     val auswahl: Set<String> = emptySet(),
+    /** Rows on their way out, by folder: The store may still have them, the list does not show them again. */
+    val leaving: Set<Pair<String, String>> = emptySet(),
     /** Gilt, bis ein Ordner gewählt wird. */
     val filter: ListFilter = ListFilter.ALL,
     /** Merkt sich der Kern je Ordner. */
@@ -68,11 +70,15 @@ data class PostfachZustand(
     val gewaehlterOrdner: FolderInfo? get() = ordner.firstOrNull { it.id == ordnerId }
     val istEntwuerfe: Boolean get() = gewaehlterOrdner?.role == FolderRole.DRAFTS
 
+    /** Without the rows of this folder that are on their way out. */
+    fun staying(rows: List<ThreadSummary>) =
+        if (leaving.isEmpty()) rows else rows.filter { (ordnerId to it.threadId) !in leaving }
+
     /** Geänderte Zeilen getauscht, neue dazu — für die Liste in Vorgabe. */
     fun mitGeaenderten(zeilen: List<ThreadSummary>): PostfachZustand {
         val neu = zeilen.associateBy { it.threadId }
         val alt = this.zeilen.map { neu[it.threadId] ?: it }
-        val dazu = zeilen.filter { zeile -> alt.none { it.threadId == zeile.threadId } }
+        val dazu = staying(zeilen).filter { zeile -> alt.none { it.threadId == zeile.threadId } }
         return copy(zeilen = (alt + dazu).sortedByDescending { it.lastMessageAt })
     }
 }
@@ -285,7 +291,9 @@ class PostfachViewModel(
             zustandFluss.zeigen(stand, ThreadPage(kern.drafts(ordnerId), null), stand.sortierung)
         } else {
             // So viele wie schon gezeigt, damit ein Neulesen nicht zurückblättert.
-            val anzahl = if (vonVorn) SEITE else maxOf(SEITE, stand.zeilen.size.toUInt()) + dazu
+            // Those on their way out take up places in the store's answer that nobody sees.
+            val gezeigt = (stand.zeilen.size + stand.leaving.size).toUInt()
+            val anzahl = if (vonVorn) SEITE else maxOf(SEITE, gezeigt) + dazu
             val sortierung = kern.sortOrder(ordnerId)
             val seite = kern.threadList(ordnerId, stand.filter, null, anzahl, null)
             val jetzt = zustandFluss.value
@@ -423,7 +431,8 @@ private fun MutableStateFlow<PostfachZustand>.zeigen(
         it
     } else {
         it.copy(
-            zeilen = seite.rows,
+            // The store may be behind what one just did.
+            zeilen = it.staying(seite.rows),
             weitereMarke = seite.nextCursor,
             sortierung = sortierung,
             aeltereBeimServer = seite.olderAtServer,
