@@ -18,6 +18,7 @@ const FILE_ENDINGS: [&str; 28] = [
 /// The complete target if `text` is a web address (with or without `https://`)
 /// or a mail address, otherwise `None`. Punctuation around it, as it gets
 /// selected along with a sentence, does not count.
+#[cfg_attr(feature = "ffi", uniffi::export)]
 pub fn suggest_link(text: &str) -> Option<String> {
     let text = bare(text);
     if text.is_empty() || text.contains(|c: char| c.is_whitespace() || c == super::IMAGE_CHAR) {

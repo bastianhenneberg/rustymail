@@ -134,7 +134,7 @@ final class Werkzeugleiste: UIInputView {
                 UIAction(title: T.alignMiddle, image: UIImage(systemName: "text.aligncenter")) { _ in s.ausrichtung(.center) },
                 UIAction(title: T.alignRight, image: UIImage(systemName: "text.alignright")) { _ in s.ausrichtung(.right) },
             ])),
-            knopf("verweis", "link", T.link) { s.verweisFragen() },
+            knopf("verweis", "link", T.link) { Task { await s.verweisFragen() } },
             menueknopf("bild", "photo", T.insertImage, UIMenu(children: [
                 UIAction(title: T.fromPhotos, image: UIImage(systemName: "photo.on.rectangle")) { _ in s.bildWahl = .fotos },
                 UIAction(title: T.fromFiles, image: UIImage(systemName: "folder")) { _ in s.bildWahl = .datei },

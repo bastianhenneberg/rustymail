@@ -15,7 +15,10 @@ final class EditorSteuerung {
     struct VerweisFrage: Identifiable {
         let id = UUID()
         let bereich: NSRange
+        /// The link that is there already; empty if there is none.
         let ziel: String
+        /// What stands in the field instead, as long as there is no link.
+        var suggestion: String?
     }
 
     enum Bildquelle: Identifiable {
@@ -25,6 +28,8 @@ final class EditorSteuerung {
 
     /// Die Leiste fragt nach einem Link; SwiftUI zeigt das Feld.
     var verweisFrage: VerweisFrage?
+    /// What was copied, for the suggestion. In tests a fixed text.
+    @ObservationIgnored var copiedAddress: @MainActor () async -> String? = EditorSteuerung.copiedAddress
     /// Die Leiste will ein Bild; SwiftUI zeigt die Auswahl.
     var bildWahl: Bildquelle?
     /// Was die Person nach dem Einfügen wissen sollte (was die Bereinigung entfernte).
@@ -316,13 +321,20 @@ final class EditorSteuerung {
     }
 
     /// Fragt nach dem Ziel: für die Auswahl, ohne Auswahl für den Link an der Schreibmarke.
-    func verweisFragen() {
+    /// As on the desktop the field comes filled in where the selection names an
+    /// address itself, or without a selection what was copied.
+    func verweisFragen() async {
         let auswahl = auswahl
         if auswahl.length == 0, let (bereich, ziel) = Bearbeitung.verweisBereich(text, auswahl.location) {
             verweisFrage = VerweisFrage(bereich: bereich, ziel: ziel)
         } else {
             let ziel = auswahl.length > 0 ? text.attribute(.rmVerweis, at: auswahl.location, effectiveRange: nil) as? String : nil
-            verweisFrage = VerweisFrage(bereich: auswahl, ziel: ziel ?? "")
+            var suggestion: String?
+            if ziel == nil {
+                let named = auswahl.length > 0 ? text.attributedSubstring(from: auswahl).string : await copiedAddress()
+                suggestion = named.flatMap { suggestLink(text: $0) }
+            }
+            verweisFrage = VerweisFrage(bereich: auswahl, ziel: ziel ?? "", suggestion: suggestion)
         }
     }
 
@@ -343,6 +355,16 @@ final class EditorSteuerung {
         }
         bearbeiten { text, bereich, _ in Bearbeitung.verweisSetzen(text, bereich, ziel) }
         return true
+    }
+
+    /// The copied text, only if it looks like an address: iOS says so without
+    /// asking the person, while reading what another app copied asks each time.
+    static func copiedAddress() async -> String? {
+        let clipboard = UIPasteboard.general
+        guard clipboard.hasStrings,
+              let found = try? await clipboard.detectedPatterns(for: [\.probableWebURL, \.links, \.emailAddresses]),
+              !found.isEmpty else { return nil }
+        return clipboard.string
     }
 
     // MARK: Bilder und Ablage

@@ -74,7 +74,9 @@ struct EditorDialoge: ViewModifier {
             } message: {
                 Text(T.linkWithoutSelection)
             }
-            .onChange(of: steuerung.verweisFrage?.id) { _, _ in ziel = steuerung.verweisFrage?.ziel ?? "" }
+            .onChange(of: steuerung.verweisFrage?.id) { _, _ in 
+                ziel = steuerung.verweisFrage.map { $0.suggestion ?? $0.ziel } ?? ""
+            }
             .alert(T.linkUnsafe, isPresented: $falschesZiel) {
                 Button(T.ok, role: .cancel) {}
             } message: {

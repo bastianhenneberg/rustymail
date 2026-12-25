@@ -254,7 +254,7 @@ private fun editorFuer(
     val html = signatur.html
     val dokument = if (html.isNullOrBlank()) hilfe.neuesDokument(null) else hilfe.ausHtml(html)
     val bilder = signatur.images.map { ComposeImage(it.contentId, it.fileName, it.mediaType, it.content) }
-    return Schreibeditor(dokument, bilder, verweisPruefen = hilfe::verweis)
+    return Schreibeditor(dokument, bilder, verweisPruefen = hilfe::verweis, suggestLink = hilfe::suggestLink)
 }
 
 private fun pruefentwurf(aenderung: AccountChange) =
