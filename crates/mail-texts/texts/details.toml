@@ -106,6 +106,10 @@ note = "The bell: an IMAP IDLE connection that rings when mail arrives."
 de = "IDLE endet nicht — Verbindung tot"
 en = "IDLE does not end — connection dead"
 
+[proto_connect_timeout]
+de = "{host}:{port} antwortet nicht"
+en = "{host}:{port} does not answer"
+
 # ---------------------------------------------------------------- mail-proto: IMAP
 
 [proto_no_outbox]

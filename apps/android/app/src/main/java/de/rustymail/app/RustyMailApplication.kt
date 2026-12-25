@@ -27,12 +27,14 @@ class RustyMailApplication : Application() {
                     graph.vorn = true
                     graph.postmelder.gesehen()
                     graph.wache.vordergrund()
+                    graph.networkReturn.start()
                     graph.aktualisierung.nachsehen()
                     graph.bereich.launch { graph.pushes.opened() }
                 }
 
                 override fun onStop(owner: LifecycleOwner) {
                     graph.vorn = false
+                    graph.networkReturn.stop()
                     graph.wache.hintergrund()
                 }
             },

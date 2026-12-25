@@ -43,6 +43,11 @@
 //! the computer was away: new notifier, sync everything at once. `nudge`
 //! does the second part when the platform calls for it (window in front
 //! again, app in the foreground).
+//!
+//! **Waiting for a connection.** Coming back is also when a connection begun
+//! in the background may still be hanging (Bug #2020, `connecting` in
+//! `mail-proto`). The loop is waiting for it then and reads no commands, so
+//! `nudge` lets it begin anew directly, past the loop.
 
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -109,6 +114,7 @@ enum Command {
 #[cfg_attr(feature = "ffi", derive(uniffi::Object))]
 pub struct Watch {
     commands: mpsc::UnboundedSender<Command>,
+    post_office: Arc<dyn PostOffice>,
 }
 
 #[cfg_attr(feature = "ffi", uniffi::export)]
@@ -120,8 +126,10 @@ impl Watch {
     }
 
     /// Sync now instead of waiting for the interval — when the window is in
-    /// front again or the app comes into the foreground.
+    /// front again or the app comes into the foreground. A connection that has
+    /// been hanging since the background is begun anew.
     pub fn nudge(&self) {
+        self.post_office.restart_connecting();
         let _ = self.commands.send(Command::Nudge);
     }
 
@@ -138,6 +146,8 @@ impl Watch {
 pub(crate) trait PostOffice: Send + Sync {
     /// Does the core still exist? If not, the watcher ends.
     fn is_alive(&self) -> bool;
+    /// Whoever is waiting for a connection to the server begins it anew.
+    fn restart_connecting(&self);
     /// Id and server path of the inbox.
     async fn inbox(&self) -> Result<(String, String)>;
     async fn notifier(&self, path: &str) -> Result<Option<Box<dyn Notifier>>>;
@@ -149,8 +159,11 @@ pub(crate) trait PostOffice: Send + Sync {
 
 pub(crate) fn start(post_office: Arc<dyn PostOffice>, intervals: Intervals) -> Watch {
     let (commands, recipients) = mpsc::unbounded_channel();
-    tokio::spawn(run_loop(post_office, intervals, recipients));
-    Watch { commands }
+    tokio::spawn(run_loop(post_office.clone(), intervals, recipients));
+    Watch {
+        commands,
+        post_office,
+    }
 }
 
 /// Notices whether the computer has slept: during sleep the monotonic clock
@@ -415,6 +428,10 @@ async fn run_loop(
                         Some(Command::Nudge) => {
                             state.inbox_due = Instant::now();
                             state.shown_due = Instant::now();
+                            // The pauses belong to the network of before.
+                            state.failed_attempts = 0;
+                            state.notifier_attempt = Instant::now();
+                            state.inbox_attempt = Instant::now();
                             state.sync_due(&*post_office, has_notifier).await;
                         }
                     },
@@ -507,12 +524,18 @@ mod tests {
         rings: Mutex<Option<mpsc::UnboundedSender<Option<()>>>>,
         supports_push: AtomicBool,
         notifier_fails: AtomicBool,
+        /// The next notifier hangs until `restart_connecting`.
+        notifier_hangs: AtomicBool,
+        restarts: tokio::sync::Notify,
     }
 
     #[async_trait]
     impl PostOffice for TestOffice {
         fn is_alive(&self) -> bool {
             true
+        }
+        fn restart_connecting(&self) {
+            self.restarts.notify_waiters();
         }
         async fn inbox(&self) -> Result<(String, String)> {
             Ok(("k/INBOX".into(), "INBOX".into()))
@@ -522,6 +545,9 @@ mod tests {
                 return Ok(None);
             }
             self.notify.fetch_add(1, Ordering::SeqCst);
+            if self.notifier_hangs.load(Ordering::SeqCst) {
+                self.restarts.notified().await;
+            }
             if self.notifier_fails.load(Ordering::SeqCst) {
                 return Err(crate::CoreError::Unreachable {
                     reason: "aus".into(),
@@ -696,6 +722,43 @@ mod tests {
         let after = office.synced.lock().unwrap().len();
         wait(100).await;
         assert_eq!(office.synced.lock().unwrap().len(), after, "stopped");
+    }
+
+    /// Bug #2020: the connection dies in the background, the next one hangs —
+    /// and coming back has to bring the new mail at once.
+    #[tokio::test]
+    async fn nudge_frees_a_notifier_that_hangs() {
+        let office = Arc::new(TestOffice::default());
+        office.supports_push.store(true, Ordering::SeqCst);
+        let watch = start(office.clone(), fast());
+        wait(100).await;
+        office.notifier_hangs.store(true, Ordering::SeqCst);
+        office.rings(None);
+        wait(500).await;
+        assert_eq!(office.notify.load(Ordering::SeqCst), 2, "it is hanging");
+        let before = office.number("k/INBOX");
+
+        watch.nudge();
+        wait(50).await;
+        assert!(office.number("k/INBOX") > before, "nothing synced");
+    }
+
+    #[tokio::test]
+    async fn nudge_ends_the_pause_before_the_next_notifier() {
+        let office = Arc::new(TestOffice::default());
+        office.supports_push.store(true, Ordering::SeqCst);
+        office.notifier_fails.store(true, Ordering::SeqCst);
+        let mut intervals = fast();
+        intervals.backoff_start = Duration::from_secs(60);
+        intervals.backoff_max = Duration::from_secs(60);
+        let watch = start(office.clone(), intervals);
+        wait(100).await;
+        assert_eq!(office.notify.load(Ordering::SeqCst), 1);
+
+        office.notifier_fails.store(false, Ordering::SeqCst);
+        watch.nudge();
+        wait(50).await;
+        assert_eq!(office.notify.load(Ordering::SeqCst), 2);
     }
 
     #[test]

@@ -323,6 +323,19 @@ pub fn proto_changes_without_state_in(language: Language) -> &'static str {
     }
 }
 
+/// {host}:{port} antwortet nicht
+pub fn proto_connect_timeout(host: impl std::fmt::Display, port: impl std::fmt::Display) -> String {
+    proto_connect_timeout_in(crate::language(), host, port)
+}
+
+/// [`proto_connect_timeout`] in a given language.
+pub fn proto_connect_timeout_in(language: Language, host: impl std::fmt::Display, port: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("{host}:{port} antwortet nicht", host = host, port = port),
+        Language::English => format!("{host}:{port} does not answer", host = host, port = port),
+    }
+}
+
 /// der Server hat die Verbindung geschlossen
 pub fn proto_connection_closed() -> &'static str {
     proto_connection_closed_in(crate::language())

@@ -329,6 +329,25 @@ friert sie nach etwa einer Minute ein (gemessen 15.12.2026 auf API 36:
 Logcat). Was danach ankommt, weckt die App bei JMAP-Konten per Push. Bei IMAP
 sieht man es erst beim Öffnen.
 
+### Zurück aus dem Hintergrund (Bug #2020)
+
+Android kappt der App rund 5 s nach dem Verlassen das Netz. Die Wache verliert
+dabei ihre Verbindung und beginnt sofort die nächste, deren erstes Paket ins
+Leere geht. Danach wiederholt der Kernel es nur nach eigenem Plan (1, 3, 7, 15,
+31, 63 s nach dem Beginn): Nach 45 s im Hintergrund kam neue Post erst 31 und
+34 s nach dem Zurückholen (gemessen 25.12.2026, Emulator mit Android 16).
+
+- `Watch::nudge` lässt wartende Verbindungen neu beginnen, am wartenden Takt
+  vorbei (`mail-proto`, `connecting.rs`). Das gilt nur für Anmelden und Lesen
+  per JMAP; was am Server etwas ändert, wird nie doppelt geschickt.
+- Eine Verbindung aufzubauen darf höchstens 30 s dauern.
+- `NetworkReturn` (Android und iOS) stößt die Wache an, wenn das Netz
+  wiederkommt, während die App vorn ist.
+- **Beim Nachstellen über das Icon zurückholen**, also mit
+  `am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n …`.
+  Ein bloßes `am start -n …` öffnet eine zweite Activity, die von selbst
+  abgleicht, und verdeckt den Fehler.
+
 ### Push auf Android (#9866)
 
 Neue Post meldet sich auch bei geschlossener App, ohne Google-Konto und ohne

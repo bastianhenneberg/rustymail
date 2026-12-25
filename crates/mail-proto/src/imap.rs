@@ -13,6 +13,7 @@
 //!   loses mail in everyday use — and nobody notices right away.
 
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 
 use async_imap::Session;
 use async_imap::types::NameAttribute;
@@ -26,12 +27,13 @@ use tokio_rustls::TlsConnector;
 use tokio_util::compat::{Compat, TokioAsyncReadCompatExt};
 
 use crate::attachment;
+use crate::connecting::{CONNECT_TIMEOUT, Restart};
 use crate::sasl::XOauth2;
 use crate::tls::{self, Trust};
 use crate::{
     AccountBackend, AccountMetadata, Address, AuthMethod, Backfill, Changes, Flag, Folder, Headers,
-    IdList, Location, Lookup, Notice, Notifier, Page, ProtocolError, RawLookup, Result,
-    ServerAccess, ServerHit, ServerSearch, SyncState, TlsMode, TokenSource, missing_ids,
+    IdList, Location, Lookup, Notice, Notifier, OutgoingServer, Page, ProtocolError, RawLookup,
+    Result, ServerAccess, ServerHit, ServerSearch, SyncState, TlsMode, TokenSource, missing_ids,
 };
 
 mod metadata;
@@ -228,6 +230,8 @@ pub struct ImapBackend {
     /// and one only notices at the next command — as an error.
     last_used: std::sync::Mutex<std::time::Instant>,
     backfill_timeout: std::time::Duration,
+    connect_timeout: std::time::Duration,
+    restart: Restart,
 }
 
 /// How long one attempt to backfill older mail may take. Someone sits in front
@@ -253,6 +257,8 @@ impl ImapBackend {
             session: Mutex::new(None),
             last_used: std::sync::Mutex::new(std::time::Instant::now()),
             backfill_timeout: BACKFILL_TIMEOUT,
+            connect_timeout: CONNECT_TIMEOUT,
+            restart: Restart::default(),
         }
     }
 
@@ -267,6 +273,8 @@ impl ImapBackend {
             session: Mutex::new(None),
             last_used: std::sync::Mutex::new(std::time::Instant::now()),
             backfill_timeout: BACKFILL_TIMEOUT,
+            connect_timeout: CONNECT_TIMEOUT,
+            restart: Restart::default(),
         }
     }
 
@@ -281,6 +289,32 @@ impl ImapBackend {
     pub fn with_backfill_timeout(mut self, timeout: std::time::Duration) -> Self {
         self.backfill_timeout = timeout;
         self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_connect_timeout(mut self, timeout: std::time::Duration) -> Self {
+        self.connect_timeout = timeout;
+        self
+    }
+
+    /// Runs a login with a deadline, and anew after `restart_connecting`.
+    /// Fetching the token stays outside: a refresh cancelled halfway can
+    /// cost the refresh token.
+    async fn connecting<T, F>(&self, host: &str, port: u16, attempt: impl Fn() -> F) -> Result<T>
+    where
+        F: Future<Output = Result<T>>,
+    {
+        self.restart
+            .run(|| async {
+                tokio::time::timeout(self.connect_timeout, attempt())
+                    .await
+                    .unwrap_or_else(|_| {
+                        Err(ProtocolError::Unreachable(
+                            mail_texts::proto_connect_timeout(host, port),
+                        ))
+                    })
+            })
+            .await
     }
 
     /// Fetches the access token here before every login, instead of taking the
@@ -364,6 +398,13 @@ impl ImapBackend {
     }
 
     async fn log_in_with(&self, secret: &str) -> Result<ServerSession> {
+        self.connecting(&self.access.host, self.access.port, || {
+            self.log_in_once(secret)
+        })
+        .await
+    }
+
+    async fn log_in_once(&self, secret: &str) -> Result<ServerSession> {
         #[cfg(feature = "test-support")]
         crate::test_net::check(&self.access.host)
             .map_err(|refused| ProtocolError::Unreachable(refused.to_string()))?;
@@ -583,7 +624,13 @@ impl ImapBackend {
                 mail_texts::proto_no_outbox().to_owned(),
             ));
         };
+        self.connecting(&target.host, target.port, || {
+            self.outbox_once(target, secret)
+        })
+        .await
+    }
 
+    async fn outbox_once(&self, target: &OutgoingServer, secret: &str) -> Result<Outbox> {
         // `new` checks the hostname and therefore returns a Result —
         // the error is a string, not an error type.
         let login = match self.access.auth_method {
@@ -1846,6 +1893,10 @@ impl AccountBackend for ImapBackend {
             .map_err(convert_smtp_error)?;
 
         Ok(())
+    }
+
+    fn restart_connecting(&self) {
+        self.restart.ring();
     }
 
     async fn notifier(&self, path: &str) -> Result<Option<Box<dyn Notifier>>> {

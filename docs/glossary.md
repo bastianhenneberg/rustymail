@@ -170,6 +170,8 @@ Persisted names stay byte for byte, otherwise existing devices lose their data:
 | Push-Bestätigung | verification, confirm | the code the server sends once to the push address |
 | Geräte-Kennung (Push) | push device id | JMAP `deviceClientId`, random, one per installation |
 | warten | wait | |
+| neu verbinden (hängender Aufbau) | restart_connecting, `Restart` | a connection still being built begins anew; commands already sent are not touched (Bug #2020) |
+| das Netz ist wieder da | NetworkReturn | on the phones, while the app is on screen |
 | Abgleich, abgleichen | Sync, sync | |
 | Neu laden, „Jetzt abgleichen“ (Knopf am Konto) | sync_account; in the UIs account sync | one press: queue first, then every folder kept fresh (#11907). `reload` stays the word for reading the local list again. |
 | laufend gehaltene Ordner | folders_kept_fresh | the folders synced at least once, plus "Gesendet"; the watcher and the account sync walk them |

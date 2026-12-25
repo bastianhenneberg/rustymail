@@ -13,6 +13,7 @@ final class Umgebung {
     let reading: ReadingPreferences
     let leiste: Leiste
     let wache: Wache
+    private let networkReturn: NetworkReturn
     let gesendet: Gesendetabruf
     /// Suggested replies and folders outlive the conversation's screen.
     let suggestions: Suggestions
@@ -23,7 +24,9 @@ final class Umgebung {
         self.darstellung = darstellung
         self.reading = reading
         leiste = Leiste(quelle: quelle)
-        wache = Wache(quelle: quelle)
+        let wache = Wache(quelle: quelle)
+        self.wache = wache
+        networkReturn = NetworkReturn { wache.networkBack() }
         gesendet = Gesendetabruf(quelle: quelle)
         suggestions = Suggestions(quelle: quelle)
     }
