@@ -28,6 +28,15 @@ pub struct Link {
     pub text: String,
 }
 
+/// What is selected, in the two forms a clipboard offers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Selected {
+    /// Paragraphs on lines of their own.
+    pub text: String,
+    /// With its formatting; not yet sanitized (see [`html`]).
+    pub html: String,
+}
+
 /// One step of selecting with the mouse.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SelectionStep {
@@ -191,6 +200,268 @@ pub(crate) fn text(document: &BaseDocument) -> Option<String> {
         }
     }
     (!result.is_empty()).then(|| result.join("\n"))
+}
+
+pub(crate) fn selected(document: &BaseDocument) -> Option<Selected> {
+    let text = text(document)?;
+    let html = html(document).unwrap_or_else(|| format!("<p>{}</p>", escape(&text)));
+    Some(Selected { text, html })
+}
+
+/// The selection as a small HTML fragment for the clipboard: paragraphs,
+/// headings, lists and quotes, and inside them bold, italic, underline and
+/// links — as far as they reach into the selection. Built from what is shown
+/// (computed styles), not from the source: `<span style="font-weight:700">`
+/// is bold too. No images, no styles, no classes. The caller still sends it
+/// through the core's sanitizer; this is the raw material.
+pub(crate) fn html(document: &BaseDocument) -> Option<String> {
+    let mut out = String::new();
+    // The list a previous item belongs to, still open.
+    let mut open_list: Option<(NodeId, &'static str)> = None;
+    let mut any = false;
+    for (block, start, end) in document.get_text_selection_ranges() {
+        let Some(node) = document.get_node(block) else {
+            continue;
+        };
+        let Some(layout) = node
+            .element_data()
+            .and_then(|element| element.inline_layout_data.as_ref())
+        else {
+            continue;
+        };
+        let inline = inline_html(document, block, layout, start, end);
+        if inline.trim().is_empty() {
+            continue;
+        }
+        any = true;
+        let place = Place::of(document, block);
+        match (place.list, open_list) {
+            (Some(list), Some(open)) if list == open => {}
+            (list, open) => {
+                if let Some((_, tag)) = open {
+                    out.push_str(&format!("</{tag}>"));
+                }
+                if let Some((_, tag)) = list {
+                    out.push_str(&format!("<{tag}>"));
+                }
+                open_list = list;
+            }
+        }
+        let quote = "<blockquote>".repeat(place.quotes);
+        let tag = place.tag;
+        out.push_str(&format!("{quote}<{tag}>{inline}</{tag}>"));
+        out.push_str(&"</blockquote>".repeat(place.quotes));
+    }
+    if let Some((_, tag)) = open_list {
+        out.push_str(&format!("</{tag}>"));
+    }
+    any.then_some(out)
+}
+
+/// Where a text block stands: in which element it is written, in which
+/// list, how deep in quotes.
+struct Place {
+    tag: &'static str,
+    list: Option<(NodeId, &'static str)>,
+    quotes: usize,
+}
+
+impl Place {
+    fn of(document: &BaseDocument, block: NodeId) -> Self {
+        let mut place = Place {
+            tag: "p",
+            list: None,
+            quotes: 0,
+        };
+        let mut tag_found = false;
+        let mut current = document.get_node(block);
+        while let Some(node) = current {
+            if let Some(element) = node.element_data() {
+                match &*element.name.local {
+                    "li" if !tag_found => {
+                        place.tag = "li";
+                        tag_found = true;
+                    }
+                    "ul" | "ol" if place.tag == "li" && place.list.is_none() => {
+                        let tag = if &*element.name.local == "ol" {
+                            "ol"
+                        } else {
+                            "ul"
+                        };
+                        place.list = Some((node.id, tag));
+                    }
+                    name @ ("h1" | "h2" | "h3" | "h4" | "h5" | "h6") if !tag_found => {
+                        place.tag = match name {
+                            "h1" => "h1",
+                            "h2" => "h2",
+                            "h3" => "h3",
+                            "h4" => "h4",
+                            "h5" => "h5",
+                            _ => "h6",
+                        };
+                        tag_found = true;
+                    }
+                    "blockquote" => place.quotes += 1,
+                    _ => {}
+                }
+            }
+            current = node.parent.and_then(|id| document.get_node(id));
+        }
+        place
+    }
+}
+
+/// How one piece of text is shown.
+#[derive(Clone, Default, PartialEq)]
+struct Look {
+    bold: bool,
+    italic: bool,
+    underline: bool,
+    link: Option<String>,
+}
+
+impl Look {
+    /// Read from the node the piece of text belongs to, up to the text block.
+    fn of(document: &BaseDocument, span: NodeId, block: NodeId) -> Self {
+        let mut look = Look::default();
+        let styled = document
+            .get_node(span)
+            .and_then(|node| {
+                if node.is_text_node() {
+                    node.parent
+                } else {
+                    Some(node.id)
+                }
+            })
+            .and_then(|id| document.get_node(id));
+        if let Some(styles) = styled.and_then(|node| node.primary_styles()) {
+            let font = styles.get_font();
+            look.bold = font.font_weight.value() >= 600.0;
+            look.italic = font.font_style != style::values::computed::font::FontStyle::NORMAL;
+            look.underline = styles
+                .get_text()
+                .text_decoration_line
+                .contains(style::values::specified::TextDecorationLine::UNDERLINE);
+        }
+        let mut current = document.get_node(span);
+        while let Some(node) = current {
+            if let Some(element) = node.element_data()
+                && &*element.name.local == "a"
+                && let Some(target) = element.attr(blitz_dom::local_name!("href"))
+            {
+                let target = target.trim();
+                if !target.is_empty() && !target.starts_with('#') {
+                    look.link = Some(target.to_owned());
+                }
+                break;
+            }
+            if node.id == block {
+                break;
+            }
+            current = node.parent.and_then(|id| document.get_node(id));
+        }
+        // A link is underlined by its own style; that is not an underline
+        // of its own.
+        if look.link.is_some() {
+            look.underline = false;
+        }
+        look
+    }
+
+    fn open(&self, out: &mut String) {
+        if let Some(target) = &self.link {
+            out.push_str(&format!("<a href=\"{}\">", escape(target)));
+        }
+        if self.bold {
+            out.push_str("<b>");
+        }
+        if self.italic {
+            out.push_str("<i>");
+        }
+        if self.underline {
+            out.push_str("<u>");
+        }
+    }
+
+    fn close(&self, out: &mut String) {
+        if self.underline {
+            out.push_str("</u>");
+        }
+        if self.italic {
+            out.push_str("</i>");
+        }
+        if self.bold {
+            out.push_str("</b>");
+        }
+        if self.link.is_some() {
+            out.push_str("</a>");
+        }
+    }
+}
+
+/// The selected part `start..end` of one text block, with its looks.
+fn inline_html(
+    document: &BaseDocument,
+    block: NodeId,
+    layout: &blitz_dom::node::TextLayout,
+    start: usize,
+    end: usize,
+) -> String {
+    // Which node each piece of the text belongs to, from Parley's clusters.
+    let mut pieces: Vec<(std::ops::Range<usize>, NodeId)> = Vec::new();
+    for line in layout.layout.lines() {
+        for run in line.runs() {
+            for cluster in run.clusters() {
+                let range = cluster.text_range();
+                let range = range.start.max(start)..range.end.min(end);
+                if range.is_empty() {
+                    continue;
+                }
+                let id = cluster.style().brush.id;
+                match pieces.last_mut() {
+                    Some((last, last_id)) if *last_id == id && last.end == range.start => {
+                        last.end = range.end;
+                    }
+                    _ => pieces.push((range, id)),
+                }
+            }
+        }
+    }
+    let mut out = String::new();
+    let mut previous: Option<Look> = None;
+    for (range, id) in pieces {
+        let Some(text) = layout.text.get(range.clone()) else {
+            continue;
+        };
+        let text: String = text
+            .char_indices()
+            .filter(|(pos, _)| !layout.is_inline_box_char(range.start + pos))
+            .map(|(_, character)| character)
+            .collect();
+        if text.is_empty() {
+            continue;
+        }
+        let look = Look::of(document, id, block);
+        if previous.as_ref() != Some(&look) {
+            if let Some(previous) = &previous {
+                previous.close(&mut out);
+            }
+            look.open(&mut out);
+            previous = Some(look);
+        }
+        out.push_str(&escape(&text).replace('\n', "<br>"));
+    }
+    if let Some(previous) = &previous {
+        previous.close(&mut out);
+    }
+    out
+}
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 /// The vertical range (logical points) the selection spans
