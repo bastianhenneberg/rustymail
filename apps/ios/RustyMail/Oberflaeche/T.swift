@@ -596,6 +596,22 @@ enum T {
     static var replySuggestionReady: String { NSLocalizedString("reply_suggestion_ready", comment: "") }
     /// Erneut versuchen
     static var retry: String { NSLocalizedString("retry", comment: "") }
+    /// Ändern
+    static var reviseReply: String { NSLocalizedString("revise_reply", comment: "") }
+    /// Was soll anders sein? Zum Beispiel: fünf Termine vorschlagen
+    static var reviseReplyPlaceholder: String { NSLocalizedString("revise_reply_placeholder", comment: "") }
+    /// Gespräch, Entwurf und Anweisungen sind zusammen zu lang für den Assistenten (Zeichen: {chars}, höchstens {limit}). Fass dich kürzer oder lass die Antwort neu vorschlagen.
+    static func reviseTooLong(_ chars: Int, _ limit: Int) -> String {
+        String.localizedStringWithFormat(NSLocalizedString("revise_too_long", comment: ""), chars, limit)
+    }
+    /// Eingearbeitet: {instructions}
+    static func revisedBy(_ instructions: String) -> String {
+        String.localizedStringWithFormat(NSLocalizedString("revised_by", comment: ""), instructions)
+    }
+    /// {who} überarbeitet den Vorschlag …
+    static func revisingReply(_ who: String) -> String {
+        String.localizedStringWithFormat(NSLocalizedString("revising_reply", comment: ""), who)
+    }
     /// Übernommen
     static var revisionApplied: String { NSLocalizedString("revision_applied", comment: "") }
     /// Speichern

@@ -67,6 +67,8 @@ class GespraechStapelTest {
 
             override fun suggestReply() = Unit
 
+            override fun reviseReply(instruction: String) = Unit
+
             override fun openReply() = Unit
 
             override fun closeReply() = Unit

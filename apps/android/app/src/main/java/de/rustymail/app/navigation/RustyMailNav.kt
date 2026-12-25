@@ -10,7 +10,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -342,10 +341,6 @@ private fun Gespraech(
         viewModel { SummaryViewModel(graph.kern, Gespraechsort(route.ordnerId, route.threadId), texts = graph.texts) }
     val attachments = attachments(graph)
     val ort = Gespraechsort(route.ordnerId, route.threadId)
-    DisposableEffect(ort) {
-        graph.suggestions.enter(ort)
-        onDispose { graph.suggestions.leave(ort) }
-    }
     // Wieder oben im Stapel, also zurück aus der Schreibmaske — oder aus den Einstellungen des Assistenten.
     val oben = navigation.stapel.lastOrNull() == route
     var verdeckt by rememberSaveable { mutableStateOf(false) }
@@ -413,9 +408,11 @@ private fun Gespraech(
                 override fun suggestReply() {
                     val now = gespraech.zustand.value
                     antwortziel(now.nachrichten, now.stapel)?.let {
-                        graph.suggestions.suggestReply(ort, it.id, ::open)
+                        graph.suggestions.suggestReply(ort, it.id)
                     }
                 }
+
+                override fun reviseReply(instruction: String) = graph.suggestions.reviseReply(ort, instruction)
 
                 override fun openReply() = graph.suggestions.openReply(ort, ::open)
 

@@ -4536,6 +4536,93 @@
         }
       }
     },
+    "revise_reply" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ändern"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revise"
+          }
+        }
+      }
+    },
+    "revise_reply_placeholder" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Was soll anders sein? Zum Beispiel: fünf Termine vorschlagen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "What should be different? For example: suggest five dates"
+          }
+        }
+      }
+    },
+    "revise_too_long" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gespräch, Entwurf und Anweisungen sind zusammen zu lang für den Assistenten (Zeichen: %1$lld, höchstens %2$lld). Fass dich kürzer oder lass die Antwort neu vorschlagen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conversation, draft and instructions together are too long for the assistant (characters: %1$lld, at most %2$lld). Be briefer or have the reply suggested anew."
+          }
+        }
+      }
+    },
+    "revised_by" : {
+      "comment" : "Under the suggestion: the instructions of this round, separated by a dot.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eingearbeitet: %1$@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Worked in: %1$@"
+          }
+        }
+      }
+    },
+    "revising_reply" : {
+      "comment" : "{who} as in summarizing.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ überarbeitet den Vorschlag …"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ is revising the suggestion …"
+          }
+        }
+      }
+    },
     "revision_applied" : {
       "comment" : "Shown for a moment after a revision, with the button Undo.",
       "extractionState" : "manual",

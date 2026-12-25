@@ -871,28 +871,6 @@ de = "Ergänzung zu deiner Nachricht"
 en = "Addition to your message"
 note = "The same heading when the open message is one's own."
 
-[revise_reply_placeholder]
-de = "Was soll anders sein? Zum Beispiel: fünf Termine vorschlagen"
-en = "What should be different? For example: suggest five dates"
-
-[revise_reply]
-de = "Ändern"
-en = "Revise"
-
-[revising_reply]
-de = "{who} überarbeitet den Vorschlag …"
-en = "{who} is revising the suggestion …"
-note = "{who} as in summarizing."
-
-[revised_by]
-de = "Eingearbeitet: {instructions}"
-en = "Worked in: {instructions}"
-note = "Under the suggestion: the instructions of this round, separated by a dot."
-
-[revise_too_long]
-de = "Gespräch, Entwurf und Anweisungen sind zusammen zu lang für den Assistenten (Zeichen: {chars:n}, höchstens {limit:n}). Fass dich kürzer oder lass die Antwort neu vorschlagen."
-en = "Conversation, draft and instructions together are too long for the assistant (characters: {chars:n}, at most {limit:n}). Be briefer or have the reply suggested anew."
-
 [suggest_folder_tooltip]
 de = "Einen Ordner für das Gespräch vorschlagen lassen. Verschoben wird nichts."
 en = "Have a folder suggested for the conversation. Nothing is moved."

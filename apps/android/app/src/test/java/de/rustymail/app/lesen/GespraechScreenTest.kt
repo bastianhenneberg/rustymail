@@ -7,17 +7,27 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import de.rustymail.app.materialDismiss
@@ -88,6 +98,10 @@ class GespraechScreenTest {
 
             override fun suggestReply() {
                 asked += "reply"
+            }
+
+            override fun reviseReply(instruction: String) {
+                asked += "revise $instruction"
             }
 
             override fun openReply() {
@@ -214,12 +228,45 @@ class GespraechScreenTest {
         val look = ReadingLook(summary = SummaryState(available = true), suggestions = suggestions)
         compose.setContent { GespraechScreen("Betreff", zustand, aktionen, bilder, look) }
         assertEquals(emptyList<String>(), asked)
-        compose.onNodeWithText("Als Antwort öffnen").performClick()
-        compose.onNodeWithText("Verschieben nach Kunden / Müller").performScrollTo().performClick()
+        compose.onNodeWithText("Gern.").assertExists()
+        compose.onNodeWithText("Ändern").assertIsNotEnabled()
+        compose.onNodeWithText("Als Antwort öffnen").performScrollTo().performClick()
+        val move = "Verschieben nach Kunden / Müller"
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(move))
+        compose.onNodeWithText(move).performClick()
         compose.onNodeWithContentDescription("Mehr").performClick()
         compose.onNodeWithText("Ordner vorschlagen").performClick()
         assertEquals(listOf("open", "move k1/Kunden", "folder"), asked)
         assertEquals(emptyList<Pair<ComposeKind, String>>(), geschrieben)
+    }
+
+    /** As on the desktop: the instruction stays until it is worked in, the old text while a new one is written. */
+    @Test
+    fun a_suggested_reply_is_revised_in_the_card() {
+        val zustand = GespraechZustand(nachrichten = listOf(nachricht("n1", Body.Text("Guten Tag"))), laedt = false)
+        var reply by mutableStateOf(Suggestion.Reply("Gern.", "von Claude", "n1"))
+        compose.setContent {
+            val look = ReadingLook(suggestions = ConversationSuggestions(reply))
+            GespraechScreen("Betreff", zustand, aktionen, bilder, look)
+        }
+        val field = compose.onNode(hasSetTextAction())
+        field.performScrollTo().performTextInput("fünf Termine")
+        compose.onNodeWithText("Ändern").performScrollTo().performClick()
+        assertEquals(listOf("revise fünf Termine"), asked)
+
+        reply = reply.copy(revising = "Claude überarbeitet den Vorschlag …")
+        compose.onNodeWithText("Gern.").assertExists()
+        compose.onNodeWithText("Claude überarbeitet den Vorschlag …").assertExists()
+        compose.onNodeWithText("Als Antwort öffnen").assertIsNotEnabled()
+
+        reply = reply.copy(revising = null, problem = Summary.Failed("Zu lang.", toSettings = false))
+        compose.onNodeWithText("Zu lang.").assertExists()
+        field.assert(hasText("fünf Termine"))
+
+        reply = Suggestion.Reply("Montag oder Dienstag?", "von Claude", "n1", listOf("fünf Termine"))
+        compose.onNodeWithText("Montag oder Dienstag?").assertExists()
+        compose.onNodeWithText("Eingearbeitet: fünf Termine").assertExists()
+        field.assert(hasText("fünf Termine").not())
     }
 
     @Test

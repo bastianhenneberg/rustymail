@@ -1,14 +1,25 @@
 package de.rustymail.app.lesen
 
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import de.rustymail.app.R
 
 /** The suggested reply as long as it is not open as a reply. */
@@ -19,10 +30,56 @@ internal fun ReplyCard(
     toSettings: () -> Unit,
 ) = SuggestionCard(reply, stringResource(R.string.reply_suggestion), actions::closeReply, toSettings) {
     if (reply is Suggestion.Reply) {
-        Text(stringResource(R.string.reply_suggestion_ready), style = MaterialTheme.typography.bodyMedium)
-        Button(onClick = actions::openReply) { Text(stringResource(R.string.open_as_reply)) }
+        val free = reply.revising == null
+        Text(
+            reply.text,
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.alpha(if (free) 1f else BEING_REVISED),
+        )
+        if (reply.instructions.isNotEmpty()) {
+            Text(
+                stringResource(R.string.revised_by, reply.instructions.joinToString(" · ")),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        reply.revising?.let {
+            Text(it, style = MaterialTheme.typography.bodyMedium)
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+        reply.problem?.let { NoticeBody(it, toSettings) }
+        ReviseField(reply, free, actions::reviseReply)
+        Button(onClick = actions::openReply, enabled = free) { Text(stringResource(R.string.open_as_reply)) }
+        Text(stringResource(R.string.reply_suggestion_ready), style = MaterialTheme.typography.bodySmall)
     }
 }
+
+/** What should be different. Empty again once it is worked in; after an error it stays. */
+@Composable
+private fun ReviseField(
+    reply: Suggestion.Reply,
+    free: Boolean,
+    revise: (String) -> Unit,
+) {
+    var instruction by rememberSaveable(reply.answered, reply.instructions) { mutableStateOf("") }
+    val send = { if (instruction.isNotBlank()) revise(instruction) }
+    OutlinedTextField(
+        value = instruction,
+        onValueChange = { instruction = it },
+        enabled = free,
+        // Too long for a label: above the frame it would run into the suggestion.
+        placeholder = { Text(stringResource(R.string.revise_reply_placeholder)) },
+        keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = ImeAction.Send),
+        keyboardActions = KeyboardActions(onSend = { send() }),
+        maxLines = 4,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedButton(onClick = send, enabled = free && instruction.isNotBlank()) {
+        Text(stringResource(R.string.revise_reply))
+    }
+}
+
+/** The old text while a new one is written. */
+private const val BEING_REVISED = 0.5f
 
 /** The suggested folder. Only the tap on the button moves the conversation. */
 @Composable

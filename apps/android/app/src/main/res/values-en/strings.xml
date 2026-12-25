@@ -301,6 +301,11 @@
     <string name="reply_suggestion">Reply suggestion</string>
     <string name="reply_suggestion_ready">The suggestion is ready. It becomes a draft; it is sent only when you press “Send”.</string>
     <string name="retry">Try again</string>
+    <string name="revise_reply">Revise</string>
+    <string name="revise_reply_placeholder">What should be different? For example: suggest five dates</string>
+    <string name="revise_too_long">Conversation, draft and instructions together are too long for the assistant (characters: %1$d, at most %2$d). Be briefer or have the reply suggested anew.</string>
+    <string name="revised_by">Worked in: %1$s</string>
+    <string name="revising_reply">%1$s is revising the suggestion …</string>
     <string name="revision_applied">Applied</string>
     <string name="row_selected">selected</string>
     <string name="save">Save</string>

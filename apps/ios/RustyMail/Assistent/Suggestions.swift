@@ -14,11 +14,21 @@ struct SuggestedReply: Hashable {
     let answered: String
 }
 
+/// A suggested reply in its card. While a revision runs (`revising`: who is
+/// doing what) or has failed (`problem`) the text stays.
+struct ReplyRound: Equatable {
+    var reply: SuggestedReply
+    /// What is worked into the text, oldest first.
+    var instructions: [String] = []
+    var revising: String?
+    var problem: AssistantNotice?
+}
+
 /// What a conversation shows of a suggested reply or folder.
 enum Suggestion: Equatable {
     /// Who is doing what.
     case running(String)
-    case reply(SuggestedReply)
+    case reply(ReplyRound)
     /// `name` is the folder's whole path.
     case folder(id: String, name: String, origin: String)
     case noFolder(origin: String)
@@ -43,37 +53,26 @@ final class Suggestions {
     private let quelle: any KernQuelle
     @ObservationIgnored private var replyTasks: [ConversationPlace: Task<Void, Never>] = [:]
     @ObservationIgnored private var folderTasks: [ConversationPlace: Task<Void, Never>] = [:]
-    /// The conversation in front of the person.
-    @ObservationIgnored private var inFront: ConversationPlace?
 
     init(quelle: any KernQuelle) {
         self.quelle = quelle
     }
 
-    func enter(_ place: ConversationPlace) {
-        inFront = place
-    }
-
-    func leave(_ place: ConversationPlace) {
-        if inFront == place { inFront = nil }
-    }
-
     /// Asks for a reply to `answered`, the same message „Antworten“ means
     /// (`antwortziel`). The core hands the model the conversation only up to
-    /// there, so newer mail does not change the answer. If the person is still in the
-    /// conversation when it arrives, `open` opens it; otherwise the card waits.
+    /// there, so newer mail does not change the answer. The card shows it, to be
+    /// revised (`reviseReply`) or opened (`openReply`).
     @discardableResult
-    func suggestReply(_ place: ConversationPlace, answered: String, open: @escaping @MainActor (SuggestedReply) -> Void) -> Task<Void, Never> {
+    func suggestReply(_ place: ConversationPlace, answered: String) -> Task<Void, Never> {
         replyTasks[place]?.cancel()
         let task = Task {
             let result = await ask(place, \.reply, T.suggestingReply) { kern, origin in
                 let text = try await kern.assistentAntwortVorschlagen(ordnerId: place.folderId, threadId: place.threadId, nachrichtId: answered)
-                return .reply(SuggestedReply(text: text, origin: origin, answered: answered))
+                return .reply(ReplyRound(reply: SuggestedReply(text: text, origin: origin, answered: answered)))
             }
             // Closed or asked again while running: the answer is dropped.
             guard !Task.isCancelled else { return }
             change(place) { $0.reply = result }
-            if inFront == place { openReply(place, open: open) }
         }
         replyTasks[place] = task
         return task
@@ -81,9 +80,52 @@ final class Suggestions {
 
     /// „Als Antwort öffnen“: opens the waiting reply.
     func openReply(_ place: ConversationPlace, open: (SuggestedReply) -> Void) {
-        guard case let .reply(reply)? = shown[place]?.reply else { return }
+        guard case let .reply(round)? = shown[place]?.reply, round.revising == nil else { return }
         closeReply(place)
-        open(reply)
+        open(round.reply)
+    }
+
+    /// „Ändern“: the model gets the text so far and every instruction of this
+    /// round. The old text stays until a new one is there.
+    @discardableResult
+    func reviseReply(_ place: ConversationPlace, _ instruction: String) -> Task<Void, Never>? {
+        let new = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard case let .reply(before)? = shown[place]?.reply, before.revising == nil, !new.isEmpty else { return nil }
+        let all = before.instructions + [new]
+        replyTasks[place]?.cancel()
+        let task = Task {
+            var round = before
+            round.problem = nil
+            do {
+                let kern = try await quelle.kern()
+                let source = try await kern.assistentEinstellung()
+                guard let author = origin(source) else { throw AssistantError.Off }
+                guard !Task.isCancelled else { return }
+                round.revising = runningSentence(T.revisingReply, source)
+                change(place) { $0.reply = .reply(round) }
+                let text = try await kern.assistentAntwortUeberarbeiten(
+                    ordnerId: place.folderId, threadId: place.threadId, nachrichtId: before.reply.answered,
+                    entwurf: before.reply.text, anweisungen: all
+                )
+                round = ReplyRound(reply: SuggestedReply(text: text, origin: author, answered: before.reply.answered), instructions: all)
+            } catch {
+                round.revising = nil
+                round.problem = Self.revisionNotice(error)
+            }
+            // Closed while running: the answer is dropped.
+            guard !Task.isCancelled else { return }
+            change(place) { $0.reply = .reply(round) }
+        }
+        replyTasks[place] = task
+        return task
+    }
+
+    /// „Too long“ is about all of the round here, not about the conversation alone.
+    private static func revisionNotice(_ error: any Error) -> AssistantNotice {
+        if case let AssistantError.TooLong(chars, limit) = error {
+            return .failed(T.reviseTooLong(Int(chars), Int(limit)), settings: false)
+        }
+        return AssistantNotice(error)
     }
 
     @discardableResult
@@ -147,9 +189,11 @@ final class Suggestions {
     }
 }
 
-/// The waiting reply. It becomes a draft only by the tap on the button.
+/// The suggested reply, and the field that has it revised. It becomes a draft
+/// only by the tap on the button.
 struct ReplyCard: View {
     let reply: Suggestion
+    let revise: (String) -> Void
     let open: () -> Void
     let openSettings: () -> Void
     let close: () -> Void
@@ -158,25 +202,75 @@ struct ReplyCard: View {
         switch reply {
         case let .running(sentence):
             RunningCard(sentence: sentence, close: close)
-        case let .reply(reply):
-            AssistantCard {
-                VStack(alignment: .leading, spacing: 8) {
-                    AssistantCardHead(name: T.replySuggestion, origin: reply.origin, close: close)
-                    Text(T.replySuggestionReady)
-                        .font(.subheadline)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button(T.openAsReply, action: open)
-                        .buttonStyle(.borderedProminent)
-                        .accessibilityIdentifier("alsAntwortOeffnen")
-                }
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("antwortvorschlag")
+        case let .reply(round):
+            ReplyRoundCard(round: round, revise: revise, open: open, openSettings: openSettings, close: close)
         case let .trouble(notice):
             AssistantNoticeCard(notice: notice, openSettings: openSettings, close: close)
         case .folder, .noFolder:
             EmptyView()
         }
+    }
+}
+
+private struct ReplyRoundCard: View {
+    let round: ReplyRound
+    let revise: (String) -> Void
+    let open: () -> Void
+    let openSettings: () -> Void
+    let close: () -> Void
+    @State private var instruction = ""
+    @Environment(\.farben) private var farben
+
+    private var free: Bool { round.revising == nil }
+    private var blank: Bool { instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    var body: some View {
+        AssistantCard {
+            VStack(alignment: .leading, spacing: 10) {
+                AssistantCardHead(name: T.replySuggestion, origin: round.reply.origin, close: close)
+                Text(round.reply.text)
+                    .foregroundStyle(farben.text)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .opacity(free ? 1 : 0.5)
+                    .accessibilityIdentifier("antwortvorschlagText")
+                if !round.instructions.isEmpty {
+                    quiet(T.revisedBy(round.instructions.joined(separator: " · ")))
+                        .accessibilityIdentifier("eingearbeitet")
+                }
+                if let sentence = round.revising {
+                    AssistantRunning(sentence: sentence)
+                }
+                if let problem = round.problem {
+                    AssistantNoticeBody(notice: problem, openSettings: openSettings)
+                }
+                TextField(T.reviseReplyPlaceholder, text: $instruction, axis: .vertical)
+                    .lineLimit(2...4)
+                    .textFieldStyle(.roundedBorder)
+                    .disabled(!free)
+                    .accessibilityIdentifier("antwortAendernFeld")
+                Button(T.reviseReply) { revise(instruction) }
+                    .buttonStyle(.bordered)
+                    .disabled(!free || blank)
+                    .accessibilityIdentifier("antwortAendern")
+                Button(T.openAsReply, action: open)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!free)
+                    .accessibilityIdentifier("alsAntwortOeffnen")
+                quiet(T.replySuggestionReady)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("antwortvorschlag")
+        // Worked in: the field is free for the next one. After an error it stays.
+        .onChange(of: round.instructions) { instruction = "" }
+    }
+
+    private func quiet(_ text: String) -> some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 

@@ -27,11 +27,18 @@ sealed interface Suggestion {
         val sentence: String,
     ) : Suggestion
 
-    /** A reply to the message [answered]. It becomes a draft when a person opens it. */
+    /**
+     * A reply to the message [answered]. It becomes a draft when a person opens it.
+     * [instructions] are worked into [text], oldest first. While a revision runs
+     * ([revising]: who is doing what) or has failed ([problem]) the text stays.
+     */
     data class Reply(
         val text: String,
         val origin: String,
         val answered: String,
+        val instructions: List<String> = emptyList(),
+        val revising: String? = null,
+        val problem: Summary? = null,
     ) : Suggestion
 
     /** [name] is the folder's whole path. */
@@ -101,27 +108,15 @@ class Suggestions(
     private val replyJobs = HashMap<Gespraechsort, Job>()
     private val folderJobs = HashMap<Gespraechsort, Job>()
 
-    /** The conversation in front of the person. */
-    private var inFront: Gespraechsort? = null
-
-    fun enter(ort: Gespraechsort) {
-        inFront = place(ort)
-    }
-
-    fun leave(ort: Gespraechsort) {
-        if (inFront == place(ort)) inFront = null
-    }
-
     /**
      * Asks for a reply to [answered], the same message „Antworten“ means
      * ([antwortziel]). The core hands the model the conversation only up to
-     * there, so newer mail does not change the answer. If the person is still in the
-     * conversation when it arrives, [open] opens it; otherwise the card waits.
+     * there, so newer mail does not change the answer. The card shows it, to be
+     * revised ([reviseReply]) or opened ([openReply]).
      */
     fun suggestReply(
         ort: Gespraechsort,
         answered: String,
-        open: (Suggestion.Reply) -> Unit,
     ) {
         val key = place(ort)
         replyJobs.remove(key)?.cancel()
@@ -133,7 +128,41 @@ class Suggestions(
                         Suggestion.Reply(text, origin, answered)
                     }
                 change(key) { it.copy(reply = shown) }
-                if (shown is Suggestion.Reply && inFront == key) open(shown)
+            }
+    }
+
+    /**
+     * „Ändern“: the model gets the text so far and every instruction of this
+     * round. The old text stays until a new one is there.
+     */
+    fun reviseReply(
+        ort: Gespraechsort,
+        instruction: String,
+    ) {
+        val key = place(ort)
+        val before = stateFlow.value[key]?.reply as? Suggestion.Reply ?: return
+        val new = instruction.trim()
+        if (new.isEmpty() || before.revising != null) return
+        replyJobs.remove(key)?.cancel()
+        replyJobs[key] =
+            scope.launch {
+                val shown =
+                    ask(key, R.string.revising_reply, { showRevising(before, it) }) { kern, origin ->
+                        val all = before.instructions + new
+                        val text =
+                            kern.assistantReviseReply(key.ordnerId, key.threadId, before.answered, before.text, all)
+                        Suggestion.Reply(text, origin, before.answered, all)
+                    }
+                val next =
+                    when (shown) {
+                        is Suggestion.Reply -> shown
+
+                        is Suggestion.Trouble -> before.copy(problem = shown.notice)
+
+                        // The source was switched off since.
+                        else -> before.copy(problem = display(texts, AssistantException.Off(), errorText))
+                    }
+                change(key) { it.copy(reply = next) }
             }
     }
 
@@ -142,7 +171,7 @@ class Suggestions(
         ort: Gespraechsort,
         open: (Suggestion.Reply) -> Unit,
     ) {
-        (stateFlow.value[place(ort)]?.reply as? Suggestion.Reply)?.let(open)
+        (stateFlow.value[place(ort)]?.reply as? Suggestion.Reply)?.takeIf { it.revising == null }?.let(open)
     }
 
     fun suggestFolder(ort: Gespraechsort) {
@@ -190,9 +219,21 @@ class Suggestions(
                 request(kern, origin)
             }
         } catch (error: AssistantException) {
-            Suggestion.Trouble(display(texts, error, errorText))
+            Suggestion.Trouble(notice(error, sentence))
         } catch (error: CoreException) {
             Suggestion.Trouble(Summary.Failed(texts.coreError(error), toSettings = false))
+        }
+
+    /** „Too long“ is about all of the round in a revision, not about the conversation alone. */
+    private fun notice(
+        error: AssistantException,
+        sentence: Int,
+    ): Summary =
+        if (error is AssistantException.TooLong && sentence == R.string.revising_reply) {
+            val text = texts.get(R.string.revise_too_long, error.chars.toLong(), error.limit.toLong())
+            Summary.Failed(text, toSettings = false)
+        } else {
+            display(texts, error, errorText)
         }
 
     private fun change(
@@ -221,6 +262,11 @@ class Suggestions(
 private fun place(ort: Gespraechsort) = ort.copy(markiert = false)
 
 private fun ConversationSuggestions.withReply(reply: Suggestion) = copy(reply = reply)
+
+private fun ConversationSuggestions.showRevising(
+    before: Suggestion.Reply,
+    running: Suggestion,
+) = copy(reply = before.copy(revising = (running as? Suggestion.Running)?.sentence, problem = null))
 
 private fun ConversationSuggestions.withFolder(folder: Suggestion) = copy(folder = folder)
 

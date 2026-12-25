@@ -301,6 +301,11 @@
     <string name="reply_suggestion">Antwortvorschlag</string>
     <string name="reply_suggestion_ready">Der Vorschlag liegt bereit. Er wird ein Entwurf; gesendet wird erst, wenn du auf „Senden“ drückst.</string>
     <string name="retry">Erneut versuchen</string>
+    <string name="revise_reply">Ändern</string>
+    <string name="revise_reply_placeholder">Was soll anders sein? Zum Beispiel: fünf Termine vorschlagen</string>
+    <string name="revise_too_long">Gespräch, Entwurf und Anweisungen sind zusammen zu lang für den Assistenten (Zeichen: %1$d, höchstens %2$d). Fass dich kürzer oder lass die Antwort neu vorschlagen.</string>
+    <string name="revised_by">Eingearbeitet: %1$s</string>
+    <string name="revising_reply">%1$s überarbeitet den Vorschlag …</string>
     <string name="revision_applied">Übernommen</string>
     <string name="row_selected">ausgewählt</string>
     <string name="save">Speichern</string>

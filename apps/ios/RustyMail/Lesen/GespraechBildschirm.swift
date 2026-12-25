@@ -170,8 +170,6 @@ struct GespraechBildschirm: View {
                 Task { await modell.schlummern(bis: bis) }
             }
         }
-        .onAppear { inFront(app.schreiben == nil) }
-        .onDisappear { inFront(false) }
         .task { await modell.laden() }
         .task { await modell.hoeren(umgebung.ereignisse.strom()) }
         // Again on every return, e.g. from the assistant's settings.
@@ -181,7 +179,6 @@ struct GespraechBildschirm: View {
         .onChange(of: app.schreiben) { _, neu in
             // Zurück aus der Schreibmaske: die eben gesendete Antwort aus
             // „Gesendet“ holen; das Ereignis des Abgleichs zieht sie nach.
-            inFront(neu == nil)
             if neu == nil { Task { await umgebung.gesendet.holen(modell.kontoId) } }
         }
         .task { sperre = await Sperrliste.holen().map(Sperre.da) ?? .fehlt }
@@ -206,6 +203,7 @@ struct GespraechBildschirm: View {
         if let reply = shown?.reply {
             ReplyCard(
                 reply: reply,
+                revise: { umgebung.suggestions.reviseReply(place, $0) },
                 open: { umgebung.suggestions.openReply(place, open: openSuggested) },
                 openSettings: { app.oeffnen(.assistant) },
                 close: { umgebung.suggestions.closeReply(place) }
@@ -239,7 +237,7 @@ struct GespraechBildschirm: View {
             Button {
                 guard let answered else { return }
                 toTop()
-                umgebung.suggestions.suggestReply(place, answered: answered, open: openSuggested)
+                umgebung.suggestions.suggestReply(place, answered: answered)
             } label: {
                 Label(T.suggestReply, systemImage: "arrowshape.turn.up.left")
             }
@@ -266,12 +264,6 @@ struct GespraechBildschirm: View {
             await modell.verschieben(nachOrdnerId: folderId, name: name)
             if modell.weg { umgebung.suggestions.closeFolder(place) }
         }
-    }
-
-    /// In front only while no compose form lies above it.
-    private func inFront(_ yes: Bool) {
-        guard yes else { return umgebung.suggestions.leave(place) }
-        umgebung.suggestions.enter(place)
     }
 
     private func offen(_ nachricht: MessageInfo, bezug: String?, above: Bool, below: Bool) -> some View {

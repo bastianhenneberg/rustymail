@@ -18,6 +18,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -31,6 +32,8 @@ class SuggestionsTest {
     private var folder: () -> FolderSuggestion? = { FolderSuggestion("k1/Kunden/Müller", "Kunden / Müller") }
     private val opened = mutableListOf<Suggestion.Reply>()
     private val askedFor = mutableListOf<String>()
+    private val revisions = mutableListOf<List<String>>()
+    private var revision: suspend () -> String = { error("not asked for") }
 
     private val kern =
         object : CoreInterface by unbenutzterKern() {
@@ -51,6 +54,17 @@ class SuggestionsTest {
                 return reply.await()
             }
 
+            override suspend fun assistantReviseReply(
+                folderId: String,
+                threadId: String,
+                messageId: String,
+                draft: String,
+                instructions: List<String>,
+            ): String {
+                revisions += listOf(messageId, draft) + instructions
+                return revision()
+            }
+
             override suspend fun assistantSuggestFolder(
                 folderId: String,
                 threadId: String,
@@ -64,12 +78,12 @@ class SuggestionsTest {
 
     private fun Suggestions.shown() = state.value[ort] ?: ConversationSuggestions()
 
+    /** As on the desktop: the card shows it, and only the tap opens it. */
     @Test
-    fun a_reply_opens_when_the_person_is_still_there() =
+    fun a_reply_waits_in_the_card_until_it_is_opened() =
         runTest(haupt.dispatcher) {
             val suggestions = suggestions()
-            suggestions.enter(ort)
-            suggestions.suggestReply(ort, "n1", opened::add)
+            suggestions.suggestReply(ort, "n1")
             testScheduler.advanceUntilIdle()
             assertEquals(
                 Suggestion.Running(
@@ -80,31 +94,95 @@ class SuggestionsTest {
             )
             reply.complete("Gern am [Datum].")
             testScheduler.advanceUntilIdle()
-            assertEquals(listOf(Suggestion.Reply("Gern am [Datum].", "von Ollama qwen3:8b", "n1")), opened)
+            assertEquals(Suggestion.Reply("Gern am [Datum].", ORIGIN, "n1"), suggestions.shown().reply)
+            suggestions.openReply(ort, opened::add)
+            assertEquals(listOf(Suggestion.Reply("Gern am [Datum].", ORIGIN, "n1")), opened)
 
             suggestions.closeReply(ort)
             assertNull(suggestions.shown().reply)
             val handover = ReplyHandover()
             handover.put(opened.single())
             assertNull("another message", handover.take("n2"))
-            assertEquals(SuggestedReply("Gern am [Datum].", "von Ollama qwen3:8b"), handover.take("n1"))
+            assertEquals(SuggestedReply("Gern am [Datum].", ORIGIN), handover.take("n1"))
             assertNull("only once", handover.take("n1"))
         }
 
-    /** Whoever has gone elsewhere is not interrupted: the card waits. */
+    /** Every round sends the text so far and all instructions, the new one last. */
     @Test
-    fun elsewhere_the_card_waits() =
+    fun a_revision_builds_on_the_ones_before() =
         runTest(haupt.dispatcher) {
             val suggestions = suggestions()
-            suggestions.enter(ort)
-            suggestions.suggestReply(ort, "n1", opened::add)
-            suggestions.leave(ort)
             reply.complete("Gern.")
+            suggestions.suggestReply(ort, "n1")
             testScheduler.advanceUntilIdle()
-            assertEquals(emptyList<Suggestion.Reply>(), opened)
-            assertEquals(Suggestion.Reply("Gern.", "von Ollama qwen3:8b", "n1"), suggestions.shown().reply)
+            suggestions.reviseReply(ort, "  ")
+            testScheduler.advanceUntilIdle()
+            assertEquals("nothing said, nothing asked", emptyList<List<String>>(), revisions)
+
+            revision = { "Montag, Dienstag?" }
+            suggestions.reviseReply(ort, " fünf Termine ")
+            testScheduler.advanceUntilIdle()
+            revision = { "Montag?" }
+            suggestions.reviseReply(ort, "kürzer")
+            testScheduler.advanceUntilIdle()
+            assertEquals(
+                listOf(
+                    listOf("n1", "Gern.", "fünf Termine"),
+                    listOf("n1", "Montag, Dienstag?", "fünf Termine", "kürzer"),
+                ),
+                revisions,
+            )
+            assertEquals(
+                Suggestion.Reply("Montag?", ORIGIN, "n1", listOf("fünf Termine", "kürzer")),
+                suggestions.shown().reply,
+            )
+        }
+
+    @Test
+    fun while_revising_the_old_text_stays_and_nothing_opens() =
+        runTest(haupt.dispatcher) {
+            val suggestions = suggestions()
+            reply.complete("Gern.")
+            suggestions.suggestReply(ort, "n1")
+            testScheduler.advanceUntilIdle()
+            val answer = CompletableDeferred<String>()
+            revision = answer::await
+            suggestions.reviseReply(ort, "kürzer")
+            testScheduler.advanceUntilIdle()
+            val running = suggestions.shown().reply as Suggestion.Reply
+            assertEquals("Gern.", running.text)
+            assertTrue(running.revising.orEmpty().startsWith("Ollama qwen3:8b überarbeitet den Vorschlag …"))
+            suggestions.reviseReply(ort, "länger")
             suggestions.openReply(ort, opened::add)
-            assertEquals(1, opened.size)
+            testScheduler.advanceUntilIdle()
+            assertEquals("one at a time", 1, revisions.size)
+            assertEquals(emptyList<Suggestion.Reply>(), opened)
+            suggestions.closeReply(ort)
+            answer.complete("Ja.")
+            testScheduler.advanceUntilIdle()
+            assertNull("closed stays closed", suggestions.shown().reply)
+        }
+
+    @Test
+    fun a_failed_revision_keeps_the_reply_and_says_why() =
+        runTest(haupt.dispatcher) {
+            val suggestions = suggestions()
+            reply.complete("Gern.")
+            suggestions.suggestReply(ort, "n1")
+            testScheduler.advanceUntilIdle()
+            revision = { throw AssistantException.TooLong(70_000u, 60_000u) }
+            suggestions.reviseReply(ort, "kürzer")
+            testScheduler.advanceUntilIdle()
+            val failed = suggestions.shown().reply as Suggestion.Reply
+            assertEquals(Suggestion.Reply("Gern.", ORIGIN, "n1"), failed.copy(problem = null))
+            val problem = failed.problem as Summary.Failed
+            assertTrue(problem.text, problem.text.startsWith("Gespräch, Entwurf und Anweisungen sind zusammen zu lang"))
+
+            source = AssistantSource.Off
+            suggestions.reviseReply(ort, "kürzer")
+            testScheduler.advanceUntilIdle()
+            val off = suggestions.shown().reply as Suggestion.Reply
+            assertEquals(Summary.Failed("Kern: Off", toSettings = true), off.problem)
         }
 
     /** The core is asked for exactly the open message; an earlier one keeps its reply. */
@@ -112,28 +190,25 @@ class SuggestionsTest {
     fun the_reply_answers_the_message_asked_for() =
         runTest(haupt.dispatcher) {
             val suggestions = suggestions()
-            suggestions.enter(ort)
-            suggestions.suggestReply(ort, "n1", opened::add)
+            suggestions.suggestReply(ort, "n1")
             reply.complete("Gern.")
             testScheduler.advanceUntilIdle()
-            suggestions.suggestReply(ort, "n2", opened::add)
+            suggestions.suggestReply(ort, "n2")
             testScheduler.advanceUntilIdle()
             assertEquals(listOf("n1", "n2"), askedFor)
-            assertEquals(listOf("n1", "n2"), opened.map { it.answered })
+            assertEquals("n2", (suggestions.shown().reply as Suggestion.Reply).answered)
         }
 
     @Test
     fun closed_while_running_stays_closed() =
         runTest(haupt.dispatcher) {
             val suggestions = suggestions()
-            suggestions.enter(ort)
-            suggestions.suggestReply(ort, "n1", opened::add)
+            suggestions.suggestReply(ort, "n1")
             testScheduler.advanceUntilIdle()
             suggestions.closeReply(ort)
             reply.complete("Gern.")
             testScheduler.advanceUntilIdle()
             assertNull(suggestions.shown().reply)
-            assertEquals(emptyList<Suggestion.Reply>(), opened)
         }
 
     @Test
@@ -181,5 +256,9 @@ class SuggestionsTest {
         assertEquals("n1", antwortziel(listOf(theirs, mine), Stapel(setOf("n1")))?.id)
         assertEquals("n2", antwortziel(listOf(theirs, mine), Stapel(setOf("n1", "n2")))?.id)
         assertNull(antwortziel(emptyList(), Stapel()))
+    }
+
+    private companion object {
+        const val ORIGIN = "von Ollama qwen3:8b"
     }
 }
