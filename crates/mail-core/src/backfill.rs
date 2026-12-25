@@ -7,10 +7,10 @@
 //!
 //! **What is compared is what is missing, not where to start.** A saved
 //! position ("I have everything up to UID 4711") is wrong: the server search
-//! files single old mails, and after a long holiday the full sync again
-//! fetches only the newest 200 and leaves a gap behind them. Backfill always
-//! takes the newest ones that are at the server and not here, and so closes
-//! such gaps too.
+//! files single old mails, and in the middle of a big block of new mail
+//! (`Core::sync_folder`, #11978) the newest 200 are here and those before them
+//! are not yet. Backfill always takes the newest ones that are at the server
+//! and not here, and so closes such gaps too.
 //!
 //! After that, backfilled mails are ordinary mails: the sync asks for all
 //! known ids, so flags and deletions come along.
