@@ -39,6 +39,11 @@ class Wache(
         }
     }
 
+    /** A network is there again, or another one: see [NetworkReturn]. */
+    fun networkBack() {
+        bereich.launch { sperre.withLock { if (vorn) laufende.values.forEach { it.nudge() } } }
+    }
+
     fun hintergrund() {
         bereich.launch {
             sperre.withLock {

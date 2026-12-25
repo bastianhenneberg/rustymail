@@ -31,6 +31,16 @@ final class Wache {
         }
     }
 
+    /// A network is there again, or another one: see `NetworkReturn`.
+    func networkBack() {
+        nacheinander { wache in
+            guard wache.vorn else { return }
+            for beobachtung in wache.laufende.values {
+                beobachtung.nudge()
+            }
+        }
+    }
+
     func hintergrund() {
         nacheinander { wache in
             wache.vorn = false

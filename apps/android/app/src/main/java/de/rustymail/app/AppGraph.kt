@@ -1,6 +1,7 @@
 package de.rustymail.app
 
 import android.content.Context
+import android.net.ConnectivityManager
 import android.os.SystemClock
 import android.os.storage.StorageManager
 import android.util.Log
@@ -22,6 +23,7 @@ import de.rustymail.app.kern.Farbwahl
 import de.rustymail.app.kern.KernQuelle
 import de.rustymail.app.kern.KeystoreVersiegler
 import de.rustymail.app.kern.MailFontChoice
+import de.rustymail.app.kern.NetworkReturn
 import de.rustymail.app.kern.Postmelder
 import de.rustymail.app.kern.Quittungen
 import de.rustymail.app.kern.ReadingOrderChoice
@@ -177,6 +179,8 @@ class AppGraph(
     var vorn = false
 
     val wache = Wache(kern, bereich) { postmelder.wach }
+
+    val networkReturn = NetworkReturn(kontext.getSystemService(ConnectivityManager::class.java), wache::networkBack)
 
     /**
      * Trägt Bestand von vor dem Suchindex nach, stapelweise bis nichts mehr
