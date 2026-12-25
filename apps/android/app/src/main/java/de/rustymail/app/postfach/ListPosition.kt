@@ -22,7 +22,10 @@ internal fun LazyListState.keepPlace(
     val top = inSight.firstOrNull()
     // As long as the top row stays, the list holds on to it by itself.
     if (top == null || top.key in places) return
-    val staying = inSight.firstOrNull { it.key in places }
+    // Half a row at the bottom is none to hold on to: The list would fill up
+    // above it with what one has already scrolled past.
+    val staying =
+        inSight.firstOrNull { it.key in places && it.offset + it.size <= layoutInfo.viewportEndOffset }
     if (staying != null) {
         // A negative offset leaves room above the row for the ones before it.
         requestScrollToItem(places.getValue(staying.key as String), -staying.offset)

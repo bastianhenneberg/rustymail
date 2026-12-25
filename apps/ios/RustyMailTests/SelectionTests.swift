@@ -35,6 +35,56 @@ struct SelectionTests {
         #expect(await attrappe.aufrufe.filter { $0.hasPrefix("markieren") }.count == 2)
     }
 
+    /// The rows came back for a moment and left again: the list jumped twice (#11980).
+    @Test func aSyncWhileRowsAreLeavingDoesNotBringThemBack() async {
+        let modell = await inbox()
+        await attrappe.aendern { $0.moveHolds = true }
+        let move = Task { await modell.wegraeumen(["1", "2"], nach: .papierkorb) }
+        while await !attrappe.holdsMove { await Task.yield() }
+        await modell.verarbeiten(.syncFinished(accountId: "k", folderId: "k/INBOX", newOnes: 0, changed: true))
+        #expect(modell.zeilen.map(\.threadId) == ["3"])
+        await modell.verarbeiten(.rowsChanged(folderId: "k/INBOX", rows: [zeile("1")]))
+        #expect(modell.zeilen.map(\.threadId) == ["3"])
+        await attrappe.releaseMove()
+        await move.value
+        #expect(modell.zeilen.map(\.threadId) == ["3"])
+    }
+
+    /// Which row the list holds on to, and where (#11980).
+    @Test func theFirstRowThatStaysKeepsItsPlace() throws {
+        let standing = ListAnchor.Standing(
+            order: ["1", "2", "3", "4", "5", "6"], inSight: [("2", 90), ("3", 150), ("4", 210)]
+        )
+        let below = try #require(standing.hold(["1", "3", "4"], edge: 100))
+        #expect(below == ("3", 150))
+        // Nothing in sight stays: the next one takes the top edge.
+        let next = try #require(standing.hold(["1", "6"], edge: 100))
+        #expect(next == ("6", 100))
+        #expect(standing.hold(["1"], edge: 100) == nil)
+    }
+
+    /// The screen hears of it while the old rows still stand, and only when the rows are others.
+    @Test func theScreenIsToldBeforeRowsLeave() async {
+        let modell = await inbox()
+        var told: [[String]] = []
+        modell.rowsWillChange = { [weak modell] old, new in
+            #expect(modell?.zeilen.map(\.threadId) == old)
+            told.append(new)
+        }
+        await modell.flag(["1"], flagged: true)
+        #expect(told.isEmpty)
+        await modell.wegraeumen(["1", "2"], nach: .papierkorb)
+        #expect(told == [["3"]])
+    }
+
+    /// What the core could not move is in the list again.
+    @Test func rowsThatCouldNotLeaveComeBack() async {
+        let modell = await inbox()
+        await attrappe.aendern { $0.fehler["wegraeumen:trash"] = .Unreachable(reason: "offline") }
+        await modell.wegraeumen(["1", "2"], nach: .papierkorb)
+        #expect(modell.zeilen.map(\.threadId) == ["1", "2", "3"])
+    }
+
     /// From the list, a reply refers to the newest message, as on the desktop.
     @Test func aReplyFromTheListTakesTheNewest() async {
         let modell = await inbox()

@@ -134,6 +134,16 @@ class ListPositionTest {
         assertEquals(atTheEdge, inSight().values.first())
     }
 
+    /** Half a row at the bottom stays: it goes to the top instead of being held down there. */
+    @Test
+    fun everything_but_half_a_row_at_the_bottom_leaves() {
+        showScrolled()
+        val last = inSight().keys.last()
+        remove(*(15 until last).toList().toIntArray())
+        assertEquals(last, inSight().keys.first())
+        assertEquals(atTheEdge, inSight().values.first())
+    }
+
     @Test
     fun rows_leave_at_the_end_of_the_list() {
         showScrolled()
