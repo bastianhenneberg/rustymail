@@ -9,13 +9,16 @@
 //! the same source and prompt as the app. Whoever changes
 //! `prompts/folder.txt` runs it before and after. The mails in `TUNING` may
 //! guide the wording; those in `CHECK` and `OTHER` (another account)
-//! only tell whether it holds for others.
+//! only tell whether it holds for others. The mails in `fresh.rs` are asked
+//! only with `fresh` as a fourth argument, once the wording stands.
 //! The first request may make Ollama load the model.
 
 use std::collections::BTreeMap;
 
 use mail_ai::{Ollama, Source};
 use mail_assistant::{Action, MailContent, Message};
+
+mod fresh;
 
 const FOLDERS: [&str; 12] = [
     "Archiv",
@@ -389,17 +392,37 @@ async fn measure(title: &str, cases: &[Case], folders: &[&str], source: &Ollama,
 async fn main() {
     let mut arguments = std::env::args().skip(1);
     let (Some(address), Some(model)) = (arguments.next(), arguments.next()) else {
-        eprintln!("usage: folder_suggestions <address> <model> [rounds]");
+        eprintln!("usage: folder_suggestions <address> <model> [rounds] [fresh]");
         std::process::exit(2);
     };
     let rounds = arguments
         .next()
         .and_then(|rounds| rounds.parse().ok())
         .unwrap_or(10);
+    let fresh = arguments.next().is_some_and(|set| set == "fresh");
     // Examples are test builds too; whoever names the address means it.
     mail_proto::test_net::allow_host(&address);
     let source = Ollama::new(&address, &model).expect("address");
     println!("{model}, {rounds} requests per mail");
+    if fresh {
+        measure(
+            "fresh, photographer",
+            &fresh::PHOTO,
+            &fresh::PHOTO_FOLDERS,
+            &source,
+            rounds,
+        )
+        .await;
+        measure(
+            "fresh, joinery",
+            &fresh::JOINERY,
+            &fresh::JOINERY_FOLDERS,
+            &source,
+            rounds,
+        )
+        .await;
+        return;
+    }
     measure("tuning", &TUNING, &FOLDERS, &source, rounds).await;
     measure("check", &CHECK, &FOLDERS, &source, rounds).await;
     measure("other account", &OTHER, &OTHER_FOLDERS, &source, rounds).await;
