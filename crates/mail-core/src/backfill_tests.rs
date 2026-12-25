@@ -171,6 +171,7 @@ impl AccountBackend for FolderServer {
                 .cloned()
                 .collect(),
             sync_state: now,
+            more: false,
         }))
     }
     async fn backfill(

@@ -904,6 +904,19 @@ impl Store {
         Ok(version)
     }
 
+    /// When the sync state was last saved (Unix milliseconds).
+    pub fn synced_at(&self, folder_id: &str) -> Result<Option<i64>> {
+        let at = self
+            .connection()
+            .query_row(
+                "SELECT synced_at FROM folders WHERE id = ?1",
+                [folder_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(at.flatten())
+    }
+
     /// Remembers the state after a successful sync.
     ///
     /// UIDVALIDITY stays out of this: only sync decides about it, with

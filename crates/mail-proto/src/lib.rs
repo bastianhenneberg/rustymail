@@ -288,6 +288,10 @@ pub struct Changes {
     pub removed: Vec<String>,
     /// The sync state after these changes.
     pub sync_state: SyncState,
+    /// Only a first batch: there was too much for one answer. The caller
+    /// saves `sync_state` like any other and asks again from there, at once
+    /// or after the next start.
+    pub more: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -483,9 +487,11 @@ pub trait AccountBackend: Send + Sync {
     /// through them can a server without a change log (IMAP without
     /// CONDSTORE/QRESYNC) tell what has disappeared.
     ///
+    /// After a long absence it comes in batches, the oldest first (`more`).
+    ///
     /// `None` means: that cannot be told — no sync state, a different
-    /// folder (UIDVALIDITY), too much new mail, or the server cannot compute
-    /// it. Then the caller does a full sync. The default does exactly that,
+    /// folder (UIDVALIDITY), or the server cannot compute it. Then the caller
+    /// does a full sync. The default does exactly that,
     /// so that an implementation without a change path stays correct.
     async fn changes(
         &self,
