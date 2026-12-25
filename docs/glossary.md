@@ -609,6 +609,7 @@ German; see "What is NOT renamed".
 | `verweis.rs` | `link.rs` | the prompt before a link opens |
 | `ziehen.rs` | `drag.rs` | |
 | Maus im Editor | `editor/pointer.rs` | #11905: caret, drag, context menu, middle click |
+| formatiert kopieren (Leseansicht) | `formatted_copy.rs` | #11971: HTML besides the text in the clipboard |
 | `editor/ablage.rs`, `editor/flaeche.rs`, `editor/leiste.rs` | `editor/clipboard.rs`, `editor/surface.rs`, `editor/toolbar.rs` | |
 
 ### Types, actions and key contexts
@@ -660,6 +661,8 @@ German; see "What is NOT renamed".
 | Fläche | surface | |
 | Ablage | clipboard (editor); `filing` (the main view's `Drag` state); `attachment_row` (attachments) | |
 | primäre Auswahl (Mittelklick) | primary selection | the second clipboard of X11 and Wayland, their own name for it |
+| Ausgewähltes (Text und HTML) | `Selected` | #11971: what the original view hands over for copying |
+| Datenkontrolle (Wayland-Protokoll) | data-control | `zwlr_data_control_manager_v1`: a program sets the clipboard without a window of its own |
 | Mitrollen (Ziehen über den Rand) | edge scroll | #11905; gpui-base calls the timer behind it `AutoScroll` |
 | Link-Vorschlag | link suggestion | #11905: the target read from the selected text |
 | Verlauf (quoted earlier mails) | history | not the timeline, that is `timeline.rs` |

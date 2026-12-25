@@ -14,6 +14,7 @@ use gpui_kit::base::{AutoScroll, TextSelection};
 use gpui_kit::*;
 
 use crate::editor::pointer::{edge_scroll, steps_since};
+use crate::formatted_copy::{self, Copied};
 use crate::{Mailbox, tile_image};
 
 /// A press of the mouse button in an original view, while it lasts.
@@ -394,17 +395,18 @@ impl Mailbox {
     }
 
     fn offer_original_selection(&mut self, message_id: String, cx: &mut Context<Self>) {
-        let receiving = self.painter.selection_text(message_id);
+        let receiving = self.painter.selection(message_id);
         cx.spawn(async move |_, cx| {
-            if let Ok(Some(text)) = receiving.await {
-                cx.update(|cx| write_to_primary(&text, cx));
+            if let Ok(Some(selected)) = receiving.await {
+                cx.update(|cx| write_to_primary(&selected.text, cx));
             }
         })
         .detach();
     }
 
     /// Ctrl+C or "Kopieren" in the context menu: the selected text of the
-    /// plain view (`plain`), otherwise that of an original view. The menu
+    /// plain view (`plain`), otherwise that of an original view — that one
+    /// with its formatting (`formatted_copy`). The menu
     /// reads the plain text when it opens: the click on its entry already
     /// clears that selection.
     pub(crate) fn copy(&mut self, plain: &str, cx: &mut Context<Self>) {
@@ -415,10 +417,13 @@ impl Mailbox {
         let Some(message_id) = self.original_to_copy() else {
             return;
         };
-        let receiving = self.painter.selection_text(message_id);
+        let receiving = self.painter.selection(message_id);
         cx.spawn(async move |_, cx| {
-            if let Ok(Some(text)) = receiving.await {
-                cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(text)));
+            if let Ok(Some(selected)) = receiving.await {
+                let copied = cx
+                    .background_spawn(async move { Copied::from_selection(selected) })
+                    .await;
+                cx.update(|cx| formatted_copy::write(copied, cx));
             }
         })
         .detach();

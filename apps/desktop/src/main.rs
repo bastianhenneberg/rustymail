@@ -67,6 +67,7 @@ mod drafts;
 mod drag;
 mod editor;
 mod folder_review;
+mod formatted_copy;
 mod folder_tree;
 mod keyring_store;
 mod language_choice;

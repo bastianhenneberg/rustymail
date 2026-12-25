@@ -29,7 +29,7 @@ mod line_height;
 
 /// What the UI waits on for every request to the [`Renderer`].
 pub use futures_channel::oneshot::Receiver as Pending;
-pub use selection::{HitTarget, Link, SelectionStep};
+pub use selection::{HitTarget, Link, Selected, SelectionStep};
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, mpsc};
@@ -205,9 +205,9 @@ enum Command {
         step: SelectionStep,
         reply: oneshot::Sender<Option<Refresh>>,
     },
-    SelectionText {
+    Selection {
         key: String,
-        reply: oneshot::Sender<Option<String>>,
+        reply: oneshot::Sender<Option<Selected>>,
     },
     Forget {
         key: String,
@@ -269,10 +269,11 @@ impl Renderer {
         pending
     }
 
-    /// The selected text, paragraphs on lines of their own.
-    pub fn selection_text(&self, key: String) -> oneshot::Receiver<Option<String>> {
+    /// What is selected: as text, paragraphs on lines of their own, and as
+    /// HTML with its formatting (for copying).
+    pub fn selection(&self, key: String) -> oneshot::Receiver<Option<Selected>> {
         let (reply, pending) = oneshot::channel();
-        let _ = self.commands.send(Command::SelectionText { key, reply });
+        let _ = self.commands.send(Command::Selection { key, reply });
         pending
     }
 
@@ -357,11 +358,11 @@ fn run_worker(receiver: mpsc::Receiver<Command>) {
                     let refresh = pages.get_mut(&key).map(|page| page.select(step));
                     let _ = reply.send(refresh);
                 }
-                Command::SelectionText { key, reply } => {
-                    let text = pages
+                Command::Selection { key, reply } => {
+                    let selected = pages
                         .get(&key)
-                        .and_then(|page| selection::text(&page.document));
-                    let _ = reply.send(text);
+                        .and_then(|page| selection::selected(&page.document));
+                    let _ = reply.send(selected);
                 }
                 Command::Forget { key } => {
                     pages.remove(&key);
@@ -2830,6 +2831,37 @@ mod tests {
         assert!(!cleared.selection);
         assert!(!marked(&cleared.tiles[0]), "highlight stays");
         assert_eq!(selection::text(&page.document), None);
+    }
+
+    /// #11971: copying takes the formatting along — bold (as a tag and as a
+    /// style), italic, a link and a list — and still the plain text.
+    #[test]
+    fn selection_as_html_keeps_bold_links_and_lists() {
+        let (mut page, _) = render_with(
+            r#"<body style="margin:0;font-size:20px;line-height:30px">
+               <p style="margin:0">Ein <b>fetter</b> und <span style="font-weight:700">starker</span> Satz mit <a href="https://example.org/x?a=1&amp;b=2">Verweis</a> und <i>schief</i>.</p>
+               <ul style="margin:0"><li>Erster Punkt</li><li>Zweiter Punkt</li></ul>
+               <p style="margin:0">Schluss</p></body>"#,
+            800.0,
+            HashMap::new(),
+        );
+        page.select(SelectionStep::Start {
+            x: 0.0,
+            y: 1.0,
+            clicks: 1,
+        });
+        page.select(SelectionStep::Extend { x: 790.0, y: 115.0 });
+        let selected = selection::selected(&page.document).expect("selection");
+        assert_eq!(
+            selected.text,
+            "Ein fetter und starker Satz mit Verweis und schief.\nErster Punkt\nZweiter Punkt\nSchluss"
+        );
+        assert_eq!(
+            selected.html,
+            "<p>Ein <b>fetter</b> und <b>starker</b> Satz mit \
+             <a href=\"https://example.org/x?a=1&amp;b=2\">Verweis</a> und <i>schief</i>.</p>\
+             <ul><li>Erster Punkt</li><li>Zweiter Punkt</li></ul><p>Schluss</p>"
+        );
     }
 
     /// #11905: whoever drags lets go anywhere, often between two paragraphs or

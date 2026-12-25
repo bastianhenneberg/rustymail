@@ -69,6 +69,14 @@ chrono = "0.4"
 # kam ueber llvmpipe. Langsamer, aber es startet.
 gpui-kit = "=0.13.0"
 
+# Linux: copying from the reading view offers HTML besides the text
+# (`formatted_copy.rs`, #11971) over Wayland's data-control protocol — GPUI
+# offers only text. Both crates are in the tree through GPUI already, in
+# these versions; these lines add no crate to Cargo.lock.
+[target.'cfg(target_os = "linux")'.dependencies]
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+
 # Nur auf dem Mac: GPUI übersetzt seine Metal-Shader sonst schon beim Bauen
 # mit `xcrun metal`, und das gibt es nur mit einem vollen Xcode (nicht mit
 # den Command Line Tools). Mit `runtime_shaders` übersetzt das System sie
