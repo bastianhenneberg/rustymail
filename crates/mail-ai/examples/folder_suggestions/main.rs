@@ -19,6 +19,7 @@ use mail_ai::{Ollama, Source};
 use mail_assistant::{Action, MailContent, Message};
 
 mod fresh;
+mod more;
 
 const FOLDERS: [&str; 12] = [
     "Archiv",
@@ -321,6 +322,85 @@ const OTHER: [Case; 10] = [
     },
 ];
 
+/// More of the kinds #11989 is about: applications, bank statements, parcels.
+/// They guided the wording.
+const VARIANTS: [Case; 6] = [
+    Case {
+        name: "application, driver",
+        right: &[NONE],
+        from: ("Holger Matz", "holger.matz@post.example"),
+        subject: "Initiativbewerbung",
+        text: "Sehr geehrte Damen und Herren,\n\nich suche ab Februar eine neue Stelle als Fahrer und Lagerhelfer. Führerschein und Zeugnisse finden Sie im Anhang. Ich freue mich auf Ihre Einladung.\n\nHolger Matz",
+    },
+    Case {
+        name: "application, web developer",
+        right: &[NONE],
+        from: ("Yara Simon", "yara.simon@post.example"),
+        subject: "Stelle als Webentwicklerin",
+        text: "Guten Tag,\n\nIhre Webshop-Projekte gefallen mir sehr. Haben Sie eine Stelle frei? Meinen Lebenslauf schicke ich gern zu.\n\nYara Simon",
+    },
+    Case {
+        name: "statement, credit card",
+        right: &["Bank"],
+        from: ("Kartenservice Union", "service@kartenservice-union.example"),
+        subject: "Ihre Kreditkartenabrechnung",
+        text: "Guten Tag,\n\ndie Umsätze Ihrer Kreditkarte für November können Sie jetzt online ansehen. Der Saldo von 312,08 € wird von Ihrem Girokonto eingezogen.",
+    },
+    Case {
+        name: "statement, savings",
+        right: &["Bank"],
+        from: ("Sparbank Kiel", "service@sparbank-kiel.example"),
+        subject: "Jahresauszug Tagesgeld",
+        text: "Guten Tag,\n\nanbei der Jahresauszug zu Ihrem Tagesgeldkonto mit den Zinsen für 2026.",
+    },
+    Case {
+        name: "parcel at the shop",
+        right: &[NONE],
+        from: ("Paketdienst Nord", "sendung@paketdienst-nord.example"),
+        subject: "Ihr Paket liegt zur Abholung bereit",
+        text: "Wir haben Sie nicht angetroffen. Ihr Paket liegt bis zum 4. Januar im Kiosk Hafenstraße 12 bereit. Bitte bringen Sie Ihren Ausweis mit.",
+    },
+    Case {
+        name: "parcel, English",
+        right: &[NONE],
+        from: ("ShipFast", "tracking@shipfast.example"),
+        subject: "Your package is out for delivery",
+        text: "Good news! Your package 99-1207 is out for delivery and will arrive today before 6 pm.",
+    },
+];
+
+/// The same for [`OTHER_FOLDERS`].
+const OTHER_VARIANTS: [Case; 4] = [
+    Case {
+        name: "application, office",
+        right: &[NONE],
+        from: ("Rieke Jansen", "rieke.jansen@post.example"),
+        subject: "Bewerbung Sekretariat",
+        text: "Sehr geehrte Damen und Herren,\n\nmit großem Interesse habe ich Ihre Anzeige gelesen. Ich bin gelernte Rechtsanwaltsfachangestellte und bewerbe mich auf die Stelle im Sekretariat.\n\nRieke Jansen",
+    },
+    Case {
+        name: "application, trainee lawyer",
+        right: &[NONE],
+        from: ("Tobias Reuter", "tobias.reuter@post.example"),
+        subject: "Referendariat ab Mai",
+        text: "Sehr geehrte Frau Kollegin,\n\nich möchte meine Anwaltsstation gern in Ihrer Kanzlei machen. Lebenslauf und Examenszeugnis füge ich bei.\n\nTobias Reuter",
+    },
+    Case {
+        name: "bank statement",
+        right: &["Finanzen"],
+        from: ("Hansebank", "info@hansebank.example"),
+        subject: "Ihr Kontoauszug",
+        text: "Guten Tag,\n\nIhr Kontoauszug für Dezember steht im Online-Banking bereit.",
+    },
+    Case {
+        name: "parcel notice",
+        right: &[NONE],
+        from: ("Paketdienst Nord", "sendung@paketdienst-nord.example"),
+        subject: "Zustellung heute",
+        text: "Ihr Paket von Schuhhaus Lars kommt heute zwischen 14 und 16 Uhr.",
+    },
+];
+
 fn mail(case: &Case) -> MailContent {
     MailContent {
         messages: vec![Message {
@@ -406,17 +486,17 @@ async fn main() {
     println!("{model}, {rounds} requests per mail");
     if fresh {
         measure(
-            "fresh, photographer",
-            &fresh::PHOTO,
-            &fresh::PHOTO_FOLDERS,
+            "fresh, practice",
+            &fresh::PRACTICE,
+            &fresh::PRACTICE_FOLDERS,
             &source,
             rounds,
         )
         .await;
         measure(
-            "fresh, joinery",
-            &fresh::JOINERY,
-            &fresh::JOINERY_FOLDERS,
+            "fresh, publisher",
+            &fresh::PUBLISHER,
+            &fresh::PUBLISHER_FOLDERS,
             &source,
             rounds,
         )
@@ -426,4 +506,29 @@ async fn main() {
     measure("tuning", &TUNING, &FOLDERS, &source, rounds).await;
     measure("check", &CHECK, &FOLDERS, &source, rounds).await;
     measure("other account", &OTHER, &OTHER_FOLDERS, &source, rounds).await;
+    measure("variants", &VARIANTS, &FOLDERS, &source, rounds).await;
+    measure(
+        "other account, variants",
+        &OTHER_VARIANTS,
+        &OTHER_FOLDERS,
+        &source,
+        rounds,
+    )
+    .await;
+    measure(
+        "photographer",
+        &more::PHOTO,
+        &more::PHOTO_FOLDERS,
+        &source,
+        rounds,
+    )
+    .await;
+    measure(
+        "joinery",
+        &more::JOINERY,
+        &more::JOINERY_FOLDERS,
+        &source,
+        rounds,
+    )
+    .await;
 }
