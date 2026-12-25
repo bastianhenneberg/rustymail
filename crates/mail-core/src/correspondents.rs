@@ -295,7 +295,7 @@ fn name(person: &Address) -> Option<&str> {
     name.contains(char::is_alphanumeric).then_some(name)
 }
 
-fn display_name(person: &Address) -> String {
+pub(crate) fn display_name(person: &Address) -> String {
     name(person).unwrap_or(&person.address).to_owned()
 }
 
