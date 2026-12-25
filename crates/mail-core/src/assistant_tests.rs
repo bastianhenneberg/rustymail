@@ -721,7 +721,7 @@ async fn no_folder_fits() {
     );
     assert!(
         fake.last()
-            .contains("Passt keiner, antworte mit „(keiner passt)“.")
+            .contains("Passt keiner, wähle „(keiner passt)“.")
     );
 }
 
