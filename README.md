@@ -489,6 +489,14 @@ Programm, kommt Text), sonst ein Bild, sonst Text; Strg+Umschalt+V fügt immer
 Text ein. Die Zeit vom Tastendruck bis zum gezeichneten Bild steht im
 Protokoll unter `rustymail::editor` (Ebene debug).
 
+**Kopieren aus der Leseansicht** (Desktop, #11971, #11988): Linux bekommt HTML
+und Text in die Zwischenablage, GPUI kann dort nur Text. `formatted_copy/offering.rs`
+nimmt den ersten Weg, den es gibt: Waylands `ext-data-control-v1`, das ältere
+`wlr-data-control`, sonst X11. Der X11-Weg gilt auch für GNOME: Mutter hat kein
+data-control, reicht X11-Kopien aber an Wayland-Programme weiter. Wo nichts davon
+geht (etwa Weston), kommt nur Text. Prüfen auf einem echten Desktop: der
+ignorierte Test `offer_reaches_other_programs`.
+
 **iOS** (#11456): eigener Editor (`apps/ios/RustyMail/Editor/`) auf einer
 `UITextView` mit TextKit 2 — `TextEditor` mit `AttributedString` kann erst ab
 iOS 26 formatieren und kennt weder Anhänge (Bilder, bewahrte Blöcke) noch eine

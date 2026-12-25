@@ -7,11 +7,9 @@
 //! and every program picks what it understands.
 //!
 //! GPUI (gpui-pre 0.3.16) offers only text under Wayland and X11. So under
-//! Wayland this module offers the entry itself, over the data-control
-//! protocol (`zwlr_data_control_manager_v1`, the way `wl-copy` does it):
-//! one source with `text/html` and the text types, served from a thread of
-//! its own until another program takes the clipboard over. Without the
-//! protocol (GNOME's Mutter has none) or under X11, GPUI writes the text as
+//! Linux this module offers the entry itself, in whichever way the desktop
+//! has (`offering`): over Wayland's data-control protocol, or as the owner
+//! of the X11 selection. Where neither works, GPUI writes the text as
 //! before, with the HTML in its metadata: pasted into the own editor, the
 //! formatting still arrives.
 //!
@@ -96,235 +94,24 @@ impl Copied {
 /// Into the clipboard (Ctrl+C), with formatting where the system allows it.
 pub(crate) fn write(copied: Copied, cx: &mut App) {
     #[cfg(target_os = "linux")]
-    if !copied.body.is_empty() && wayland::offer(&copied) {
+    if !copied.body.is_empty() && offering::offer(&copied).is_some() {
         return;
     }
     cx.write_to_clipboard(copied.clipboard_item());
 }
 
-#[cfg(target_os = "linux")]
-mod wayland {
-    //! One clipboard entry in several MIME types, over the data-control
-    //! protocol. A connection and a thread of its own per copy: GPUI's
-    //! connection belongs to GPUI, and the entry lives exactly as long as
-    //! nobody else has copied anything (then the compositor cancels the
-    //! source, and the thread ends).
-
-    use std::io::Write as _;
-    use std::sync::{Arc, OnceLock, mpsc};
-    use std::time::Duration;
-
-    use wayland_client::protocol::{wl_registry, wl_seat};
-    use wayland_client::{
-        Connection, Dispatch, EventQueue, Proxy, QueueHandle, event_created_child,
-    };
-    use wayland_protocols_wlr::data_control::v1::client::{
-        zwlr_data_control_device_v1::{self, ZwlrDataControlDeviceV1},
-        zwlr_data_control_manager_v1::ZwlrDataControlManagerV1,
-        zwlr_data_control_offer_v1::ZwlrDataControlOfferV1,
-        zwlr_data_control_source_v1::{self, ZwlrDataControlSourceV1},
-    };
-
-    use super::Copied;
-
-    /// How long the UI waits for the compositor to take the entry. A
-    /// roundtrip on the own machine takes a millisecond or two.
-    const TIME_LIMIT: Duration = Duration::from_millis(300);
-
-    /// Whether the compositor has data-control at all: asked once, and
-    /// without it no thread is started again.
-    static AVAILABLE: OnceLock<bool> = OnceLock::new();
-
-    /// Offers the entry. `false` if that is not possible here — then GPUI
-    /// writes the text.
-    pub(super) fn offer(copied: &Copied) -> bool {
-        if std::env::var_os("WAYLAND_DISPLAY").is_none() || AVAILABLE.get() == Some(&false) {
-            return false;
-        }
-        let offers = Arc::new(copied.offers());
-        let (ready, taken) = mpsc::channel();
-        let started = std::thread::Builder::new()
-            .name("clipboard".into())
-            .spawn(move || serve(offers, ready));
-        if started.is_err() {
-            return false;
-        }
-        let ok = taken.recv_timeout(TIME_LIMIT).unwrap_or(false);
-        let _ = AVAILABLE.set(ok);
-        if !ok {
-            tracing::info!("no data-control in the compositor, copying only the text");
-        }
-        ok
-    }
-
-    #[derive(Default)]
-    struct State {
-        manager: Option<ZwlrDataControlManagerV1>,
-        seat: Option<wl_seat::WlSeat>,
-        offers: Arc<Vec<(&'static str, Vec<u8>)>>,
-        cancelled: bool,
-    }
-
-    fn serve(offers: Arc<Vec<(&'static str, Vec<u8>)>>, ready: mpsc::Sender<bool>) {
-        let Some((mut queue, mut state)) = set_selection(offers) else {
-            let _ = ready.send(false);
-            return;
-        };
-        let _ = ready.send(true);
-        while !state.cancelled {
-            if let Err(error) = queue.blocking_dispatch(&mut state) {
-                tracing::debug!(%error, "clipboard connection ended");
-                return;
-            }
-        }
-    }
-
-    /// Connects, finds the protocol and the seat, and makes the source the
-    /// clipboard's content.
-    fn set_selection(
-        offers: Arc<Vec<(&'static str, Vec<u8>)>>,
-    ) -> Option<(EventQueue<State>, State)> {
-        let connection = Connection::connect_to_env().ok()?;
-        let mut queue = connection.new_event_queue();
-        let handle = queue.handle();
-        connection.display().get_registry(&handle, ());
-        let mut state = State {
-            offers,
-            ..State::default()
-        };
-        queue.roundtrip(&mut state).ok()?;
-        let manager = state.manager.clone()?;
-        let seat = state.seat.clone()?;
-        let source = manager.create_data_source(&handle, ());
-        for (mime_type, _) in state.offers.iter() {
-            source.offer((*mime_type).to_owned());
-        }
-        let device = manager.get_data_device(&seat, &handle, ());
-        device.set_selection(Some(&source));
-        queue.roundtrip(&mut state).ok()?;
-        (!state.cancelled).then_some((queue, state))
-    }
-
-    impl Dispatch<wl_registry::WlRegistry, ()> for State {
-        fn event(
-            state: &mut Self,
-            registry: &wl_registry::WlRegistry,
-            event: wl_registry::Event,
-            _: &(),
-            _: &Connection,
-            handle: &QueueHandle<Self>,
-        ) {
-            let wl_registry::Event::Global {
-                name,
-                interface,
-                version,
-            } = event
-            else {
-                return;
-            };
-            if interface == ZwlrDataControlManagerV1::interface().name && state.manager.is_none() {
-                state.manager = Some(registry.bind(name, version.min(2), handle, ()));
-            } else if interface == wl_seat::WlSeat::interface().name && state.seat.is_none() {
-                state.seat = Some(registry.bind(name, version.min(1), handle, ()));
-            }
-        }
-    }
-
-    impl Dispatch<ZwlrDataControlSourceV1, ()> for State {
-        fn event(
-            state: &mut Self,
-            source: &ZwlrDataControlSourceV1,
-            event: zwlr_data_control_source_v1::Event,
-            _: &(),
-            _: &Connection,
-            _: &QueueHandle<Self>,
-        ) {
-            match event {
-                zwlr_data_control_source_v1::Event::Send { mime_type, fd } => {
-                    let Some((_, bytes)) = state.offers.iter().find(|(own, _)| *own == mime_type)
-                    else {
-                        return;
-                    };
-                    let bytes = bytes.clone();
-                    // A slow reader must not hold up the next request.
-                    std::thread::spawn(move || {
-                        let mut file = std::fs::File::from(fd);
-                        let _ = file.write_all(&bytes);
-                    });
-                }
-                zwlr_data_control_source_v1::Event::Cancelled => {
-                    source.destroy();
-                    state.cancelled = true;
-                }
-                _ => {}
-            }
-        }
-    }
-
-    impl Dispatch<ZwlrDataControlDeviceV1, ()> for State {
-        fn event(
-            state: &mut Self,
-            device: &ZwlrDataControlDeviceV1,
-            event: zwlr_data_control_device_v1::Event,
-            _: &(),
-            _: &Connection,
-            _: &QueueHandle<Self>,
-        ) {
-            match event {
-                // What others offer is of no interest here; dropped at once.
-                zwlr_data_control_device_v1::Event::Selection { id: Some(offer) }
-                | zwlr_data_control_device_v1::Event::PrimarySelection { id: Some(offer) } => {
-                    offer.destroy();
-                }
-                zwlr_data_control_device_v1::Event::Finished => {
-                    device.destroy();
-                    state.cancelled = true;
-                }
-                _ => {}
-            }
-        }
-
-        event_created_child!(State, ZwlrDataControlDeviceV1, [
-            zwlr_data_control_device_v1::EVT_DATA_OFFER_OPCODE => (ZwlrDataControlOfferV1, ()),
-        ]);
-    }
-
-    impl Dispatch<ZwlrDataControlOfferV1, ()> for State {
-        fn event(
-            _: &mut Self,
-            _: &ZwlrDataControlOfferV1,
-            _: <ZwlrDataControlOfferV1 as Proxy>::Event,
-            _: &(),
-            _: &Connection,
-            _: &QueueHandle<Self>,
-        ) {
-        }
-    }
-
-    impl Dispatch<ZwlrDataControlManagerV1, ()> for State {
-        fn event(
-            _: &mut Self,
-            _: &ZwlrDataControlManagerV1,
-            _: <ZwlrDataControlManagerV1 as Proxy>::Event,
-            _: &(),
-            _: &Connection,
-            _: &QueueHandle<Self>,
-        ) {
-        }
-    }
-
-    impl Dispatch<wl_seat::WlSeat, ()> for State {
-        fn event(
-            _: &mut Self,
-            _: &wl_seat::WlSeat,
-            _: wl_seat::Event,
-            _: &(),
-            _: &Connection,
-            _: &QueueHandle<Self>,
-        ) {
-        }
-    }
+/// The formatting of the own copy, as long as it is what the clipboard holds.
+/// The own editor takes it from here: GPUI reads only the text of an entry
+/// it did not write itself.
+pub(crate) fn own_body() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    return offering::own_body();
+    #[cfg(not(target_os = "linux"))]
+    None
 }
+
+#[cfg(target_os = "linux")]
+mod offering;
 
 #[cfg(test)]
 mod tests {

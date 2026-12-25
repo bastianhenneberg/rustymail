@@ -135,6 +135,16 @@ impl ComposeField {
             self.insert_document(sd::from_html(html), Vec::new(), cx);
             return;
         }
+        // A copy from the reading view that this app offers itself: GPUI reads
+        // only its text.
+        if !plain_text
+            && !self.plain_text
+            && source == Source::Clipboard
+            && let Some(html) = crate::formatted_copy::own_body()
+        {
+            self.insert_document(sd::from_html(&html), Vec::new(), cx);
+            return;
+        }
         let text = entry.as_ref().and_then(ClipboardItem::text);
         let image = entry
             .iter()

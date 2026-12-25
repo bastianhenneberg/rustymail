@@ -70,12 +70,16 @@ chrono = "0.4"
 gpui-kit = "=0.13.0"
 
 # Linux: copying from the reading view offers HTML besides the text
-# (`formatted_copy.rs`, #11971) over Wayland's data-control protocol — GPUI
-# offers only text. Both crates are in the tree through GPUI already, in
-# these versions; these lines add no crate to Cargo.lock.
+# (`formatted_copy.rs`, #11971, #11988) — GPUI offers only text. Wayland's
+# data-control protocol comes in two editions: `ext` (wayland-protocols,
+# staging) and the older `wlr`. x11rb is for X11 and for GNOME, which has
+# neither. All four crates are in the tree through GPUI already, in these
+# versions; these lines add no crate to Cargo.lock.
 [target.'cfg(target_os = "linux")'.dependencies]
 wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+x11rb = "0.13"
 
 # Nur auf dem Mac: GPUI übersetzt seine Metal-Shader sonst schon beim Bauen
 # mit `xcrun metal`, und das gibt es nur mit einem vollen Xcode (nicht mit
