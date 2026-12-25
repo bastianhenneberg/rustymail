@@ -2543,6 +2543,16 @@ impl watcher::PostOffice for CorePostOffice {
         self.core.strong_count() > 0
     }
 
+    fn restart_connecting(&self) {
+        // Only the saved one: whoever has none yet is not waiting either.
+        if let Ok(core) = self.core()
+            && let Ok(backends) = core.saved_backends()
+            && let Some(backend) = backends.get(&self.account_id)
+        {
+            backend.restart_connecting();
+        }
+    }
+
     async fn inbox(&self) -> Result<(String, String)> {
         let folders = self.core()?.folders(self.account_id.clone()).await?;
         folders

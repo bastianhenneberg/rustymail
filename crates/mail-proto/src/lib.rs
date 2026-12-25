@@ -14,6 +14,7 @@ use std::collections::{HashMap, HashSet};
 use async_trait::async_trait;
 
 pub mod attachment;
+mod connecting;
 pub mod image;
 pub mod imap;
 pub mod jmap;
@@ -579,6 +580,11 @@ pub trait AccountBackend: Send + Sync {
     async fn notifier(&self, _path: &str) -> Result<Option<Box<dyn Notifier>>> {
         Ok(None)
     }
+
+    /// The network may be back, because the app is on screen again: whoever
+    /// is still waiting for a connection begins it anew instead of sitting
+    /// out the pause of a lost packet. Commands already sent are not touched.
+    fn restart_connecting(&self) {}
 
     /// Push subscriptions, if the protocol has them: JMAP does, IMAP does
     /// not.

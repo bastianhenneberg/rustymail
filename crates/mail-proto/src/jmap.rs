@@ -24,6 +24,7 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use crate::attachment;
+use crate::connecting::{CONNECT_TIMEOUT, Restart};
 use crate::timestamp;
 use crate::{
     AccountBackend, Address, Backfill, Changes, Flag, Folder, Headers, IdList, Location, Lookup,
@@ -105,6 +106,14 @@ pub struct JmapBackend {
     /// it — `new` stays infallible, as with IMAP.
     client: std::result::Result<reqwest::Client, String>,
     session: tokio::sync::OnceCell<ServerSession>,
+    restart: Restart,
+}
+
+/// Methods that change nothing at the server and may be sent twice.
+fn only_reads(method: &str) -> bool {
+    ["/get", "/changes", "/query"]
+        .iter()
+        .any(|suffix| method.ends_with(suffix))
 }
 
 impl JmapBackend {
@@ -118,9 +127,10 @@ impl JmapBackend {
             secret,
             client: crate::tls::http_client(
                 crate::tls::Trust::Platform,
-                reqwest::Client::builder(),
+                reqwest::Client::builder().connect_timeout(CONNECT_TIMEOUT),
             ),
             session: tokio::sync::OnceCell::new(),
+            restart: Restart::default(),
         }
     }
 
@@ -134,11 +144,15 @@ impl JmapBackend {
         self.session
             .get_or_try_init(|| async {
                 let address = format!("{}/.well-known/jmap", self.base_url);
+                let client = self.client()?;
                 let response = self
-                    .client()?
-                    .get(&address)
-                    .basic_auth(&self.username, Some(&self.secret))
-                    .send()
+                    .restart
+                    .run(|| {
+                        client
+                            .get(&address)
+                            .basic_auth(&self.username, Some(&self.secret))
+                            .send()
+                    })
                     .await
                     .map_err(|error| {
                         ProtocolError::Unreachable(format!(
@@ -238,14 +252,20 @@ impl JmapBackend {
             "methodCalls": [[method, arguments, "0"]]
         });
 
-        let response = self
-            .client()?
-            .post(&session.api_url)
-            .basic_auth(&self.username, Some(&self.secret))
-            .json(&body)
-            .send()
-            .await
-            .map_err(|error| ProtocolError::Unreachable(crate::tls::with_causes(&error)))?;
+        let client = self.client()?;
+        let send = || {
+            client
+                .post(&session.api_url)
+                .basic_auth(&self.username, Some(&self.secret))
+                .json(&body)
+                .send()
+        };
+        let response = if only_reads(method) {
+            self.restart.run(send).await
+        } else {
+            send().await
+        }
+        .map_err(|error| ProtocolError::Unreachable(crate::tls::with_causes(&error)))?;
 
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
             return Err(ProtocolError::LoginRejected(
@@ -1470,6 +1490,10 @@ impl AccountBackend for JmapBackend {
         }
     }
 
+    fn restart_connecting(&self) {
+        self.restart.ring();
+    }
+
     async fn notifier(&self, _path: &str) -> Result<Option<Box<dyn Notifier>>> {
         let Some(template) = self.session().await?.event_source_template.clone() else {
             tracing::info!(base_url = %self.base_url, "JMAP server without eventSourceUrl — polling remains");
@@ -1483,12 +1507,16 @@ impl AccountBackend for JmapBackend {
             .replace("{types}", "Email,Mailbox")
             .replace("{closeafter}", "no")
             .replace("{ping}", &PING.as_secs().to_string());
+        let client = self.client()?;
         let response = self
-            .client()?
-            .get(&address)
-            .basic_auth(&self.username, Some(&self.secret))
-            .header(reqwest::header::ACCEPT, "text/event-stream")
-            .send()
+            .restart
+            .run(|| {
+                client
+                    .get(&address)
+                    .basic_auth(&self.username, Some(&self.secret))
+                    .header(reqwest::header::ACCEPT, "text/event-stream")
+                    .send()
+            })
             .await
             .map_err(|error| ProtocolError::Unreachable(format!("Push: {error}")))?;
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
