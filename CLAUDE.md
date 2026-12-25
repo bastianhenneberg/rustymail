@@ -13,8 +13,15 @@ Projekt-Slug: `rustymail`
 Sie ist **nicht** `peppermint/mailbox` als App. Das Paket bedient die Online-Produkte und bleibt
 dort. Hier gibt es keine Mitte, keine Zuweisung und keine gemeinsame Werkzeugleiste.
 
-**Auf Arbeitsplätzen läuft RustyMail allein** (Bastian, 22.12.2026): ein Programm, ein Benutzer,
-kein lokales nanohive, kein Systembenutzer, kein Container, kein polkit. Die KI-Funktionen
+**Auf Arbeitsplätzen läuft RustyMail ohne Server** (Bastian, 22.12.2026): ein Benutzer,
+kein lokales nanohive, kein Systembenutzer, kein Container, kein polkit.
+
+**Die Wabe kommt mit** (Bastian, 23.12.2026; bestätigt 25.12.2026). Sie ist der einzige lokale
+Speicher und Abgleich je Gerät, geteilt mit nanohive und imkr. Sie läuft als Dienst unter
+demselben Benutzer, „keinen zweiten Benutzer“. RustyMail prüft bei der Installation, ob die Wabe
+da ist, und installiert sie sonst mit. Aufgaben, Termine und Kontakte legt RustyMail über den
+Socket der Wabe ab, nicht in eigenen Tabellen. Mails bleiben im eigenen Speicher (`mail-store`).
+Tests nutzen eine eigene Wabe in eigenen XDG-Ordnern, nie die von Bastian. Die KI-Funktionen
 (zusammenfassen, Entwurf vorschlagen, einsortieren) ruft die App selbst beim Modell auf. Ein
 Entwurf landet in „Entwürfe“; gesendet wird nur, wenn ein Mensch auf Senden drückt — nie von
 selbst. Ohne KI-Zugang ist RustyMail ein vollständiger Mail-Client. nanohive läuft nur als Server
