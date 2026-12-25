@@ -78,7 +78,7 @@ final class Schreibflaeche: UITextView {
     @objc private func fettTaste() { steuerung?.merkmal(.fett) }
     @objc private func kursivTaste() { steuerung?.merkmal(.kursiv) }
     @objc private func unterstrichenTaste() { steuerung?.merkmal(.unterstrichen) }
-    @objc private func verweisTaste() { steuerung?.verweisFragen() }
+    @objc private func verweisTaste() { Task { [steuerung] in await steuerung?.verweisFragen() } }
 }
 
 /// Der Editor als SwiftUI-Ansicht. Den Inhalt hält die `EditorSteuerung`,

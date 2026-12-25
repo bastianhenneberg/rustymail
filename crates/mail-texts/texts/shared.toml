@@ -1365,6 +1365,33 @@ de = "Der Vorschlag liegt bereit. Er wird ein Entwurf; gesendet wird erst, wenn 
 en = "The suggestion is ready. It becomes a draft; it is sent only when you press “Send”."
 on = ["desktop", "android", "ios"]
 
+[revise_reply_placeholder]
+de = "Was soll anders sein? Zum Beispiel: fünf Termine vorschlagen"
+en = "What should be different? For example: suggest five dates"
+on = ["desktop", "android", "ios"]
+
+[revise_reply]
+de = "Ändern"
+en = "Revise"
+on = ["desktop", "android", "ios"]
+
+[revising_reply]
+de = "{who} überarbeitet den Vorschlag …"
+en = "{who} is revising the suggestion …"
+on = ["desktop", "android", "ios"]
+note = "{who} as in summarizing."
+
+[revised_by]
+de = "Eingearbeitet: {instructions}"
+en = "Worked in: {instructions}"
+on = ["desktop", "android", "ios"]
+note = "Under the suggestion: the instructions of this round, separated by a dot."
+
+[revise_too_long]
+de = "Gespräch, Entwurf und Anweisungen sind zusammen zu lang für den Assistenten (Zeichen: {chars:n}, höchstens {limit:n}). Fass dich kürzer oder lass die Antwort neu vorschlagen."
+en = "Conversation, draft and instructions together are too long for the assistant (characters: {chars:n}, at most {limit:n}). Be briefer or have the reply suggested anew."
+on = ["desktop", "android", "ios"]
+
 [open_as_reply]
 de = "Als Antwort öffnen"
 en = "Open as reply"
@@ -1512,23 +1539,23 @@ en = "Summarizes conversations, suggests replies and folders, proofreads and rep
 on = ["desktop", "android", "ios"]
 
 [assistant_accounts_hint]
-de = "Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“, „Antwort vorschlagen“ oder „Ordner vorschlagen“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“."
-en = "Which accounts the assistant may work for. It reads a conversation only when you press “Summarize”, “Suggest reply” or “Suggest folder”, and your own draft text only with “Proofread” and “Rephrase”."
+de = "Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“, „Antwort vorschlagen“, „Ordner vorschlagen“ oder bei einem Antwortvorschlag „Ändern“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“."
+en = "Which accounts the assistant may work for. It reads a conversation only when you press “Summarize”, “Suggest reply”, “Suggest folder” or, on a suggested reply, “Revise”, and your own draft text only with “Proofread” and “Rephrase”."
 on = ["desktop", "android", "ios"]
 
 [assistant_target_anthropic]
-de = "An Anthropic (USA) geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext."
-en = "Anthropic (USA) receives only what you have processed at the press of a button: the conversation when summarizing, suggesting a reply and suggesting a folder, along with the names of your folders when suggesting a folder, your own draft text when proofreading and rephrasing."
+de = "An Anthropic (USA) geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, beim Ändern eines Antwortvorschlags dazu der bisherige Vorschlag und deine Anweisungen, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext."
+en = "Anthropic (USA) receives only what you have processed at the press of a button: the conversation when summarizing, suggesting a reply and suggesting a folder, along with the names of your folders when suggesting a folder, and along with the previous suggestion and your instructions when changing a suggested reply, your own draft text when proofreading and rephrasing."
 on = ["desktop", "android", "ios"]
 
 [assistant_target_ollama_remote]
-de = "An das Ollama unter {address} geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext."
-en = "The Ollama at {address} receives only what you have processed at the press of a button: the conversation when summarizing, suggesting a reply and suggesting a folder, along with the names of your folders when suggesting a folder, your own draft text when proofreading and rephrasing."
+de = "An das Ollama unter {address} geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, beim Ändern eines Antwortvorschlags dazu der bisherige Vorschlag und deine Anweisungen, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext."
+en = "The Ollama at {address} receives only what you have processed at the press of a button: the conversation when summarizing, suggesting a reply and suggesting a folder, along with the names of your folders when suggesting a folder, and along with the previous suggestion and your instructions when changing a suggested reply, your own draft text when proofreading and rephrasing."
 on = ["desktop", "android", "ios"]
 
 [assistant_target_ollama_this_device]
-de = "Alles bleibt auf diesem Gerät (Ollama unter {address}). Gelesen wird nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext."
-en = "Everything stays on this device (Ollama at {address}). It reads only what you have processed at the press of a button: the conversation when summarizing, suggesting a reply and suggesting a folder, along with the names of your folders when suggesting a folder, your own draft text when proofreading and rephrasing."
+de = "Alles bleibt auf diesem Gerät (Ollama unter {address}). Gelesen wird nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, beim Ändern eines Antwortvorschlags dazu der bisherige Vorschlag und deine Anweisungen, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext."
+en = "Everything stays on this device (Ollama at {address}). It reads only what you have processed at the press of a button: the conversation when summarizing, suggesting a reply and suggesting a folder, along with the names of your folders when suggesting a folder, and along with the previous suggestion and your instructions when changing a suggested reply, your own draft text when proofreading and rephrasing."
 on = ["android", "ios"]
 note = "On the desktop: assistant_target_ollama_here (computer instead of device)."
 

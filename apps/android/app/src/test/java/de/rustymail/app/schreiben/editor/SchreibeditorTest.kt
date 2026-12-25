@@ -1,5 +1,6 @@
 package de.rustymail.app.schreiben.editor
 
+import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.Modifier
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
@@ -63,6 +65,71 @@ class SchreibeditorTest {
                 Editorflaeche(editor, beiHtml = {})
             }
         }
+    }
+
+    private val clipboard
+        get() = RuntimeEnvironment.getApplication().getSystemService(ClipboardManager::class.java)
+
+    private fun copy(text: String) = clipboard.setPrimaryClip(ClipData.newPlainText("", text))
+
+    private fun linking(text: String): Schreibeditor {
+        val help = SchreibhilfeAttrappe()
+        val document = ComposeDocument(listOf(absatz(text)))
+        return Schreibeditor(document, verweisPruefen = help::verweis, suggestLink = help::suggestLink)
+    }
+
+    private fun lastRun(editor: Schreibeditor) =
+        editor
+            .dokument()
+            .blocks
+            .single()
+            .runs
+            .last()
+
+    /** As on the desktop: the selected text names its own target. The clipboard does not matter then. */
+    @Test
+    fun the_link_dialog_suggests_what_the_selection_names() {
+        copy("www.andere.example")
+        val editor = linking("Siehe www.beispiel.example")
+        zeigen(editor)
+        compose.onNodeWithContentDescription("Nachricht").performTextInputSelection(TextRange(6, 26))
+        compose.onNodeWithContentDescription("Link").performScrollTo().performClick()
+        compose.onNodeWithText("https://www.beispiel.example").assertIsFocused()
+        assertEquals("only a suggestion", null, lastRun(editor).link)
+        compose.onNodeWithText("Übernehmen").performClick()
+        compose.waitForIdle()
+        assertEquals("www.beispiel.example", lastRun(editor).text)
+        assertEquals("https://www.beispiel.example", lastRun(editor).link)
+    }
+
+    @Test
+    fun without_a_selection_the_link_dialog_suggests_what_was_copied() {
+        copy("anna@beispiel.example")
+        val editor = linking("Siehe ")
+        zeigen(editor)
+        compose.onNodeWithContentDescription("Nachricht").performTextInputSelection(TextRange(6))
+        compose.onNodeWithContentDescription("Link").performScrollTo().performClick()
+        compose.onNodeWithText("mailto:anna@beispiel.example").assertExists()
+        compose.onNodeWithText("Übernehmen").performClick()
+        compose.waitForIdle()
+        assertEquals("anna@beispiel.example", lastRun(editor).text)
+        assertEquals("mailto:anna@beispiel.example", lastRun(editor).link)
+    }
+
+    /** Counter-check: ordinary text, selected or copied, is no suggestion. */
+    @Test
+    fun without_an_address_the_link_dialog_stays_empty() {
+        copy("www.andere.example")
+        val editor = linking("Siehe hier")
+        zeigen(editor)
+        compose.onNodeWithContentDescription("Nachricht").performTextInputSelection(TextRange(6, 10))
+        compose.onNodeWithContentDescription("Link").performScrollTo().performClick()
+        compose.onNodeWithText("www.andere.example", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Abbrechen").performClick()
+        copy("Bis morgen")
+        compose.onNodeWithContentDescription("Nachricht").performTextInputSelection(TextRange(6))
+        compose.onNodeWithContentDescription("Link").performScrollTo().performClick()
+        compose.onNodeWithText("Bis morgen", substring = true).assertDoesNotExist()
     }
 
     /** The core counts blocks and UTF-16 units; a kept table is a block of its own. */

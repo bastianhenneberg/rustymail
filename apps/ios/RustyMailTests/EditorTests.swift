@@ -265,20 +265,49 @@ struct EditorTests {
         #expect(steuerung.neueBilderNehmen() == [eingebettet.image])
     }
 
-    @Test func linkOhneAuswahlSetztDieAdresseAlsText() {
+    @Test func linkOhneAuswahlSetztDieAdresseAlsText() async {
         let steuerung = EditorSteuerung()
         steuerung.laden(ComposeDocument(blocks: [absatz("Siehe ")]), bilder: [:])
         steuerung.auswahl = NSRange(location: 6, length: 0)
-        steuerung.verweisFragen()
+        steuerung.copiedAddress = { nil }
+        await steuerung.verweisFragen()
         guard let frage = steuerung.verweisFrage else {
             Issue.record("Keine Frage nach dem Link")
             return
         }
         #expect(frage.ziel.isEmpty)
+        #expect(frage.suggestion == nil)
         #expect(steuerung.verweisSetzen(frage, ziel: "rustymail.example"))
         let laeufe = steuerung.dokument().blocks[0].runs
         #expect(laeufe.last?.text == "rustymail.example")
         #expect(laeufe.last?.link == "https://rustymail.example")
+    }
+
+    /// As on the desktop: the selection names its target, without one the
+    /// clipboard does; a link that is there stays, and nothing is linked yet.
+    @Test func theLinkDialogSuggestsAnAddress() async {
+        let steuerung = EditorSteuerung()
+        steuerung.laden(ComposeDocument(blocks: [absatz("Siehe www.beispiel.example hier")]), bilder: [:])
+        steuerung.copiedAddress = { "anna@beispiel.example" }
+        func asked(_ location: Int, _ length: Int) async -> EditorSteuerung.VerweisFrage? {
+            steuerung.auswahl = NSRange(location: location, length: length)
+            await steuerung.verweisFragen()
+            return steuerung.verweisFrage
+        }
+        #expect(await asked(6, 20)?.suggestion == "https://www.beispiel.example")
+        #expect(await asked(27, 4)?.suggestion == nil, "ordinary text, and the clipboard does not matter")
+        #expect(steuerung.dokument().blocks[0].runs.allSatisfy { $0.link == nil })
+        let copied = await asked(0, 0)
+        #expect(copied?.suggestion == "mailto:anna@beispiel.example")
+        #expect(copied?.ziel == "", "no link to remove")
+        steuerung.copiedAddress = { "Bis morgen" }
+        #expect(await asked(0, 0)?.suggestion == nil)
+
+        steuerung.copiedAddress = { "anna@beispiel.example" }
+        if let frage = await asked(6, 20) { #expect(steuerung.verweisSetzen(frage, ziel: "https://anders.example")) }
+        let there = await asked(10, 0)
+        #expect(there?.ziel == "https://anders.example")
+        #expect(there?.suggestion == nil)
     }
 
     @Test func grossesFotoWirdKleinesJpeg() {

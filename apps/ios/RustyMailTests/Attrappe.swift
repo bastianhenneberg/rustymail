@@ -572,6 +572,18 @@ actor Attrappe: KernDienst {
         return suggestedReply
     }
 
+    /// What a revision answers; its calls are `revisions`.
+    var revisedReply = "Montag?"
+    private(set) var revisions: [[String]] = []
+
+    func assistentAntwortUeberarbeiten(
+        ordnerId: String, threadId: String, nachrichtId: String, entwurf: String, anweisungen: [String]
+    ) async throws -> String {
+        revisions.append([nachrichtId, entwurf] + anweisungen)
+        try await answering("assistentAntwortUeberarbeiten \(nachrichtId)")
+        return revisedReply
+    }
+
     func assistentOrdnerVorschlagen(ordnerId: String, threadId: String) async throws -> FolderSuggestion? {
         try await answering("assistentOrdnerVorschlagen")
         return suggestedFolder

@@ -44,6 +44,9 @@ interface Schreibhilfe {
     /** Was jemand als Link-Ziel tippt, als Ziel — oder `null`, wenn es keines sein darf. */
     fun verweis(eingabe: String): String?
 
+    /** The target [text] itself names (`www.…`, an address), or `null`: only a suggestion. */
+    fun suggestLink(text: String): String?
+
     /** What may be proofread: the own text in [selection], or all of it. */
     fun ownText(
         document: ComposeDocument,
@@ -89,6 +92,8 @@ interface Schreibhilfe {
         override fun bildVorbereiten(datei: DraftFile) = de.rustymail.core.prepareImage(datei)
 
         override fun verweis(eingabe: String) = de.rustymail.core.completeLink(eingabe)
+
+        override fun suggestLink(text: String) = de.rustymail.core.suggestLink(text)
 
         override fun ownText(
             document: ComposeDocument,

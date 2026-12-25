@@ -51,6 +51,9 @@ interface SummaryActions {
 interface SuggestionActions {
     fun suggestReply()
 
+    /** „Ändern“: has the suggestion reworked as the person says. */
+    fun reviseReply(instruction: String)
+
     /** „Als Antwort öffnen“: the compose form, not sending. */
     fun openReply()
 

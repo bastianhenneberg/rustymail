@@ -895,6 +895,28 @@ impl Core {
         }
     }
 
+    /// Reworks a suggested reply to `message_id`: the model gets the thread up
+    /// to there, `draft` and all `instructions` of the round, the new one
+    /// last. The round lives only with the caller; nothing of it is stored.
+    pub async fn assistant_revise_reply(
+        &self,
+        folder_id: String,
+        thread_id: String,
+        message_id: String,
+        draft: String,
+        instructions: Vec<String>,
+    ) -> Result<String, AssistantError> {
+        let job = Job::ReviseReply {
+            message_id,
+            draft,
+            instructions,
+        };
+        match self.assistant_action(&folder_id, &thread_id, job).await? {
+            Yield::Text(text) => Ok(text),
+            Yield::Folder(_) => unreachable!("ReviseReply returns text"),
+        }
+    }
+
     /// Suggests an existing folder of the account, or `None` if none fits.
     /// Moves nothing: that is up to the UI, with [`Core::move_threads`].
     pub async fn assistant_suggest_folder(
@@ -1096,30 +1118,6 @@ impl Core {
         let result = source.run(&action, &MailContent::default()).await;
         tracing::debug!(?kind, succeeded = result.is_ok(), "Assistant done");
         Ok(result?.lines.unwrap_or_default().join("\n"))
-    }
-
-    /// Reworks a suggested reply to `message_id`: the model gets the thread up
-    /// to there, `draft` and all `instructions` of the round, the new one
-    /// last. The round lives only with the caller; nothing of it is stored.
-    ///
-    /// Not exported yet: only the desktop has a field for it.
-    pub async fn assistant_revise_reply(
-        &self,
-        folder_id: String,
-        thread_id: String,
-        message_id: String,
-        draft: String,
-        instructions: Vec<String>,
-    ) -> Result<String, AssistantError> {
-        let job = Job::ReviseReply {
-            message_id,
-            draft,
-            instructions,
-        };
-        match self.assistant_action(&folder_id, &thread_id, job).await? {
-            Yield::Text(text) => Ok(text),
-            Yield::Folder(_) => unreachable!("ReviseReply returns text"),
-        }
     }
 
     async fn assistant_action(

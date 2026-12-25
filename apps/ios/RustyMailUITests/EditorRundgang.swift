@@ -191,6 +191,41 @@ final class EditorRundgang: XCTestCase {
         bild("22-schmal-leiste-gerollt", app)
     }
 
+    /// The link dialog comes with an address filled in (#11977): the one the
+    /// selection names, or without a selection the copied one.
+    @MainActor
+    func test4LinkSuggestion() throws {
+        let app = try einrichten(frischStarten())
+        app.buttons["schreiben"].tap()
+        let text = app.textViews["text"]
+        warten(text, 20, "Die Schreibmaske")
+        fokussieren(text)
+        text.typeText("www.beispiel.example")
+        text.typeKey(.leftArrow, modifierFlags: [.shift, .command])
+        app.buttons["verweis"].tap()
+        let target = app.alerts.textFields.firstMatch
+        warten(target, 10, "Das Linkfeld")
+        XCTAssertEqual(target.value as? String, "https://www.beispiel.example")
+        XCTAssertFalse(app.alerts.buttons["Link entfernen"].exists, "Es gibt noch keinen Link")
+        bild("23-link-aus-auswahl", app)
+        app.alerts.buttons["Setzen"].firstMatch.tap()
+
+        // Copied in the app itself: what the test runner puts into the clipboard
+        // does not always arrive in the app.
+        text.typeKey(.rightArrow, modifierFlags: .command)
+        text.typeText("\nanna@beispiel.example")
+        text.typeKey(.leftArrow, modifierFlags: [.shift, .command])
+        text.typeKey("x", modifierFlags: .command)
+        XCTAssertFalse((text.value as? String)?.contains("anna@") == true, "Nicht ausgeschnitten: \(text.value ?? "")")
+        app.buttons["verweis"].tap()
+        warten(target, 10, "Das Linkfeld")
+        XCTAssertEqual(target.value as? String, "mailto:anna@beispiel.example")
+        bild("24-link-aus-ablage", app)
+        app.alerts.buttons["Setzen"].firstMatch.tap()
+        XCTAssertTrue((text.value as? String)?.contains("anna@beispiel.example") == true, "\(text.value ?? "")")
+        bild("25-links-gesetzt", app)
+    }
+
     // MARK: Helfer
 
     @MainActor

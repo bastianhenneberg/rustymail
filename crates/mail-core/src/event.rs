@@ -88,7 +88,8 @@ pub struct NewMessage {
     pub local_id: String,
     /// The thread that a click on the notification opens.
     pub thread_id: String,
-    /// The sender address as it appears in the headers.
+    /// Who sent it, for display: the name from the headers, or the address
+    /// where there is none.
     pub from: String,
     pub subject: String,
     pub sent_at: i64,

@@ -254,7 +254,7 @@ pub fn asking_ollama_models_in(language: Language) -> &'static str {
     }
 }
 
-/// Alles bleibt auf diesem Rechner (Ollama unter {address}). Gelesen wird nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.
+/// Alles bleibt auf diesem Rechner (Ollama unter {address}). Gelesen wird nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, beim Ändern eines Antwortvorschlags dazu der bisherige Vorschlag und deine Anweisungen, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.
 pub fn assistant_target_ollama_here(address: impl std::fmt::Display) -> String {
     assistant_target_ollama_here_in(crate::language(), address)
 }
@@ -262,12 +262,12 @@ pub fn assistant_target_ollama_here(address: impl std::fmt::Display) -> String {
 /// [`assistant_target_ollama_here`] in a given language.
 pub fn assistant_target_ollama_here_in(language: Language, address: impl std::fmt::Display) -> String {
     match language {
-        Language::German => format!("Alles bleibt auf diesem Rechner (Ollama unter {address}). Gelesen wird nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.", address = address),
-        Language::English => format!("Everything stays on this computer (Ollama at {address}). It reads only what you have processed at the press of a button: the conversation when summarizing, suggesting a reply and suggesting a folder, along with the names of your folders when suggesting a folder, your own draft text when proofreading and rephrasing.", address = address),
+        Language::German => format!("Alles bleibt auf diesem Rechner (Ollama unter {address}). Gelesen wird nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, beim Ändern eines Antwortvorschlags dazu der bisherige Vorschlag und deine Anweisungen, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.", address = address),
+        Language::English => format!("Everything stays on this computer (Ollama at {address}). It reads only what you have processed at the press of a button: the conversation when summarizing, suggesting a reply and suggesting a folder, along with the names of your folders when suggesting a folder, and along with the previous suggestion and your instructions when changing a suggested reply, your own draft text when proofreading and rephrasing.", address = address),
     }
 }
 
-/// Über dein installiertes claude geht an Anthropic (USA) nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext. Abgerechnet wird über dein Abo.
+/// Über dein installiertes claude geht an Anthropic (USA) nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, beim Ändern eines Antwortvorschlags dazu der bisherige Vorschlag und deine Anweisungen, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext. Abgerechnet wird über dein Abo.
 pub fn assistant_target_subscription() -> &'static str {
     assistant_target_subscription_in(crate::language())
 }
@@ -275,8 +275,8 @@ pub fn assistant_target_subscription() -> &'static str {
 /// [`assistant_target_subscription`] in a given language.
 pub fn assistant_target_subscription_in(language: Language) -> &'static str {
     match language {
-        Language::German => "Über dein installiertes claude geht an Anthropic (USA) nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext. Abgerechnet wird über dein Abo.",
-        Language::English => "Through your installed claude, Anthropic (USA) receives only what you have processed at the press of a button: the conversation when summarizing, suggesting a reply and suggesting a folder, along with the names of your folders when suggesting a folder, your own draft text when proofreading and rephrasing. It is billed through your subscription.",
+        Language::German => "Über dein installiertes claude geht an Anthropic (USA) nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, beim Ändern eines Antwortvorschlags dazu der bisherige Vorschlag und deine Anweisungen, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext. Abgerechnet wird über dein Abo.",
+        Language::English => "Through your installed claude, Anthropic (USA) receives only what you have processed at the press of a button: the conversation when summarizing, suggesting a reply and suggesting a folder, along with the names of your folders when suggesting a folder, and along with the previous suggestion and your instructions when changing a suggested reply, your own draft text when proofreading and rephrasing. It is billed through your subscription.",
     }
 }
 
@@ -3737,75 +3737,6 @@ pub fn resume_in(language: Language) -> &'static str {
     match language {
         Language::German => "Fortsetzen",
         Language::English => "Resume",
-    }
-}
-
-/// Ändern
-pub fn revise_reply() -> &'static str {
-    revise_reply_in(crate::language())
-}
-
-/// [`revise_reply`] in a given language.
-pub fn revise_reply_in(language: Language) -> &'static str {
-    match language {
-        Language::German => "Ändern",
-        Language::English => "Revise",
-    }
-}
-
-/// Was soll anders sein? Zum Beispiel: fünf Termine vorschlagen
-pub fn revise_reply_placeholder() -> &'static str {
-    revise_reply_placeholder_in(crate::language())
-}
-
-/// [`revise_reply_placeholder`] in a given language.
-pub fn revise_reply_placeholder_in(language: Language) -> &'static str {
-    match language {
-        Language::German => "Was soll anders sein? Zum Beispiel: fünf Termine vorschlagen",
-        Language::English => "What should be different? For example: suggest five dates",
-    }
-}
-
-/// Gespräch, Entwurf und Anweisungen sind zusammen zu lang für den Assistenten (Zeichen: {chars}, höchstens {limit}). Fass dich kürzer oder lass die Antwort neu vorschlagen.
-pub fn revise_too_long(chars: u64, limit: u64) -> String {
-    revise_too_long_in(crate::language(), chars, limit)
-}
-
-/// [`revise_too_long`] in a given language.
-pub fn revise_too_long_in(language: Language, chars: u64, limit: u64) -> String {
-    match language {
-        Language::German => format!("Gespräch, Entwurf und Anweisungen sind zusammen zu lang für den Assistenten (Zeichen: {chars}, höchstens {limit}). Fass dich kürzer oder lass die Antwort neu vorschlagen.", chars = chars, limit = limit),
-        Language::English => format!("Conversation, draft and instructions together are too long for the assistant (characters: {chars}, at most {limit}). Be briefer or have the reply suggested anew.", chars = chars, limit = limit),
-    }
-}
-
-/// Eingearbeitet: {instructions}
-///
-/// Under the suggestion: the instructions of this round, separated by a dot.
-pub fn revised_by(instructions: impl std::fmt::Display) -> String {
-    revised_by_in(crate::language(), instructions)
-}
-
-/// [`revised_by`] in a given language.
-pub fn revised_by_in(language: Language, instructions: impl std::fmt::Display) -> String {
-    match language {
-        Language::German => format!("Eingearbeitet: {instructions}", instructions = instructions),
-        Language::English => format!("Worked in: {instructions}", instructions = instructions),
-    }
-}
-
-/// {who} überarbeitet den Vorschlag …
-///
-/// {who} as in summarizing.
-pub fn revising_reply(who: impl std::fmt::Display) -> String {
-    revising_reply_in(crate::language(), who)
-}
-
-/// [`revising_reply`] in a given language.
-pub fn revising_reply_in(language: Language, who: impl std::fmt::Display) -> String {
-    match language {
-        Language::German => format!("{who} überarbeitet den Vorschlag …", who = who),
-        Language::English => format!("{who} is revising the suggestion …", who = who),
     }
 }
 

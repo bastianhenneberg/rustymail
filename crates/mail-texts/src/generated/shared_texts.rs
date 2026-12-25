@@ -267,7 +267,7 @@ pub fn assistant_in(language: Language) -> &'static str {
     }
 }
 
-/// Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“, „Antwort vorschlagen“ oder „Ordner vorschlagen“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“.
+/// Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“, „Antwort vorschlagen“, „Ordner vorschlagen“ oder bei einem Antwortvorschlag „Ändern“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“.
 pub fn assistant_accounts_hint() -> &'static str {
     assistant_accounts_hint_in(crate::language())
 }
@@ -275,8 +275,8 @@ pub fn assistant_accounts_hint() -> &'static str {
 /// [`assistant_accounts_hint`] in a given language.
 pub fn assistant_accounts_hint_in(language: Language) -> &'static str {
     match language {
-        Language::German => "Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“, „Antwort vorschlagen“ oder „Ordner vorschlagen“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“.",
-        Language::English => "Which accounts the assistant may work for. It reads a conversation only when you press “Summarize”, “Suggest reply” or “Suggest folder”, and your own draft text only with “Proofread” and “Rephrase”.",
+        Language::German => "Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“, „Antwort vorschlagen“, „Ordner vorschlagen“ oder bei einem Antwortvorschlag „Ändern“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“.",
+        Language::English => "Which accounts the assistant may work for. It reads a conversation only when you press “Summarize”, “Suggest reply”, “Suggest folder” or, on a suggested reply, “Revise”, and your own draft text only with “Proofread” and “Rephrase”.",
     }
 }
 
@@ -319,7 +319,7 @@ pub fn assistant_page_hint_in(language: Language) -> &'static str {
     }
 }
 
-/// An Anthropic (USA) geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.
+/// An Anthropic (USA) geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, beim Ändern eines Antwortvorschlags dazu der bisherige Vorschlag und deine Anweisungen, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.
 pub fn assistant_target_anthropic() -> &'static str {
     assistant_target_anthropic_in(crate::language())
 }
@@ -327,12 +327,12 @@ pub fn assistant_target_anthropic() -> &'static str {
 /// [`assistant_target_anthropic`] in a given language.
 pub fn assistant_target_anthropic_in(language: Language) -> &'static str {
     match language {
-        Language::German => "An Anthropic (USA) geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.",
-        Language::English => "Anthropic (USA) receives only what you have processed at the press of a button: the conversation when summarizing, suggesting a reply and suggesting a folder, along with the names of your folders when suggesting a folder, your own draft text when proofreading and rephrasing.",
+        Language::German => "An Anthropic (USA) geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, beim Ändern eines Antwortvorschlags dazu der bisherige Vorschlag und deine Anweisungen, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.",
+        Language::English => "Anthropic (USA) receives only what you have processed at the press of a button: the conversation when summarizing, suggesting a reply and suggesting a folder, along with the names of your folders when suggesting a folder, and along with the previous suggestion and your instructions when changing a suggested reply, your own draft text when proofreading and rephrasing.",
     }
 }
 
-/// An das Ollama unter {address} geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.
+/// An das Ollama unter {address} geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, beim Ändern eines Antwortvorschlags dazu der bisherige Vorschlag und deine Anweisungen, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.
 pub fn assistant_target_ollama_remote(address: impl std::fmt::Display) -> String {
     assistant_target_ollama_remote_in(crate::language(), address)
 }
@@ -340,8 +340,8 @@ pub fn assistant_target_ollama_remote(address: impl std::fmt::Display) -> String
 /// [`assistant_target_ollama_remote`] in a given language.
 pub fn assistant_target_ollama_remote_in(language: Language, address: impl std::fmt::Display) -> String {
     match language {
-        Language::German => format!("An das Ollama unter {address} geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.", address = address),
-        Language::English => format!("The Ollama at {address} receives only what you have processed at the press of a button: the conversation when summarizing, suggesting a reply and suggesting a folder, along with the names of your folders when suggesting a folder, your own draft text when proofreading and rephrasing.", address = address),
+        Language::German => format!("An das Ollama unter {address} geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, beim Ändern eines Antwortvorschlags dazu der bisherige Vorschlag und deine Anweisungen, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.", address = address),
+        Language::English => format!("The Ollama at {address} receives only what you have processed at the press of a button: the conversation when summarizing, suggesting a reply and suggesting a folder, along with the names of your folders when suggesting a folder, and along with the previous suggestion and your instructions when changing a suggested reply, your own draft text when proofreading and rephrasing.", address = address),
     }
 }
 
@@ -1973,6 +1973,75 @@ pub fn retry_in(language: Language) -> &'static str {
     match language {
         Language::German => "Erneut versuchen",
         Language::English => "Try again",
+    }
+}
+
+/// Ändern
+pub fn revise_reply() -> &'static str {
+    revise_reply_in(crate::language())
+}
+
+/// [`revise_reply`] in a given language.
+pub fn revise_reply_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Ändern",
+        Language::English => "Revise",
+    }
+}
+
+/// Was soll anders sein? Zum Beispiel: fünf Termine vorschlagen
+pub fn revise_reply_placeholder() -> &'static str {
+    revise_reply_placeholder_in(crate::language())
+}
+
+/// [`revise_reply_placeholder`] in a given language.
+pub fn revise_reply_placeholder_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Was soll anders sein? Zum Beispiel: fünf Termine vorschlagen",
+        Language::English => "What should be different? For example: suggest five dates",
+    }
+}
+
+/// Gespräch, Entwurf und Anweisungen sind zusammen zu lang für den Assistenten (Zeichen: {chars}, höchstens {limit}). Fass dich kürzer oder lass die Antwort neu vorschlagen.
+pub fn revise_too_long(chars: u64, limit: u64) -> String {
+    revise_too_long_in(crate::language(), chars, limit)
+}
+
+/// [`revise_too_long`] in a given language.
+pub fn revise_too_long_in(language: Language, chars: u64, limit: u64) -> String {
+    match language {
+        Language::German => format!("Gespräch, Entwurf und Anweisungen sind zusammen zu lang für den Assistenten (Zeichen: {chars}, höchstens {limit}). Fass dich kürzer oder lass die Antwort neu vorschlagen.", chars = chars, limit = limit),
+        Language::English => format!("Conversation, draft and instructions together are too long for the assistant (characters: {chars}, at most {limit}). Be briefer or have the reply suggested anew.", chars = chars, limit = limit),
+    }
+}
+
+/// Eingearbeitet: {instructions}
+///
+/// Under the suggestion: the instructions of this round, separated by a dot.
+pub fn revised_by(instructions: impl std::fmt::Display) -> String {
+    revised_by_in(crate::language(), instructions)
+}
+
+/// [`revised_by`] in a given language.
+pub fn revised_by_in(language: Language, instructions: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("Eingearbeitet: {instructions}", instructions = instructions),
+        Language::English => format!("Worked in: {instructions}", instructions = instructions),
+    }
+}
+
+/// {who} überarbeitet den Vorschlag …
+///
+/// {who} as in summarizing.
+pub fn revising_reply(who: impl std::fmt::Display) -> String {
+    revising_reply_in(crate::language(), who)
+}
+
+/// [`revising_reply`] in a given language.
+pub fn revising_reply_in(language: Language, who: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("{who} überarbeitet den Vorschlag …", who = who),
+        Language::English => format!("{who} is revising the suggestion …", who = who),
     }
 }
 

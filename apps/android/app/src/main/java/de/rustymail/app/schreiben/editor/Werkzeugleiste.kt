@@ -1,5 +1,7 @@
 package de.rustymail.app.schreiben.editor
 
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,22 +30,27 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -126,7 +133,7 @@ fun Werkzeugleiste(
         }
     }
     if (verweisZeigen && feld != null) {
-        Verweisdialog(feld, editor.verweisPruefen) { verweisZeigen = false }
+        Verweisdialog(feld, editor) { verweisZeigen = false }
     }
 }
 
@@ -353,21 +360,27 @@ private fun Ausrichtungswahl(
 /**
  * Link setzen oder ändern. Steht die Marke in einem Link, gilt er ganz;
  * sonst die Auswahl. Ohne Auswahl wird der Text eingefügt. Ob das Ziel eines
- * sein darf, sagt der Kern (kein `javascript:`).
+ * sein darf, sagt der Kern (kein `javascript:`). As on the desktop the address
+ * comes filled in where the selection names one, or without a selection the
+ * clipboard; it is selected, so whoever wants another just types it.
  */
 @Composable
 private fun Verweisdialog(
     feld: Formatfeld,
-    verweisPruefen: (String) -> String?,
+    editor: Schreibeditor,
     schliessen: () -> Unit,
 ) {
-    val entwurf = remember(feld) { Verweisentwurf(feld) }
+    val context = LocalContext.current
+    val entwurf = remember(feld) { Verweisentwurf(feld, editor.suggestLink) { copiedText(context) } }
+    val focus = remember { FocusRequester() }
     AlertDialog(
         onDismissRequest = schliessen,
         title = {
             Text(stringResource(if (entwurf.vorhanden != null) R.string.edit_link else R.string.insert_link))
         },
         text = {
+            // In here: outside, the dialog's fields do not exist yet.
+            if (entwurf.suggested) LaunchedEffect(entwurf) { focus.requestFocus() }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!entwurf.mehrzeilig) {
                     OutlinedTextField(
@@ -386,13 +399,14 @@ private fun Verweisdialog(
                     label = { Text(stringResource(R.string.link_address_or_email)) },
                     singleLine = true,
                     isError = entwurf.fehler != null,
+                    modifier = Modifier.focusRequester(focus),
                     supportingText = entwurf.fehler?.let { { Text(stringResource(it)) } },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
                 )
             }
         },
         confirmButton = {
-            TextButton(onClick = { if (entwurf.uebernehmen(verweisPruefen)) schliessen() }) {
+            TextButton(onClick = { if (entwurf.uebernehmen(editor.verweisPruefen)) schliessen() }) {
                 Text(stringResource(R.string.apply))
             }
         },
@@ -413,6 +427,8 @@ private fun Verweisdialog(
 /** Was im Link-Dialog steht, und was „Übernehmen“ daraus macht. */
 private class Verweisentwurf(
     private val feld: Formatfeld,
+    suggestLink: (String) -> String?,
+    copied: () -> String?,
 ) {
     private val auswahl = feld.auswahl
 
@@ -424,18 +440,25 @@ private class Verweisentwurf(
     /** Über Absätze hinweg wird nur verlinkt, der Text bleibt. */
     val mehrzeilig = alterText.contains('\n')
     var anzeige by mutableStateOf(alterText.replace(ZEILENUMBRUCH, ' '))
-    var adresse by mutableStateOf(vorhanden?.second.orEmpty())
+    private val suggestion =
+        if (vorhanden != null) null else (if (auswahl.collapsed) copied() else alterText)?.let(suggestLink)
+    val suggested = suggestion != null
+    var adresse by mutableStateOf(
+        (vorhanden?.second ?: suggestion).orEmpty().let {
+            TextFieldValue(it, if (suggested) TextRange(0, it.length) else TextRange(it.length))
+        },
+    )
     var fehler by mutableStateOf<Int?>(null)
 
     /** Setzt den Link, wenn das Ziel eines sein darf; sonst steht der Grund (ein Text der App) in [fehler]. */
     fun uebernehmen(verweisPruefen: (String) -> String?): Boolean {
-        val ziel = verweisPruefen(adresse)
+        val ziel = verweisPruefen(adresse.text)
         if (ziel == null) {
             fehler = R.string.not_a_link_address
         } else {
             val von = bereich.first
             val bis = bereich.last + 1
-            val text = anzeige.trim().ifEmpty { adresse.trim() }
+            val text = anzeige.trim().ifEmpty { adresse.text.trim().removePrefix("mailto:") }
             feld.aendern { _, _ ->
                 if (mehrzeilig || (text == alterText && bis > von)) {
                     verweisSetzen(von, bis, ziel)
@@ -450,3 +473,13 @@ private class Verweisentwurf(
 
     fun entfernen() = feld.aendern { _, _ -> verweisSetzen(bereich.first, bereich.last + 1, null).let { null } }
 }
+
+/** What was copied last, as text. Android shows the person that it was read. */
+private fun copiedText(context: Context): String? =
+    context
+        .getSystemService(ClipboardManager::class.java)
+        ?.primaryClip
+        ?.takeIf { it.itemCount > 0 }
+        ?.getItemAt(0)
+        ?.text
+        ?.toString()

@@ -22,7 +22,7 @@ struct SuggestionsTests {
     }
 
     private func ask(_ suggestions: Suggestions) -> Task<Void, Never> {
-        suggestions.suggestReply(place, answered: "n1") { [opened] in opened.replies.append($0) }
+        suggestions.suggestReply(place, answered: "n1")
     }
 
     private func nothingSentOrMoved() async {
@@ -30,10 +30,19 @@ struct SuggestionsTests {
         #expect(calls.filter { $0.hasPrefix("entwurfSenden") || $0.hasPrefix("umziehen") || $0.hasPrefix("schlummern") || $0.hasPrefix("verschieben") }.isEmpty)
     }
 
-    @Test func aReplyOpensWhenThePersonIsStillThere() async {
+    private func round(_ suggestions: Suggestions) -> ReplyRound? {
+        guard case let .reply(round)? = suggestions.shown[place]?.reply else { return nil }
+        return round
+    }
+
+    private func reply(_ text: String) -> SuggestedReply {
+        SuggestedReply(text: text, origin: "von Ollama qwen3:8b", answered: "n1")
+    }
+
+    /// As on the desktop: the card shows it, and only the tap opens it.
+    @Test func aReplyWaitsInTheCardUntilItIsOpened() async {
         let suggestions = await suggestions()
         await attrappe.aendern { $0.holdAnswer = true }
-        suggestions.enter(place)
         let task = ask(suggestions)
         await bisRuhig()
         #expect(suggestions.shown[place]?.reply == .running(
@@ -41,35 +50,69 @@ struct SuggestionsTests {
         ))
         await attrappe.answer()
         await task.value
-        #expect(opened.replies == [SuggestedReply(text: "Gern am [Datum].", origin: "von Ollama qwen3:8b", answered: "n1")])
+        #expect(round(suggestions) == ReplyRound(reply: reply("Gern am [Datum].")))
+        suggestions.openReply(place) { [opened] in opened.replies.append($0) }
+        #expect(opened.replies == [reply("Gern am [Datum].")])
         #expect(suggestions.shown.isEmpty)
         await nothingSentOrMoved()
     }
 
-    /// Whoever has gone elsewhere is not interrupted: the card waits.
-    @Test func elsewhereTheCardWaits() async {
+    /// Every round sends the text so far and all instructions, the new one last.
+    @Test func aRevisionBuildsOnTheOnesBefore() async {
         let suggestions = await suggestions()
+        await ask(suggestions).value
+        #expect(suggestions.reviseReply(place, "  ") == nil, "nothing said, nothing asked")
+        await attrappe.aendern { $0.revisedReply = "Montag, Dienstag?" }
+        await suggestions.reviseReply(place, " fünf Termine ")?.value
+        await attrappe.aendern { $0.revisedReply = "Montag?" }
+        await suggestions.reviseReply(place, "kürzer")?.value
+        #expect(await attrappe.revisions == [
+            ["n1", "Gern am [Datum].", "fünf Termine"],
+            ["n1", "Montag, Dienstag?", "fünf Termine", "kürzer"],
+        ])
+        #expect(round(suggestions) == ReplyRound(reply: reply("Montag?"), instructions: ["fünf Termine", "kürzer"]))
+        await nothingSentOrMoved()
+    }
+
+    @Test func whileRevisingTheOldTextStaysAndNothingOpens() async {
+        let suggestions = await suggestions()
+        await ask(suggestions).value
         await attrappe.aendern { $0.holdAnswer = true }
-        suggestions.enter(place)
-        let task = ask(suggestions)
+        let task = suggestions.reviseReply(place, "kürzer")
         await bisRuhig()
-        suggestions.leave(place)
-        await attrappe.answer()
-        await task.value
-        #expect(opened.replies.isEmpty)
-        let reply = SuggestedReply(text: "Gern am [Datum].", origin: "von Ollama qwen3:8b", answered: "n1")
-        #expect(suggestions.shown[place]?.reply == .reply(reply))
+        #expect(round(suggestions)?.reply == reply("Gern am [Datum]."))
+        #expect(round(suggestions)?.revising?.hasPrefix("Ollama qwen3:8b überarbeitet den Vorschlag …") == true)
+        #expect(suggestions.reviseReply(place, "länger") == nil, "one at a time")
         suggestions.openReply(place) { [opened] in opened.replies.append($0) }
-        #expect(opened.replies == [reply])
+        #expect(opened.replies.isEmpty)
+        suggestions.closeReply(place)
+        await attrappe.answer()
+        await task?.value
+        #expect(suggestions.shown.isEmpty, "closed stays closed")
+    }
+
+    @Test func aFailedRevisionKeepsTheReplyAndSaysWhy() async {
+        let suggestions = await suggestions()
+        await ask(suggestions).value
+        await attrappe.aendern { $0.assistantFailure = .TooLong(chars: 70000, limit: 60000) }
+        await suggestions.reviseReply(place, "kürzer")?.value
+        #expect(round(suggestions)?.reply == reply("Gern am [Datum]."))
+        #expect(round(suggestions)?.instructions == [])
+        #expect(round(suggestions)?.revising == nil)
+        guard case let .failed(text, settings)? = round(suggestions)?.problem else {
+            Issue.record("No reason shown")
+            return
+        }
+        #expect(text.hasPrefix("Gespräch, Entwurf und Anweisungen sind zusammen zu lang"))
+        #expect(!settings)
     }
 
     /// The core is asked for exactly the open message; an earlier one keeps its reply.
     @Test func theReplyAnswersTheMessageAskedFor() async {
         let suggestions = await suggestions()
-        suggestions.enter(place)
         await ask(suggestions).value
-        await suggestions.suggestReply(place, answered: "n2") { [opened] in opened.replies.append($0) }.value
-        #expect(opened.replies.map(\.answered) == ["n1", "n2"])
+        await suggestions.suggestReply(place, answered: "n2").value
+        #expect(round(suggestions)?.reply.answered == "n2")
         let calls = await attrappe.aufrufe
         #expect(calls.filter { $0.hasPrefix("assistentAntwortVorschlagen") } == ["assistentAntwortVorschlagen n1", "assistentAntwortVorschlagen n2"])
     }
@@ -77,14 +120,12 @@ struct SuggestionsTests {
     @Test func closedWhileRunningStaysClosed() async {
         let suggestions = await suggestions()
         await attrappe.aendern { $0.holdAnswer = true }
-        suggestions.enter(place)
         let task = ask(suggestions)
         await bisRuhig()
         suggestions.closeReply(place)
         await attrappe.answer()
         await task.value
         #expect(suggestions.shown.isEmpty)
-        #expect(opened.replies.isEmpty)
     }
 
     @Test func aFolderOrNoneIsOnlyShown() async {

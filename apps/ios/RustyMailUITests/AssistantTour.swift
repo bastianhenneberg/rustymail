@@ -110,13 +110,29 @@ final class AssistantTour: XCTestCase {
         picture("zusammenfassung-\(mode)", app)
         app.buttons["zusammenfassungSchliessen"].firstMatch.tap()
 
-        // A suggested reply opens above signature and quote.
+        // A suggested reply stands in its card and is revised there; opened, it
+        // stands above signature and quote.
         choose("antwortVorschlagen", "Antwort vorschlagen", "Suggest reply", app)
         warten(app.descendants(matching: .any)["vorschlagLaeuft"].firstMatch, 5, "Der laufende Vorschlag")
         picture("antwort-laeuft-\(mode)", app)
+        let instruction = app.descendants(matching: .any)["antwortAendernFeld"].firstMatch
+        warten(instruction, 20, "Das Feld unter dem Vorschlag")
+        XCTAssertFalse(app.textViews["text"].exists, "Der Vorschlag öffnete sich von selbst")
+        picture("antwortvorschlag-karte-\(mode)", app)
+        instruction.tap()
+        instruction.typeText(english ? "suggest two dates" : "zwei Termine vorschlagen")
+        app.buttons["antwortAendern"].tap()
+        sleep(2)
+        picture("antwort-wird-geaendert-\(mode)", app)
+        let done = app.staticTexts["eingearbeitet"]
+        warten(done, 20, "Der überarbeitete Vorschlag")
+        XCTAssertTrue(done.label.contains(english ? "suggest two dates" : "zwei Termine vorschlagen"), done.label)
+        XCTAssertTrue(app.staticTexts["antwortvorschlagText"].label.contains("[Termin 2]"), "Der alte Text steht noch da")
+        picture("antwort-geaendert-\(mode)", app)
+        app.buttons["alsAntwortOeffnen"].tap()
         warten(app.descendants(matching: .any)["vorschlagHinweis"].firstMatch, 20, "Das Antwortfenster")
         sleep(1)
-        XCTAssertTrue(app.staticTexts["luecken"].label.contains("[Datum] [Uhrzeit]"), app.staticTexts["luecken"].label)
+        XCTAssertTrue(app.staticTexts["luecken"].label.contains("[Termin 1] [Termin 2]"), app.staticTexts["luecken"].label)
         picture("antwortvorschlag-luecken-\(mode)", app)
 
         // Proofreading from the toolbar above the keyboard.

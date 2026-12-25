@@ -56,7 +56,7 @@ enum T {
     static var archive: String { NSLocalizedString("archive", comment: "") }
     /// Assistent
     static var assistant: String { NSLocalizedString("assistant", comment: "") }
-    /// Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“, „Antwort vorschlagen“ oder „Ordner vorschlagen“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“.
+    /// Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“, „Antwort vorschlagen“, „Ordner vorschlagen“ oder bei einem Antwortvorschlag „Ändern“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“.
     static var assistantAccountsHint: String { NSLocalizedString("assistant_accounts_hint", comment: "") }
     /// Der Assistent ist aus.
     static var assistantIsOff: String { NSLocalizedString("assistant_is_off", comment: "") }
@@ -66,13 +66,13 @@ enum T {
     static var assistantPageHint: String { NSLocalizedString("assistant_page_hint", comment: "") }
     /// Zusammenfassen, Antworten und Ordner vorschlagen, Texte überarbeiten – mit Claude oder Ollama
     static var assistantSettingsHint: String { NSLocalizedString("assistant_settings_hint", comment: "") }
-    /// An Anthropic (USA) geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.
+    /// An Anthropic (USA) geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, beim Ändern eines Antwortvorschlags dazu der bisherige Vorschlag und deine Anweisungen, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.
     static var assistantTargetAnthropic: String { NSLocalizedString("assistant_target_anthropic", comment: "") }
-    /// An das Ollama unter {address} geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.
+    /// An das Ollama unter {address} geht nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, beim Ändern eines Antwortvorschlags dazu der bisherige Vorschlag und deine Anweisungen, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.
     static func assistantTargetOllamaRemote(_ address: String) -> String {
         String.localizedStringWithFormat(NSLocalizedString("assistant_target_ollama_remote", comment: ""), address)
     }
-    /// Alles bleibt auf diesem Gerät (Ollama unter {address}). Gelesen wird nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.
+    /// Alles bleibt auf diesem Gerät (Ollama unter {address}). Gelesen wird nur, was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, beim Ändern eines Antwortvorschlags dazu der bisherige Vorschlag und deine Anweisungen, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext.
     static func assistantTargetOllamaThisDevice(_ address: String) -> String {
         String.localizedStringWithFormat(NSLocalizedString("assistant_target_ollama_this_device", comment: ""), address)
     }
@@ -596,6 +596,22 @@ enum T {
     static var replySuggestionReady: String { NSLocalizedString("reply_suggestion_ready", comment: "") }
     /// Erneut versuchen
     static var retry: String { NSLocalizedString("retry", comment: "") }
+    /// Ändern
+    static var reviseReply: String { NSLocalizedString("revise_reply", comment: "") }
+    /// Was soll anders sein? Zum Beispiel: fünf Termine vorschlagen
+    static var reviseReplyPlaceholder: String { NSLocalizedString("revise_reply_placeholder", comment: "") }
+    /// Gespräch, Entwurf und Anweisungen sind zusammen zu lang für den Assistenten (Zeichen: {chars}, höchstens {limit}). Fass dich kürzer oder lass die Antwort neu vorschlagen.
+    static func reviseTooLong(_ chars: Int, _ limit: Int) -> String {
+        String.localizedStringWithFormat(NSLocalizedString("revise_too_long", comment: ""), chars, limit)
+    }
+    /// Eingearbeitet: {instructions}
+    static func revisedBy(_ instructions: String) -> String {
+        String.localizedStringWithFormat(NSLocalizedString("revised_by", comment: ""), instructions)
+    }
+    /// {who} überarbeitet den Vorschlag …
+    static func revisingReply(_ who: String) -> String {
+        String.localizedStringWithFormat(NSLocalizedString("revising_reply", comment: ""), who)
+    }
     /// Übernommen
     static var revisionApplied: String { NSLocalizedString("revision_applied", comment: "") }
     /// Speichern

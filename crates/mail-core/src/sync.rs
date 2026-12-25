@@ -158,7 +158,10 @@ pub fn file(
         .map(|(header, row)| NewMessage {
             local_id: row.id.clone(),
             thread_id: is_final(&row.thread_key),
-            from: header.from.clone(),
+            from: correspondents::display_name(&crate::info::Address {
+                name: header.from_name.clone(),
+                address: header.from.clone(),
+            }),
             subject: header.subject.clone(),
             sent_at: header.sent_at,
         })
@@ -558,7 +561,7 @@ mod tests {
                 new_unread: vec![NewMessage {
                     local_id: format!("{FOLDER}/4"),
                     thread_id,
-                    from: "a@beispiel.example".into(),
+                    from: "Lena Sommer".into(),
                     subject: "Nachricht 4".into(),
                     sent_at: NOW,
                 }],
@@ -571,6 +574,40 @@ mod tests {
             .expect("folder");
         assert_eq!(state.uidnext, Some(5));
         assert_eq!(state.count, Some(4));
+    }
+
+    #[test]
+    fn a_notification_without_a_usable_name_shows_the_address() {
+        let mut store = read_in();
+        let named = |id: &str, name: Option<&str>| Headers {
+            from_name: name.map(Into::into),
+            ..header(id, vec![])
+        };
+        let result = apply_changes(
+            &mut store,
+            "k1",
+            FOLDER,
+            Changes {
+                headers: vec![
+                    named("4", None),
+                    named("5", Some(" \"\" ")),
+                    named("6", Some("\"Sommer, Lena\"")),
+                ],
+                sync_state: imap_sync_state(7, 6),
+                ..Changes::default()
+            },
+            NOW,
+        )
+        .expect("apply");
+        let from: Vec<&str> = result
+            .new_unread
+            .iter()
+            .map(|new| new.from.as_str())
+            .collect();
+        assert_eq!(
+            from,
+            ["a@beispiel.example", "a@beispiel.example", "Sommer, Lena"]
+        );
     }
 
     #[test]

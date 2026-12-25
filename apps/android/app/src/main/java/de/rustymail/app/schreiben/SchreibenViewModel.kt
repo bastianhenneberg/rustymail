@@ -220,6 +220,7 @@ class SchreibenViewModel(
             spaeterSichern()
         },
         verweisPruefen = hilfe::verweis,
+        suggestLink = hilfe::suggestLink,
         gapsOf = hilfe::documentGaps,
     )
 

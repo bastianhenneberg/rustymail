@@ -115,6 +115,10 @@ class SchreibhilfeAttrappe : Schreibhilfe {
             else -> null
         }
 
+    /** The core knows more; here `www.…` and addresses are enough. */
+    override fun suggestLink(text: String): String? =
+        text.trim().takeIf { ' ' !in it && (it.startsWith("www.") || it.contains('@')) }?.let(::verweis)
+
     /** Own text here: every unquoted block with text; the selection is the core's matter. */
     override fun ownText(
         document: ComposeDocument,

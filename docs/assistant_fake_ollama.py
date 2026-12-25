@@ -4,8 +4,8 @@
     docs/assistant_fake_ollama.py [port]      default: 11999, on 127.0.0.1
 
 Answers every action with a fixed text, so pictures do not depend on a model:
-a reply with a spelling mistake and two gaps, its correction, a shorter
-wording, a folder for customers and none for the rest. The model
+a reply with a spelling mistake and two gaps, the same with two dates once it is
+revised, its correction, a shorter wording, a folder for customers and none for the rest. The model
 „kaputt:401“ refuses every request with status 401. Writes one line per
 request to stdout: action and size, never the text.
 """
@@ -20,6 +20,11 @@ REPLY = [
     "Hallo Frau Albrecht,",
     "vielen Dank für das Angebot. Der Preis past gut, ich komme am [Datum] um [Uhrzeit] vorbei.",
     "Viele Grüße",
+]
+REVISED = [
+    REPLY[0],
+    "vielen Dank für das Angebot. Der Preis past gut, passt Ihnen [Termin 1] oder [Termin 2]?",
+    REPLY[2],
 ]
 SUMMARY = (
     "Jana Albrecht bietet das Gartenhaus für 4.200 Euro an, Aufbau inbegriffen. "
@@ -49,7 +54,7 @@ def answer(body):
             for line in lines(user)
         ]
     if shape["type"] == "array":
-        return field, REPLY
+        return field, REVISED if "<<<ENTWURF-" in user else REPLY
     return field, SUMMARY
 
 

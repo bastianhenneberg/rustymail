@@ -50,6 +50,8 @@ class Schreibeditor(
     private val beiAenderung: () -> Unit = {},
     /** Was als Link-Ziel getippt wurde, als Ziel — oder `null` (im Kern `verweis_vervollstaendigen`). */
     val verweisPruefen: (String) -> String? = { null },
+    /** The link target a text itself names, or `null` (the core's `suggest_link`). */
+    val suggestLink: (String) -> String? = { null },
     /** Where the assistant left gaps (the core's `document_gaps`); a signature has none. */
     private val gapsOf: (ComposeDocument) -> List<DocumentGap> = { emptyList() },
 ) {

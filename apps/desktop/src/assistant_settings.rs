@@ -1180,7 +1180,8 @@ mod tests {
                 "Über dein installiertes claude geht an Anthropic (USA) nur, was du auf Knopfdruck \
                  bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim \
                  Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, \
-                 bei Rechtschreibung und Umformulieren dein eigener Entwurfstext. Abgerechnet \
+                 beim Ändern eines Antwortvorschlags dazu der bisherige Vorschlag und deine \
+                 Anweisungen, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext. Abgerechnet \
                  wird über dein Abo."
             )
         );
@@ -1254,6 +1255,7 @@ mod tests {
             for what in [
                 "beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch",
                 "beim Ordnervorschlag dazu die Namen deiner Ordner",
+                "beim Ändern eines Antwortvorschlags dazu der bisherige Vorschlag und deine Anweisungen",
                 "bei Rechtschreibung und Umformulieren dein eigener Entwurfstext",
             ] {
                 assert!(sentence.contains(what), "{sentence}");
