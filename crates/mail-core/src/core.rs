@@ -1258,7 +1258,39 @@ impl Core {
     /// `send_first`: work off the queue and the drafts before reading.
     /// `false` only where the caller has just done that (`account_sync.rs`):
     /// a job that fails would otherwise lose one attempt per folder.
+    ///
+    /// After a long absence it takes several passes, one per batch. Each saves
+    /// how far it got: if the app is ended in between, the next sync goes on
+    /// from there (#11978). The folder is free between two passes, so what the
+    /// person does meanwhile reaches the server first.
     pub(crate) async fn sync_folder(&self, folder_id: String, send_first: bool) -> Result<()> {
+        let (account_id, _) = parse(&folder_id)?;
+        let mut run = SyncRun::default();
+        let result = loop {
+            match self
+                .sync_pass(folder_id.clone(), send_first, &mut run)
+                .await
+            {
+                Ok(true) => run.first_batch_done = true,
+                Ok(false) => break Ok(()),
+                Err(error) => break Err(error),
+            }
+        };
+        // Once for all batches: only the first sync since the start is quiet,
+        // and it is not over if it failed halfway.
+        if result.is_ok() || self.new_mail_ledger.was_synced(&folder_id) {
+            self.report_new_mail(&account_id, &folder_id, run.new_unread);
+        }
+        result
+    }
+
+    /// One pass of `sync_folder`. `true`: more is waiting at the server.
+    async fn sync_pass(
+        &self,
+        folder_id: String,
+        send_first: bool,
+        run: &mut SyncRun,
+    ) -> Result<bool> {
         let (account_id, path) = parse(&folder_id)?;
         let lock = self.sync_lock(&folder_id)?;
         let _locked = lock.lock().await;
@@ -1271,9 +1303,17 @@ impl Core {
         // FIRST the queue, THEN read. The other way round, the state from
         // the server overwrites the local change that has not even arrived
         // there yet — and the mail marked as seen is unread again.
-        if send_first {
+        //
+        // In a later pass only if something was added: what has just failed
+        // does not lose another attempt.
+        let send = match run.first_batch_done {
+            false => send_first,
+            true => !self.waiting_jobs(&account_id)?.is_subset(&run.tried_jobs),
+        };
+        if send {
             self.send_waiting(&account_id).await;
         }
+        run.tried_jobs = self.waiting_jobs(&account_id)?;
 
         let backend = self.backend(&account_id)?;
 
@@ -1289,7 +1329,7 @@ impl Core {
             (state, known, unread.get(&folder_id).copied(), on_the_way)
         };
         let asked_from = state.clone();
-        let changes = match state.filter(sync::state_supports_changes) {
+        let mut changes = match state.filter(sync::state_supports_changes) {
             Some(state) if !known.is_empty() => {
                 backend
                     .changes(&path, &sync::as_sync_state(&state), &known)
@@ -1298,54 +1338,71 @@ impl Core {
             _ => None,
         };
 
-        // What the server has announced but not handed out.
-        let hole = changes.as_ref().and_then(|changes| {
-            crate::gaps::first_hole(asked_from.as_ref()?.uidnext?, changes)
-        });
+        let mut synced = sync::Synced::default();
         let mut skipped = None;
-        let mut synced = match changes {
-            Some(mut changes) => {
-                // After the changes: what arrives in between is then missing
-                // here but in the number, and that is right.
-                let folder = vec![(folder_id.clone(), path.clone())];
-                let unread = self.ask_unread(&*backend, &account_id, folder).await?;
-                let mut store = self.store()?;
-                let unread = unread.still_valid(&store, &account_id)?;
-                // Someone may have reset the state meanwhile (`give_up`), so
-                // that the folder is read completely next time.
-                let current = store.folder_sync_state(&folder_id).map_err(store_error)?;
-                if (on_the_way.hold_back(&store, &mut changes.headers) || current != asked_from)
-                    && let Some(current) = current
-                {
-                    changes.sync_state = sync::as_sync_state(&current);
-                }
-                let synced =
-                    sync::apply_changes(&mut store, &account_id, &folder_id, changes, now_ms())
-                        .map_err(store_error)?;
-                unread::save(&store, &unread)?;
-                synced
+        // The batches come oldest first. Nobody should wait for the newest
+        // mails until all of them are through.
+        let newest_first = changes.as_ref().is_some_and(|changes| changes.more);
+        if changes.is_none() || (newest_first && !run.first_batch_done) {
+            let window = self
+                .full_sync(
+                    &*backend,
+                    &account_id,
+                    &folder_id,
+                    &path,
+                    &on_the_way,
+                    changes.is_some(),
+                )
+                .await?;
+            synced = window.synced;
+            if let Some(rest) = window.rest {
+                let older = self.catch_up(&*backend, &folder_id, rest, &on_the_way);
+                synced.add(older.await?);
             }
-            None => {
-                let (synced, rebuilt) = self
-                    .full_sync(&*backend, &account_id, &folder_id, &path, &on_the_way)
+            if window.rebuilt {
+                changes = None;
+                self.give_up_moves_from(&*backend, &account_id, &folder_id)
                     .await?;
+            } else if changes.is_none() && !known.is_empty() {
                 // The newest window only. Between it and what was here before
                 // there may be more new mail than fits into it.
-                if !rebuilt && !known.is_empty() {
-                    skipped = asked_from.as_ref().and_then(|state| state.uidnext);
-                }
-                if rebuilt {
-                    self.give_up_moves_from(&*backend, &account_id, &folder_id)
-                        .await?;
-                }
-                synced
+                skipped = asked_from.as_ref().and_then(|state| state.uidnext);
             }
-        };
+        }
+        // What the server has announced but not handed out.
+        let hole = changes
+            .as_ref()
+            .and_then(|changes| crate::gaps::first_hole(asked_from.as_ref()?.uidnext?, changes));
+        let mut more = false;
+        if let Some(mut changes) = changes {
+            // After the changes: what arrives in between is then missing
+            // here but in the number, and that is right.
+            let folder = vec![(folder_id.clone(), path.clone())];
+            let unread = self.ask_unread(&*backend, &account_id, folder).await?;
+            let mut store = self.store()?;
+            let unread = unread.still_valid(&store, &account_id)?;
+            // Someone may have reset the state meanwhile (`give_up`), so
+            // that the folder is read completely next time.
+            let current = store.folder_sync_state(&folder_id).map_err(store_error)?;
+            if (on_the_way.hold_back(&store, &mut changes.headers) || current != asked_from)
+                && let Some(current) = current
+            {
+                changes.sync_state = sync::as_sync_state(&current);
+            }
+            // Not from the same place again: the next sync does that.
+            more = changes.more
+                && asked_from.as_ref() != Some(&sync::as_folder_sync_state(&changes.sync_state));
+            synced.add(
+                sync::apply_changes(&mut store, &account_id, &folder_id, changes, now_ms())
+                    .map_err(store_error)?,
+            );
+            unread::save(&store, &unread)?;
+        }
         tracing::debug!(%folder_id, ?synced, "synced");
         if let Some(block) = skipped {
             self.look_again(&folder_id, block)?;
         }
-        let gaps_closed = match self.close_gaps(&*backend, &folder_id).await {
+        let gaps_closed = match self.close_gaps(&*backend, &folder_id, more).await {
             Ok(closed) => {
                 synced.new_unread.extend(closed.new_unread);
                 closed.count
@@ -1385,7 +1442,10 @@ impl Core {
             new_ones: count,
             changed,
         });
-        self.report_new_mail(&account_id, &folder_id, synced.new_unread);
+        run.new_unread.extend(synced.new_unread);
+        if more {
+            return Ok(true);
+        }
 
         // The old contents, once after the update: no new mail waits for
         // that.
@@ -1403,8 +1463,27 @@ impl Core {
             }
         }
 
-        Ok(())
+        Ok(false)
     }
+}
+
+/// What the passes of one sync have in common.
+#[derive(Default)]
+struct SyncRun {
+    first_batch_done: bool,
+    /// Jobs that were still waiting after the last attempt.
+    tried_jobs: std::collections::HashSet<i64>,
+    /// New mail of all batches.
+    new_unread: Vec<crate::event::NewMessage>,
+}
+
+/// What `full_sync` found.
+struct NewestWindow {
+    synced: sync::Synced,
+    /// The folder was rebuilt at the server (new UIDVALIDITY).
+    rebuilt: bool,
+    /// What may still be new further back.
+    rest: Option<crate::gaps::Rest>,
 }
 
 #[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
@@ -1567,8 +1646,10 @@ impl Core {
     ///
     /// Runs the first time, after a changed UIDVALIDITY and when the server
     /// cannot name changes. Afterwards it saves the state, so that the next
-    /// sync can take the short path. The second value: whether the folder was
-    /// rebuilt at the server (new UIDVALIDITY).
+    /// sync can take the short path.
+    ///
+    /// `only_window`: the changes since the last sync are known and still to
+    /// be filed. The state stays as it is, it belongs to them.
     async fn full_sync(
         &self,
         backend: &dyn mail_proto::AccountBackend,
@@ -1576,7 +1657,8 @@ impl Core {
         folder_id: &str,
         path: &str,
         on_the_way: &OnTheWay,
-    ) -> Result<(sync::Synced, bool)> {
+        only_window: bool,
+    ) -> Result<NewestWindow> {
         let mut page = backend.headers(path, None, FIRST_WINDOW).await?;
         let folder = vec![(folder_id.to_owned(), path.to_owned())];
         let unread = self.ask_unread(backend, account_id, folder).await?;
@@ -1614,6 +1696,27 @@ impl Core {
             page.sync_state = None;
         }
 
+        // New mail may reach further back than this page. By UID the caller
+        // finds it; otherwise the state is saved only once the pages down to
+        // the last sync are here. Until then the next sync, also after a new
+        // start, begins again from the old one.
+        let mut rest = None;
+        if only_window && !rebuilt {
+            page.sync_state = None;
+        } else if !rebuilt && let Some(cursor) = page.next_cursor.clone() {
+            let before = store.folder_sync_state(folder_id).map_err(store_error)?;
+            let by_uid = before.as_ref().is_some_and(|state| state.uidnext.is_some())
+                && !store.server_ids(folder_id).map_err(store_error)?.is_empty();
+            if !by_uid && let Some(since) = store.synced_at(folder_id).map_err(store_error)? {
+                rest = Some(crate::gaps::Rest {
+                    cursor,
+                    since,
+                    before,
+                    state: page.sync_state.take(),
+                });
+            }
+        }
+
         // Cleanup happens only for a page that provably comes from the
         // server: with UIDVALIDITY (IMAP) or `state` (JMAP). An empty
         // response from a silently closed connection has neither — and
@@ -1639,7 +1742,11 @@ impl Core {
         if rebuilt {
             synced.new_unread.clear();
         }
-        Ok((synced, rebuilt))
+        Ok(NewestWindow {
+            synced,
+            rebuilt,
+            rest,
+        })
     }
 }
 

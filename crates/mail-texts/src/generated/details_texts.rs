@@ -228,6 +228,34 @@ pub fn ai_working_dir_not_empty_in(language: Language, dir: impl std::fmt::Displ
     }
 }
 
+/// Der Server nimmt den Zugang vom Anbieter nicht an.
+///
+/// Like proto_credentials_refused, but for a browser login (Google, Microsoft): there is no password.
+pub fn proto_access_refused() -> &'static str {
+    proto_access_refused_in(crate::language())
+}
+
+/// [`proto_access_refused`] in a given language.
+pub fn proto_access_refused_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Der Server nimmt den Zugang vom Anbieter nicht an.",
+        Language::English => "The server does not accept the access from the provider.",
+    }
+}
+
+/// Der Server nimmt den Zugang vom Anbieter nicht an. Seine Antwort: „{answer}“
+pub fn proto_access_refused_answer(answer: impl std::fmt::Display) -> String {
+    proto_access_refused_answer_in(crate::language(), answer)
+}
+
+/// [`proto_access_refused_answer`] in a given language.
+pub fn proto_access_refused_answer_in(language: Language, answer: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("Der Server nimmt den Zugang vom Anbieter nicht an. Seine Antwort: „{answer}“", answer = answer),
+        Language::English => format!("The server does not accept the access from the provider. Its answer: “{answer}”", answer = answer),
+    }
+}
+
 /// die Angaben zum Konto sind unlesbar
 pub fn proto_account_details_unreadable() -> &'static str {
     proto_account_details_unreadable_in(crate::language())
@@ -321,16 +349,33 @@ pub fn proto_connection_lost_in(language: Language) -> &'static str {
     }
 }
 
-/// Herunterladen abgelehnt
-pub fn proto_download_rejected() -> &'static str {
-    proto_download_rejected_in(crate::language())
+/// Der Server nimmt Benutzername oder Passwort nicht an.
+///
+/// Follows “Login rejected: ” (error_login_rejected). For password logins over IMAP, SMTP and JMAP.
+pub fn proto_credentials_refused() -> &'static str {
+    proto_credentials_refused_in(crate::language())
 }
 
-/// [`proto_download_rejected`] in a given language.
-pub fn proto_download_rejected_in(language: Language) -> &'static str {
+/// [`proto_credentials_refused`] in a given language.
+pub fn proto_credentials_refused_in(language: Language) -> &'static str {
     match language {
-        Language::German => "Herunterladen abgelehnt",
-        Language::English => "Download rejected",
+        Language::German => "Der Server nimmt Benutzername oder Passwort nicht an.",
+        Language::English => "The server does not accept the username or password.",
+    }
+}
+
+/// Der Server nimmt Benutzername oder Passwort nicht an. Seine Antwort: „{answer}“
+///
+/// {answer} is what the server wrote, usually English, without password or token.
+pub fn proto_credentials_refused_answer(answer: impl std::fmt::Display) -> String {
+    proto_credentials_refused_answer_in(crate::language(), answer)
+}
+
+/// [`proto_credentials_refused_answer`] in a given language.
+pub fn proto_credentials_refused_answer_in(language: Language, answer: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("Der Server nimmt Benutzername oder Passwort nicht an. Seine Antwort: „{answer}“", answer = answer),
+        Language::English => format!("The server does not accept the username or password. Its answer: “{answer}”", answer = answer),
     }
 }
 
@@ -526,45 +571,6 @@ pub fn proto_import_without_id_in(language: Language) -> &'static str {
     match language {
         Language::German => "Email/import ohne Kennung",
         Language::English => "Email/import without an id",
-    }
-}
-
-/// JMAP-Aufruf abgelehnt
-pub fn proto_jmap_call_rejected() -> &'static str {
-    proto_jmap_call_rejected_in(crate::language())
-}
-
-/// [`proto_jmap_call_rejected`] in a given language.
-pub fn proto_jmap_call_rejected_in(language: Language) -> &'static str {
-    match language {
-        Language::German => "JMAP-Aufruf abgelehnt",
-        Language::English => "JMAP call rejected",
-    }
-}
-
-/// JMAP-Push abgelehnt
-pub fn proto_jmap_push_rejected() -> &'static str {
-    proto_jmap_push_rejected_in(crate::language())
-}
-
-/// [`proto_jmap_push_rejected`] in a given language.
-pub fn proto_jmap_push_rejected_in(language: Language) -> &'static str {
-    match language {
-        Language::German => "JMAP-Push abgelehnt",
-        Language::English => "JMAP push rejected",
-    }
-}
-
-/// JMAP-Sitzung abgelehnt
-pub fn proto_jmap_session_rejected() -> &'static str {
-    proto_jmap_session_rejected_in(crate::language())
-}
-
-/// [`proto_jmap_session_rejected`] in a given language.
-pub fn proto_jmap_session_rejected_in(language: Language) -> &'static str {
-    match language {
-        Language::German => "JMAP-Sitzung abgelehnt",
-        Language::English => "JMAP session rejected",
     }
 }
 

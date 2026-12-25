@@ -431,35 +431,44 @@ impl ImapBackend {
             AuthMethod::Password => client
                 .login(&self.access.username, secret)
                 .await
-                .map_err(|(error, _client)| ProtocolError::LoginRejected(error.to_string()))?,
+                .map_err(|(error, _client)| self.login_error(error, secret))?,
             AuthMethod::XOauth2 => {
                 let login = XOauth2::new(&self.access.username, secret);
                 let mechanism = login.mechanism();
                 match client.authenticate(mechanism, login).await {
                     Ok(session) => session,
-                    Err((error, _client)) => {
-                        // A broken line is not a rejection — otherwise
-                        // a network dropout would mean "log in again".
-                        let converted = convert_error(error);
-                        if matches!(converted, ProtocolError::Unreachable(_)) {
-                            return Err(converted);
-                        }
-                        // Gmail and Outlook answer an expired token
-                        // with the same rejection as a wrong one.
-                        let reason = match converted {
-                            ProtocolError::Unexpected(reason) => reason,
-                            other_value => other_value.to_string(),
-                        };
-                        return Err(ProtocolError::LoginRejected(
-                            XOauth2::new(&self.access.username, secret).sanitized(&reason),
-                        ));
-                    }
+                    // Gmail and Outlook answer an expired token
+                    // with the same rejection as a wrong one.
+                    Err((error, _client)) => return Err(self.login_error(error, secret)),
                 }
             }
         };
 
         tracing::debug!(host = %self.access.host, "IMAP logged in");
         Ok(session)
+    }
+
+    /// The server said no to the login. A broken line or "try again later" is
+    /// no rejection — otherwise a network dropout would mean "log in again".
+    fn login_error(&self, error: async_imap::error::Error, secret: &str) -> ProtocolError {
+        use async_imap::error::Error;
+        let answer = match &error {
+            Error::No(text) | Error::Bad(text) => spoken(text).unwrap_or_default(),
+            _ => String::new(),
+        };
+        match convert_error(error) {
+            later @ ProtocolError::Unreachable(_) => later,
+            _ => self.login_rejected(secret, &answer),
+        }
+    }
+
+    fn login_rejected(&self, secret: &str, answer: &str) -> ProtocolError {
+        crate::refusal::login_rejected(
+            self.access.auth_method,
+            &self.access.username,
+            secret,
+            answer,
+        )
     }
 
     async fn session(&self) -> Result<MutexGuard<'_, Option<ServerSession>>> {
@@ -604,7 +613,12 @@ impl ImapBackend {
         crate::test_net::check(&target.host)
             .map_err(|refused| ProtocolError::Unreachable(refused.to_string()))?;
 
-        builder.connect().await.map_err(convert_smtp_error)
+        builder.connect().await.map_err(|error| match error {
+            mail_send::Error::AuthenticationFailed(answer) => {
+                self.login_rejected(secret, answer.message())
+            }
+            other => convert_smtp_error(other),
+        })
     }
 
     /// All UIDs of a folder, descending.
@@ -889,8 +903,8 @@ async fn finish_idle(
     Ok(session)
 }
 
-/// The changes path does not fetch more new mail than this one by one — then
-/// the full sync (the newest 200) is the right thing anyway.
+/// The changes path fetches at most this much new mail at once; the rest
+/// comes with the next batch (`Changes::more`).
 const MAX_NEW: u32 = 200;
 
 /// The sync state from the response to EXAMINE/SELECT.
@@ -1341,10 +1355,48 @@ impl AccountBackend for ImapBackend {
 
             let mut headers = Vec::new();
             if uidnext > old_uidnext {
-                if uidnext - old_uidnext > MAX_NEW {
-                    return Ok(None);
-                }
                 let query = format!("(UID FLAGS INTERNALDATE RFC822.SIZE {HEADER_FIELDS})");
+                let mut new_ones: Vec<u32> = if uidnext - old_uidnext <= MAX_NEW {
+                    (old_uidnext..uidnext).collect()
+                } else {
+                    // UIDs may have large holes: ask which there are.
+                    find_uids(session, &format!("UID {old_uidnext}:*")).await?
+                };
+                new_ones.retain(|uid| (old_uidnext..uidnext).contains(uid));
+                new_ones.sort_unstable();
+                if let Some(&next) = new_ones.get(MAX_NEW as usize) {
+                    new_ones.truncate(MAX_NEW as usize);
+                    let mut stream = session
+                        .uid_fetch(uid_set(&new_ones), query)
+                        .await
+                        .map_err(convert_error)?;
+                    while let Some(response) = stream.next().await {
+                        let response = response.map_err(convert_error)?;
+                        // The server may report flags of others in between.
+                        if response
+                            .uid
+                            .is_some_and(|uid| new_ones.binary_search(&uid).is_ok())
+                        {
+                            headers.extend(from_fetch_response(&response));
+                        }
+                    }
+                    drop(stream);
+                    complete_headers(session, &new_ones, &mut headers).await?;
+                    // As if the folder ended here. Flags and deletions are
+                    // the last batch's business: HIGHESTMODSEQ stays, and the
+                    // count says how many were there without a deletion.
+                    let sync_state = SyncState {
+                        uidnext: Some(next),
+                        count: Some(old_count + headers.len() as u32),
+                        ..sync_state.clone()
+                    };
+                    return Ok(Some(Changes {
+                        headers,
+                        sync_state,
+                        more: true,
+                        ..Changes::default()
+                    }));
+                }
                 let mut stream = session
                     .uid_fetch(format!("{old_uidnext}:*"), query)
                     .await
@@ -1363,7 +1415,6 @@ impl AccountBackend for ImapBackend {
                 drop(stream);
                 // From now on nobody asks below `uidnext` again: whatever
                 // the FETCH left out would be missing for good (#2006).
-                let new_ones: Vec<u32> = (old_uidnext..uidnext).collect();
                 complete_headers(session, &new_ones, &mut headers).await?;
                 headers.sort_by_key(|line| std::cmp::Reverse(line.id.parse::<u32>().unwrap_or(0)));
             }
@@ -1427,6 +1478,7 @@ impl AccountBackend for ImapBackend {
                 flags,
                 removed,
                 sync_state: now,
+                more: false,
             }))
         })
     }
@@ -2896,11 +2948,14 @@ async fn read_structures(
 /// info: Some("No such folder")`): a person reads this. If there is nothing in
 /// it, or it looks different some day, all of it.
 fn server_words(text: &str) -> String {
+    spoken(text).unwrap_or_else(|| text.to_owned())
+}
+
+fn spoken(text: &str) -> Option<String> {
     text.split_once("info: Some(\"")
         .and_then(|(_, rest)| rest.strip_suffix("\")"))
         .map(|words| words.replace("\\\"", "\"").replace("\\\\", "\\"))
         .filter(|words| !words.trim().is_empty())
-        .unwrap_or_else(|| text.to_owned())
 }
 
 fn convert_error(error: async_imap::error::Error) -> ProtocolError {

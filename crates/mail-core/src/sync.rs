@@ -228,6 +228,16 @@ pub struct Synced {
     pub new_unread: Vec<NewMessage>,
 }
 
+impl Synced {
+    /// Together with what else the same sync brought.
+    pub fn add(&mut self, other: Synced) {
+        self.headers += other.headers;
+        self.flags += other.flags;
+        self.removed += other.removed;
+        self.new_unread.extend(other.new_unread);
+    }
+}
+
 /// Checks the UIDVALIDITY the server reports right now against the saved one.
 ///
 /// Returns `Some((old, deleted))` if the folder was discarded: every stored

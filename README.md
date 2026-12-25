@@ -796,6 +796,14 @@ Anhang mit Content-ID, wie Gmail ihn verschickt. Nicht: Bilder, die im Text
 stehen (Signaturlogo), und kryptographische Signaturen (`smime.p7s`). JMAPs
 `hasAttachment` bleibt ungenutzt, weil jeder Server es anders auslegt.
 
+**Großer Block neuer Mails** (#11978): Was seit dem letzten Abgleich neu ist, kommt
+immer ganz und ohne Hinunterscrollen, auch nach langer Abwesenheit: erst die neuesten
+200, dann der Rest in Stapeln (IMAP bis 200, JMAP bis 500 Änderungen), die ältesten
+zuerst. Jeder Stapel speichert den Stand, an dem der nächste weitermacht
+(`Changes::more`). Wird die App dazwischen beendet, geht es beim nächsten Abgleich dort
+weiter. Reicht das Änderungsprotokoll des Servers nicht so weit zurück oder ist der
+Ordner hier leer, zählt die Zeit des letzten Abgleichs (`gaps.rs`, `catch_up`).
+
 **Ältere Mails nachholen** (#11666): Der erste Abgleich holt die neuesten 200
 Kopfzeilen, `Kern::aeltere_nachholen` je Aufruf die nächsten 200 — nur auf
 Anforderung, nie den ganzen Ordner im Hintergrund. Was fehlt, ergibt der

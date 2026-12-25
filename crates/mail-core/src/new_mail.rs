@@ -91,6 +91,19 @@ impl NewMailLedger {
             .unwrap_or(true)
     }
 
+    /// Whether a sync of this folder has been through since start.
+    pub(crate) fn was_synced(&self, folder_id: &str) -> bool {
+        self.synced
+            .lock()
+            .is_ok_and(|synced| synced.contains(folder_id))
+    }
+
+    /// As after a start.
+    #[cfg(test)]
+    pub(crate) fn forget(&self, folder_id: &str) {
+        self.synced.lock().unwrap().remove(folder_id);
+    }
+
     /// The next sync of this folder may ring, even if it is the first since
     /// start (see `push`).
     pub(crate) fn expect_new_mail(&self, folder_id: &str) {
@@ -352,6 +365,7 @@ mod tests {
                     .cloned()
                     .collect(),
                 sync_state: self.state(&all),
+                more: false,
             }))
         }
         async fn raw_message(&self, _: &str, _: &str) -> mail_proto::Result<Vec<u8>> {

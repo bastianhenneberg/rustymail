@@ -82,7 +82,7 @@ impl Core {
         Ok(folders)
     }
 
-    fn waiting_jobs(&self, account_id: &str) -> Result<HashSet<i64>> {
+    pub(crate) fn waiting_jobs(&self, account_id: &str) -> Result<HashSet<i64>> {
         let jobs = self.store()?.jobs(account_id, 1000).map_err(store_error)?;
         Ok(jobs.into_iter().map(|job| job.id).collect())
     }

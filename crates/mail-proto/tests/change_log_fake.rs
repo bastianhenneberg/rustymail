@@ -393,3 +393,45 @@ async fn a_folder_that_is_suddenly_empty_is_not_believed() {
         assert!(backend.headers("INBOX", None, 200).await.is_err());
     }
 }
+
+/// After a long absence (#11978): every batch carries the state from which the
+/// next one goes on, also after a new start of the app.
+#[tokio::test]
+async fn a_big_block_comes_in_batches_and_none_is_left_out() {
+    for capabilities in [ALL, FLAGS_ONLY, ""] {
+        let (backend, mailbox) = server(capabilities).await;
+        let mut state = synced(&backend, &mailbox).await;
+        let new: Vec<u32> = (0..450).map(|number| 1000 + 7 * number).collect();
+        {
+            let mut mailbox = mailbox.lock().expect("mailbox");
+            for uid in &new {
+                mailbox.flag(*uid, "");
+            }
+            mailbox.flag(3, "\\Flagged");
+            mailbox.delete(4);
+        }
+        let mut known: Vec<String> = (1..=9).map(|uid: u32| uid.to_string()).collect();
+        let mut sizes = Vec::new();
+        loop {
+            let changes = backend.changes("INBOX", &state, &known).await;
+            let changes = changes.expect("sync").expect("changes");
+            sizes.push(changes.headers.len());
+            known.extend(changes.headers.iter().map(|header| header.id.clone()));
+            state = changes.sync_state;
+            if !changes.more {
+                assert_eq!(changes.removed, ["4"], "{capabilities}");
+                let flagged = ("3".to_owned(), vec![Flag::Flagged]);
+                assert!(changes.flags.contains(&flagged), "{capabilities}");
+                break;
+            }
+            assert!(changes.removed.is_empty() && changes.flags.is_empty());
+            // Not the server's count: a deletion would go unnoticed.
+            assert_eq!(state.count, Some(known.len() as u32), "{capabilities}");
+        }
+        assert_eq!(sizes, [200, 200, 50], "{capabilities}");
+        let mut arrived: Vec<u32> = known[9..].iter().map(|id| id.parse().unwrap()).collect();
+        arrived.sort_unstable();
+        assert_eq!(arrived, new, "{capabilities}");
+        assert_eq!(state.count, Some(8 + 450), "{capabilities}");
+    }
+}

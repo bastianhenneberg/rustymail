@@ -66,12 +66,12 @@ const HEADER_PROPERTIES: &[&str] = &[
     "references",
 ];
 
-/// At most this many rounds of `Email/changes` (up to 500 changes each) —
-/// beyond that a full sync is cheaper than chasing.
+/// At most this many rounds of `Email/changes` (up to 500 changes each) per
+/// question.
 const MAX_CHANGES_ROUNDS: usize = 4;
 
-/// The changes path does not fetch more changed Emails than this one by one:
-/// many servers limit `Email/get` (`maxObjectsInGet`, often 500).
+/// The changes path reports at most this many changed Emails at once; the
+/// rest comes with the next batch (`Changes::more`).
 const MAX_CHANGES: usize = 500;
 
 /// This many Emails per `Email/get`: every server must manage that (RFC 8620,
@@ -149,7 +149,7 @@ impl JmapBackend {
 
                 if response.status() == reqwest::StatusCode::UNAUTHORIZED {
                     return Err(ProtocolError::LoginRejected(
-                        mail_texts::proto_jmap_session_rejected().to_owned(),
+                        mail_texts::proto_credentials_refused().to_owned(),
                     ));
                 }
 
@@ -249,7 +249,7 @@ impl JmapBackend {
 
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
             return Err(ProtocolError::LoginRejected(
-                mail_texts::proto_jmap_call_rejected().to_owned(),
+                mail_texts::proto_credentials_refused().to_owned(),
             ));
         }
         // Later, not never.
@@ -459,7 +459,7 @@ impl JmapBackend {
         let status = response.status();
         if status == reqwest::StatusCode::UNAUTHORIZED {
             return Err(ProtocolError::LoginRejected(
-                mail_texts::proto_download_rejected().to_owned(),
+                mail_texts::proto_credentials_refused().to_owned(),
             ));
         }
         if status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
@@ -960,17 +960,16 @@ impl AccountBackend for JmapBackend {
 
         let mut changed: Vec<String> = Vec::new();
         let mut removed: Vec<String> = Vec::new();
-        let mut round = 0;
-        loop {
-            if round == MAX_CHANGES_ROUNDS {
-                return Ok(None);
+        let mut more = true;
+        for _ in 0..MAX_CHANGES_ROUNDS {
+            let room = MAX_CHANGES.saturating_sub(changed.len());
+            if room == 0 {
+                break;
             }
-            round += 1;
-
             let response = match self
                 .call(
                     "Email/changes",
-                    json!({ "accountId": account, "sinceState": since, "maxChanges": 500 }),
+                    json!({ "accountId": account, "sinceState": since, "maxChanges": room }),
                 )
                 .await
             {
@@ -1001,45 +1000,47 @@ impl AccountBackend for JmapBackend {
             changed.extend(ids("updated"));
             removed.extend(ids("destroyed"));
 
-            since = response
+            let reached = response
                 .get("newState")
                 .and_then(Value::as_str)
                 .ok_or_else(|| {
                     ProtocolError::Unexpected(mail_texts::proto_changes_without_state().into())
                 })?
                 .to_owned();
-
-            let has_more = response
+            more = response
                 .get("hasMoreChanges")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            if !has_more {
+            // More, but from the same place: asking on would never end.
+            if more && reached == since {
+                return Ok(None);
+            }
+            since = reached;
+            if !more {
                 break;
             }
         }
 
         changed.sort();
         changed.dedup();
-        if changed.len() > MAX_CHANGES {
-            return Ok(None);
-        }
 
         let mut headers = Vec::new();
-        if !changed.is_empty() {
-            let mut properties = HEADER_PROPERTIES.to_vec();
-            properties.push("mailboxIds");
+        let mut properties = HEADER_PROPERTIES.to_vec();
+        properties.push("mailboxIds");
+        // Usually one part: a server need not keep to `maxChanges`.
+        for part in changed.chunks(PER_REQUEST) {
             let messages = self
                 .call(
                     "Email/get",
                     json!({
                         "accountId": account,
-                        "ids": changed,
+                        "ids": part,
                         "properties": properties
                     }),
                 )
                 .await?;
 
-            for entry in &all_answered(&messages, changed.len())? {
+            for entry in &all_answered(&messages, part.len())? {
                 let in_folder = entry
                     .pointer(&format!("/mailboxIds/{}", json_pointer(path)))
                     .and_then(Value::as_bool)
@@ -1070,6 +1071,7 @@ impl AccountBackend for JmapBackend {
                 state: Some(since),
                 ..SyncState::default()
             },
+            more,
         }))
     }
 
@@ -1491,7 +1493,7 @@ impl AccountBackend for JmapBackend {
             .map_err(|error| ProtocolError::Unreachable(format!("Push: {error}")))?;
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
             return Err(ProtocolError::LoginRejected(
-                mail_texts::proto_jmap_push_rejected().to_owned(),
+                mail_texts::proto_credentials_refused().to_owned(),
             ));
         }
         if !response.status().is_success() {
@@ -2326,6 +2328,59 @@ mod tests {
                 .iter()
                 .any(|p| p == "mailboxIds")
         );
+    }
+
+    /// 1200 new mails, and a server that hands out what it was asked for.
+    #[tokio::test]
+    async fn a_big_block_comes_in_batches_and_none_is_left_out() {
+        let (base_url, _) = fake_server(Arc::new(|method, arguments| match method {
+            "Email/changes" => {
+                let since: usize = arguments["sinceState"].as_str().unwrap().parse().unwrap();
+                let most = arguments["maxChanges"].as_u64().unwrap() as usize;
+                let until = (since + most.min(300)).min(1200);
+                let created: Vec<String> = (since..until).map(|n| format!("e{n}")).collect();
+                json!({ "newState": until.to_string(), "hasMoreChanges": until < 1200,
+                        "created": created, "updated": [], "destroyed": [] })
+            }
+            _ => {
+                let ids = arguments["ids"].as_array().unwrap();
+                let list: Vec<Value> = ids
+                    .iter()
+                    .map(|id| email(id.as_str().unwrap(), "m1"))
+                    .collect();
+                json!({ "state": "1200", "list": list, "notFound": [] })
+            }
+        }))
+        .await;
+        let backend = JmapBackend::new(base_url, "u".into(), "p".into());
+        let mut state = sync_state("0");
+        let mut sizes = Vec::new();
+        let mut arrived = HashSet::new();
+        loop {
+            let changes = backend.changes("m1", &state, &[]).await;
+            let changes = changes.expect("result").expect("changes path");
+            sizes.push(changes.headers.len());
+            arrived.extend(changes.headers.into_iter().map(|header| header.id));
+            state = changes.sync_state;
+            if !changes.more {
+                break;
+            }
+        }
+        assert_eq!(sizes, [500, 500, 200]);
+        assert_eq!(arrived.len(), 1200);
+    }
+
+    /// Asking on from the same state would never end.
+    #[tokio::test]
+    async fn a_server_that_does_not_get_further_means_full_sync() {
+        let (base_url, _) = fake_server(Arc::new(|_, _| {
+            json!({ "newState": "s1", "hasMoreChanges": true,
+                    "created": [], "updated": [], "destroyed": [] })
+        }))
+        .await;
+        let backend = JmapBackend::new(base_url, "u".into(), "p".into());
+        let changes = backend.changes("m1", &sync_state("s1"), &[]).await;
+        assert!(changes.expect("no error").is_none());
     }
 
     #[tokio::test]

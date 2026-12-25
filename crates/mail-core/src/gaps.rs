@@ -5,7 +5,8 @@
 //! missed is never asked for again; without this check it is missing for good.
 //!
 //! IMAP only: with JMAP the server itself keeps what this device has seen
-//! (`state`).
+//! (`state`). Only when its log does not reach back far enough, `catch_up`
+//! goes by the time of the last sync.
 
 use std::collections::HashSet;
 
@@ -20,6 +21,9 @@ use crate::sync;
 /// Per folder once after the start, then at this distance.
 const DISTANCE_MS: i64 = 24 * 60 * 60 * 1000;
 
+/// The server's clock and ours, and a mail that was on its way for a while.
+const CLOCK_TOLERANCE_MS: i64 = 24 * 60 * 60 * 1000;
+
 /// When a folder is due for the next check.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum GapCheck {
@@ -27,6 +31,18 @@ pub(crate) enum GapCheck {
     Done(i64),
     /// The last sync left this UID open: look from there on, next time.
     From(u32),
+}
+
+/// New mail behind the newest window that no UID and no change log leads to.
+pub(crate) struct Rest {
+    /// The next page.
+    pub(crate) cursor: String,
+    /// The last sync (Unix milliseconds): older mail is not new.
+    pub(crate) since: i64,
+    /// The state saved then.
+    pub(crate) before: Option<mail_store::FolderSyncState>,
+    /// The one to save when everything is here.
+    pub(crate) state: Option<mail_proto::SyncState>,
 }
 
 /// What a check brought.
@@ -62,11 +78,18 @@ impl Core {
     ///   sync answers it, without a question to the server.
     /// - Otherwise only the newest window is compared. What is missing below
     ///   it is no gap, but not backfilled yet.
+    ///
+    /// Not while the sync is still between two batches (`more`): what is
+    /// missing then is on its way.
     pub(crate) async fn close_gaps(
         &self,
         backend: &dyn AccountBackend,
         folder_id: &str,
+        more: bool,
     ) -> Result<Closed> {
+        if more {
+            return Ok(Closed::default());
+        }
         let Some(hole) = self.gap_check_due(folder_id)? else {
             return Ok(Closed::default());
         };
@@ -166,6 +189,54 @@ impl Core {
                 None => Vec::new(),
             },
         })
+    }
+
+    /// Fetches the pages from `rest.cursor` on, down to mail from before the
+    /// last sync, and only then saves the state. Call only while holding the
+    /// folder's sync lock.
+    pub(crate) async fn catch_up(
+        &self,
+        backend: &dyn AccountBackend,
+        folder_id: &str,
+        rest: Rest,
+        on_the_way: &OnTheWay,
+    ) -> Result<sync::Synced> {
+        let (account_id, path) = parse(folder_id)?;
+        let mut synced = sync::Synced::default();
+        let mut held_back = false;
+        let mut cursor = Some(rest.cursor);
+        while let Some(from) = cursor.take() {
+            let mut page = backend.headers(&path, Some(&from), FIRST_WINDOW).await?;
+            // A page may hold single old mails: the date is the sender's.
+            let newest = page.headers.iter().map(|header| header.sent_at).max();
+            if newest.is_none_or(|newest| newest < rest.since - CLOCK_TOLERANCE_MS) {
+                break;
+            }
+            let mut store = self.store()?;
+            held_back |= on_the_way.hold_back(&store, &mut page.headers);
+            synced.headers += page.headers.len();
+            let filed =
+                sync::file_older(&mut store, &account_id, folder_id, page.headers, now_ms())
+                    .map_err(store_error)?;
+            synced.new_unread.extend(filed.new_unread);
+            cursor = page.next_cursor.filter(|next| *next != from);
+        }
+        let store = self.store()?;
+        let current = store.folder_sync_state(folder_id).map_err(store_error)?;
+        // Not over a state that was reset meanwhile (`give_up`).
+        if let Some(state) = rest.state
+            && !held_back
+            && current == rest.before
+        {
+            let mut state = sync::as_folder_sync_state(&state);
+            // Nobody has asked about the flags of the older ones.
+            state.highestmodseq = None;
+            store
+                .save_folder_sync_state(folder_id, &state, now_ms())
+                .map_err(store_error)?;
+            store.save_complete(folder_id, false).map_err(store_error)?;
+        }
+        Ok(synced)
     }
 
     /// The next sync looks at everything from `uid` on, or from further down
