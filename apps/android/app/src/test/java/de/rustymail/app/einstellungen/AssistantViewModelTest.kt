@@ -83,8 +83,9 @@ class AssistantViewModelTest {
             assertEquals(
                 "Gespeichert. An Anthropic (USA) geht nur, was du auf Knopfdruck bearbeiten lässt: beim " +
                     "Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim " +
-                    "Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein " +
-                    "eigener Entwurfstext.",
+                    "Ordnervorschlag dazu die Namen deiner Ordner, beim Ändern eines Antwortvorschlags dazu " +
+                    "der bisherige Vorschlag und deine Anweisungen, bei Rechtschreibung und " +
+                    "Umformulieren dein eigener Entwurfstext.",
                 page.state.value.feedback
                     ?.text,
             )

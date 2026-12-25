@@ -9,7 +9,7 @@ import Testing
 struct AssistantTests {
     let attrappe = Attrappe()
     /// The end of every sentence that says where the text goes.
-    private let whatGoesOut = "was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext."
+    private let whatGoesOut = "was du auf Knopfdruck bearbeiten lässt: beim Zusammenfassen, beim Antwortvorschlag und beim Ordnervorschlag das Gespräch, beim Ordnervorschlag dazu die Namen deiner Ordner, beim Ändern eines Antwortvorschlags dazu der bisherige Vorschlag und deine Anweisungen, bei Rechtschreibung und Umformulieren dein eigener Entwurfstext."
 
     private func settings() async -> AssistantSettingsModel {
         await attrappe.aendern { $0.kontenListe = [konto("k")] }
