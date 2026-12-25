@@ -610,6 +610,7 @@ German; see "What is NOT renamed".
 | `ziehen.rs` | `drag.rs` | |
 | Maus im Editor | `editor/pointer.rs` | #11905: caret, drag, context menu, middle click |
 | formatiert kopieren (Leseansicht) | `formatted_copy.rs` | #11971: HTML besides the text in the clipboard |
+| einzeiliges Feld | `text_field.rs` | #11979: gpui-component's `Input` with the primary selection; every one-line field is built with it |
 | `editor/ablage.rs`, `editor/flaeche.rs`, `editor/leiste.rs` | `editor/clipboard.rs`, `editor/surface.rs`, `editor/toolbar.rs` | |
 
 ### Types, actions and key contexts

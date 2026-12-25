@@ -85,6 +85,7 @@ mod sender_avatar;
 mod settings;
 mod sidebar_collapse;
 mod signature;
+mod text_field;
 mod text_selection;
 mod timeline;
 
@@ -4331,10 +4332,13 @@ impl Mailbox {
             .border_b_1()
             .border_color(cx.theme().border)
             .child(
-                Input::new(&self.search_field)
-                    .small()
-                    .prefix(Icon::new(Symbol::Search).xsmall())
-                    .cleanable(true),
+                text_field::text_field(
+                    &self.search_field,
+                    Input::new(&self.search_field)
+                        .small()
+                        .prefix(Icon::new(Symbol::Search).xsmall())
+                        .cleanable(true),
+                ),
             );
 
         if let Some(result) = &self.search_result {

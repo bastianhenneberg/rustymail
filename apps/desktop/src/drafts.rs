@@ -16,6 +16,7 @@ use gpui_kit::*;
 use mail_core::{ComposeKind, Core, Draft, DraftContent, FolderRole};
 
 use crate::editor::ComposeEvent;
+use crate::text_field::{TextField, text_field};
 use crate::{ComposeForm, Mailbox, quiet, read_files, timestamp_long};
 
 /// Key context of the compose form: Ctrl+Enter sends from anywhere in it.
@@ -36,8 +37,8 @@ pub(crate) fn compose_keys() -> Vec<KeyBinding> {
 
 /// A field of the mail header: no box, and the text starts where the
 /// "Von" line does.
-pub(crate) fn header_field(field: &Entity<InputState>) -> Input {
-    Input::new(field).appearance(false).px_0()
+pub(crate) fn header_field(field: &Entity<InputState>) -> TextField {
+    text_field(field, Input::new(field).appearance(false).px_0())
 }
 
 /// One line of the mail header: a narrow grey label, then the field, a
