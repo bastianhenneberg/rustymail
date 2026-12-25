@@ -44,6 +44,7 @@ use mail_core::{
     BlockKind, ComposeBlock, ComposeDocument, ComposeImage, FontSize, TextAlign, TextStyle,
 };
 
+pub(crate) use clipboard::OWN_TEXT;
 pub(crate) use revision::{NothingToRevise, Revision};
 pub(crate) use toolbar::Dropdown;
 

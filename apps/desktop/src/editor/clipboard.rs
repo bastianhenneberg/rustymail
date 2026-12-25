@@ -24,8 +24,9 @@ use super::{ComposeEvent, ComposeField, Copy, Cut, Group, Paste, PasteAsText};
 
 /// How long `wl-paste` may take. After that, what GPUI has as text applies.
 const TIME_LIMIT: Duration = Duration::from_millis(500);
-/// Marker in the metadata: the HTML comes from this editor.
-const OWN_TEXT: &str = "rustymail-dokument:";
+/// Marker in the metadata: the HTML comes from this editor, or from a copy
+/// in the reading view (`formatted_copy`).
+pub(crate) const OWN_TEXT: &str = "rustymail-dokument:";
 
 /// Which of the two clipboards.
 #[derive(Clone, Copy, PartialEq, Eq)]
