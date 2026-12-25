@@ -25,6 +25,7 @@ use gpui_kit::*;
 use mail_core::{AssistantSource, SubscriptionDetection, SubscriptionLogin};
 
 use crate::settings::{group, labelled, page_header, subline};
+use crate::text_field::text_field;
 use crate::{Mailbox, Symbol, quiet, timestamp_long};
 
 /// Where Ollama usually listens.
@@ -93,14 +94,18 @@ pub(crate) fn on_this_machine(address: &str) -> bool {
 pub(crate) fn target_sentence(source: &AssistantSource) -> Option<String> {
     match source {
         AssistantSource::Off => None,
-        AssistantSource::Anthropic { .. } => Some(mail_texts::assistant_target_anthropic().to_owned()),
+        AssistantSource::Anthropic { .. } => {
+            Some(mail_texts::assistant_target_anthropic().to_owned())
+        }
         AssistantSource::ClaudeSubscription { .. } => {
             Some(mail_texts::assistant_target_subscription().to_owned())
         }
         AssistantSource::Ollama { address, .. } if on_this_machine(address) => {
             Some(mail_texts::assistant_target_ollama_here(address))
         }
-        AssistantSource::Ollama { address, .. } => Some(mail_texts::assistant_target_ollama_remote(address)),
+        AssistantSource::Ollama { address, .. } => {
+            Some(mail_texts::assistant_target_ollama_remote(address))
+        }
     }
 }
 
@@ -804,7 +809,10 @@ impl Mailbox {
                                         mail_texts::api_key()
                                     }),
                             )
-                            .child(Input::new(&page.key_field).small()),
+                            .child(text_field(
+                                &page.key_field,
+                                Input::new(&page.key_field).small(),
+                            )),
                     )
                     .child(
                         Button::new("assistent-schluessel-speichern") // i18n: keep — element id
@@ -918,7 +926,7 @@ impl Mailbox {
                         .text_color(cx.theme().muted_foreground)
                         .child(title),
                 )
-                .child(Input::new(input).small())
+                .child(text_field(input, Input::new(input).small()))
         };
 
         group(
@@ -1079,7 +1087,10 @@ impl Mailbox {
                                 .text_color(cx.theme().muted_foreground)
                                 .child(mail_texts::address()),
                         )
-                        .child(Input::new(&page.address_field).small()),
+                        .child(text_field(
+                            &page.address_field,
+                            Input::new(&page.address_field).small(),
+                        )),
                 )
                 .child(
                     Button::new("assistent-modelle-holen") // i18n: keep — element id
@@ -1246,7 +1257,10 @@ mod tests {
                 ollama("http://100.97.56.232:11434"),
                 "An das Ollama unter http://100.97.56.232:11434 geht nur, ",
             ),
-            (subscription(), "Über dein installiertes claude geht an Anthropic (USA)"),
+            (
+                subscription(),
+                "Über dein installiertes claude geht an Anthropic (USA)",
+            ),
         ];
         for (source, start) in own {
             let sentence = target_sentence(&source).expect("sentence");
@@ -1301,7 +1315,8 @@ mod tests {
             model: "claude-sonnet-5-5".into(),
         };
         assert!(
-            stored_sentence(&claude, false).starts_with("Gespeichert. An Anthropic (USA) geht nur, ")
+            stored_sentence(&claude, false)
+                .starts_with("Gespeichert. An Anthropic (USA) geht nur, ")
         );
         assert!(stored_sentence(&claude, true).ends_with("schalte sie unten neu ein."));
     }

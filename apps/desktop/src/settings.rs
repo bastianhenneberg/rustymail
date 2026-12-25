@@ -142,7 +142,10 @@ fn field(label: impl Into<SharedString>, status: &Entity<InputState>, cx: &App) 
                 .text_color(cx.theme().muted_foreground)
                 .child(label.into()),
         )
-        .child(Input::new(status).small())
+        .child(crate::text_field::text_field(
+            status,
+            Input::new(status).small(),
+        ))
 }
 
 /// A label above a select, as for a field.

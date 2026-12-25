@@ -448,7 +448,7 @@ impl Mailbox {
 }
 
 /// Linux: selected text is there for the middle mouse button.
-fn write_to_primary(text: &str, cx: &mut App) {
+pub(crate) fn write_to_primary(text: &str, cx: &mut App) {
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     if !text.is_empty() {
         cx.write_to_primary(ClipboardItem::new_string(text.to_owned()));

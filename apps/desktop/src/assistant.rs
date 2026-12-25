@@ -850,7 +850,10 @@ impl Mailbox {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(Input::new(&entry.field).small().disabled(running)),
+                            .child(crate::text_field::text_field(
+                                &entry.field,
+                                Input::new(&entry.field).small().disabled(running),
+                            )),
                     )
                     .child(
                         Button::new("antwortvorschlag-aendern") // i18n: keep — element id

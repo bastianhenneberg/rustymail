@@ -135,13 +135,13 @@ pub fn request(action: &Action, mail: &MailContent, id: &str) -> Result<Request,
         Action::Folder { folder } => {
             let list = folder
                 .iter()
-                .map(|name| serde_json::to_string(name).unwrap_or_default())
-                .map(|name| format!("- {name}"))
+                .map(|name| folder_line(name, folder))
                 .collect::<Vec<_>>()
                 .join("\n");
-            // The list last: a folder name containing "{KEINER}" stays as it is.
+            // The folder names last: one containing "{KEINER}" stays as it is.
             FOLDER_PROMPT
                 .replace("{KEINER}", NO_FOLDER)
+                .replace("{WERBUNG}", bulk_mail_folder(folder))
                 .replace("{ORDNER}", &list)
         }
         Action::ReviseReply { .. } => {
@@ -174,6 +174,37 @@ pub fn request(action: &Action, mail: &MailContent, id: &str) -> Result<Request,
         user,
         schema: schema(action),
     })
+}
+
+/// One folder of the list. One that has subfolders says that it is there for
+/// new ones too: otherwise a new customer lands in the folder of
+/// another one (qwen3:8b, 25.12.2026).
+fn folder_line(name: &str, all: &[String]) -> String {
+    let line = format!("- {}", serde_json::to_string(name).unwrap_or_default());
+    let below = format!("{name} / ");
+    if all.iter().any(|other| other.starts_with(&below)) {
+        // i18n: keep-start — part of the prompt
+        format!("{line} (auch für neue, die noch keinen eigenen Unterordner haben)")
+        // i18n: keep-end
+    } else {
+        line
+    }
+}
+
+/// Where newsletters and advertising go: a folder made for them, otherwise
+/// [`NO_FOLDER`]. Decided here and not by the model: told about the
+/// exception, qwen3:8b either ignored such a folder or filed all kinds of
+/// notices somewhere (25.12.2026).
+fn bulk_mail_folder(folder: &[String]) -> &str {
+    // i18n: keep — what people call such a folder, in both languages
+    const NAMES: [&str; 3] = ["newsletter", "werbung", "advertising"];
+    folder
+        .iter()
+        .find(|path| {
+            let own = path.rsplit(" / ").next().unwrap_or(path).to_lowercase();
+            NAMES.iter().any(|name| own.contains(name))
+        })
+        .map_or(NO_FOLDER, String::as_str)
 }
 
 /// The draft and the instructions of an [`Action::ReviseReply`], sanitized.
@@ -447,6 +478,35 @@ mod tests {
                 .system
                 .contains("- \"Rechnungen\"\n- \"Kunden/\\\"A\\\"\"\n- \"(keiner passt)\"\n")
         );
+    }
+
+    fn folder_prompt(folder: &[&str]) -> String {
+        let action = Action::Folder {
+            folder: folder.iter().map(|name| (*name).to_owned()).collect(),
+        };
+        request(&action, &mail("x"), ID).expect("request").system
+    }
+
+    /// Newsletters go to a folder made for them, otherwise nowhere.
+    #[test]
+    fn newsletters_go_to_their_own_folder_or_to_none() {
+        let rule = "Webinaren und Umfragen: ";
+        let without = folder_prompt(&["Kunden", "Privat"]);
+        assert!(without.contains(&format!("{rule}„(keiner passt)“")));
+        let with = folder_prompt(&["Kunden", "Privat / Newsletter"]);
+        assert!(with.contains(&format!("{rule}„Privat / Newsletter“")));
+        // Only the folder's own name counts, not the one above it.
+        let below = folder_prompt(&["Werbung / Kampagne"]);
+        assert!(below.contains(&format!("{rule}„(keiner passt)“")));
+    }
+
+    #[test]
+    fn a_folder_with_subfolders_says_it_is_for_new_ones_too() {
+        let system = folder_prompt(&["Kunden", "Kunden / Müller", "Kundendienst"]);
+        assert!(system.contains(
+            "- \"Kunden\" (auch für neue, die noch keinen eigenen Unterordner haben)\n\
+             - \"Kunden / Müller\"\n- \"Kundendienst\"\n"
+        ));
     }
 
     #[test]

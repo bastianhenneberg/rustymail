@@ -483,7 +483,10 @@ impl ComposeField {
             Dropdown::Link => {
                 let present = self.link_here().is_some();
                 line.child(div().text_sm().child(mail_texts::link_to()))
-                    .child(div().flex_1().child(Input::new(&self.link_field).small()))
+                    .child(div().flex_1().child(crate::text_field::text_field(
+                        &self.link_field,
+                        Input::new(&self.link_field).small(),
+                    )))
                     .child(
                         Button::new("verweis-ok") // i18n: keep — element id
                             .primary()

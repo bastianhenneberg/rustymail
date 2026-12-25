@@ -399,6 +399,18 @@ mod tests {
         }
     }
 
+    /// The kind of mail the model writes first is not part of the suggestion.
+    #[test]
+    fn the_kind_of_mail_is_dropped() {
+        assert_eq!(
+            validate(
+                &folder(),
+                r#"{"art":"Newsletter","ordner":"(keiner passt)"}"#
+            ),
+            Ok(Suggestion::default())
+        );
+    }
+
     /// Claude up to 5.5 may change the case of an enum value. The list's own
     /// spelling comes back; two folders that differ only in case stay apart.
     #[test]
