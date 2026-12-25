@@ -425,6 +425,8 @@ async fn a_big_block_comes_in_batches_and_none_is_left_out() {
                 break;
             }
             assert!(changes.removed.is_empty() && changes.flags.is_empty());
+            // Not the server's count: a deletion would go unnoticed.
+            assert_eq!(state.count, Some(known.len() as u32), "{capabilities}");
         }
         assert_eq!(sizes, [200, 200, 50], "{capabilities}");
         let mut arrived: Vec<u32> = known[9..].iter().map(|id| id.parse().unwrap()).collect();

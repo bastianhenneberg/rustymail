@@ -241,13 +241,14 @@ impl AccountBackend for Server {
         }
         let batch = *self.batch.lock().unwrap();
         if let Some(size) = batch {
-            let mut left = self.dies_after.lock().unwrap();
-            match *left {
+            match &mut *self.dies_after.lock().unwrap() {
                 Some(0) => return Err(ProtocolError::Unreachable("closed".into())),
-                Some(answers) => *left = Some(answers - 1),
+                Some(answers) => *answers -= 1,
                 None => {}
             }
-            return Ok(Some(self.oldest_new(size, since)));
+            let answer = self.oldest_new(size, since);
+            self.on_the_wire().await;
+            return Ok(Some(answer));
         }
         if since.uidvalidity != self.state().uidvalidity || self.window.lock().unwrap().is_some() {
             return Ok(None);
@@ -716,4 +717,37 @@ async fn after_a_rebuild_no_foreign_mail_is_deleted() {
             .any(|text| text.starts_with("1 Nachricht konnte nicht gelöscht")),
         "{told:?}"
     );
+}
+
+/// #11978: a sync in many batches is one attempt for what the server refuses,
+/// not one per batch.
+#[tokio::test]
+async fn a_refused_job_loses_one_attempt_per_sync_not_per_batch() {
+    let phone = Phone::after_a_long_absence(12).await;
+    *phone.server.moves.lock().unwrap() = Moves::Refused;
+    phone.delete(&[2]).await;
+    let before = *phone.server.move_calls.lock().unwrap();
+    phone.sync().await;
+    assert_eq!(phone.shown().len(), 11);
+    assert_eq!(*phone.server.move_calls.lock().unwrap(), before + 1);
+}
+
+/// What the person does while the batches come reaches the server before the
+/// next one is read.
+#[tokio::test]
+async fn deleted_between_two_batches_goes_out_with_the_same_sync() {
+    let phone = Phone::after_a_long_absence(12).await;
+    let (asked, go_on) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    *phone.server.hold.lock().unwrap() = Some((asked.clone(), go_on.clone()));
+    let core = phone.core.clone();
+    let sync = tokio::spawn(async move { core.sync(SPAM.into()).await });
+    asked.notified().await;
+    *phone.server.moves.lock().unwrap() = Moves::Drop;
+    phone.delete(&[2]).await;
+    assert_eq!(phone.at_server(), 12);
+    *phone.server.moves.lock().unwrap() = Moves::Work;
+    go_on.notify_one();
+    sync.await.unwrap().expect("sync");
+    assert_eq!(phone.at_server(), 11);
+    assert_eq!(phone.shown().len(), 11);
 }

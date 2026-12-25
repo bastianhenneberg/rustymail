@@ -167,7 +167,7 @@ async fn a_check_that_failed_is_made_again() {
 impl Phone {
     /// Mails 1 to 3 are here. Then the app is off, and 4 to `last` arrive,
     /// unread. The server gives out two at a time.
-    async fn after_a_long_absence(last: u32) -> Self {
+    pub(crate) async fn after_a_long_absence(last: u32) -> Self {
         let phone = Phone::new(3).await;
         *phone.server.batch.lock().unwrap() = Some(2);
         phone.sql("UPDATE folders SET uidnext = 4, server_count = 3");
