@@ -267,7 +267,7 @@ pub fn assistant_in(language: Language) -> &'static str {
     }
 }
 
-/// Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“, „Antwort vorschlagen“ oder „Ordner vorschlagen“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“.
+/// Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“, „Antwort vorschlagen“, „Ordner vorschlagen“ oder bei einem Antwortvorschlag „Ändern“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“.
 pub fn assistant_accounts_hint() -> &'static str {
     assistant_accounts_hint_in(crate::language())
 }
@@ -275,8 +275,8 @@ pub fn assistant_accounts_hint() -> &'static str {
 /// [`assistant_accounts_hint`] in a given language.
 pub fn assistant_accounts_hint_in(language: Language) -> &'static str {
     match language {
-        Language::German => "Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“, „Antwort vorschlagen“ oder „Ordner vorschlagen“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“.",
-        Language::English => "Which accounts the assistant may work for. It reads a conversation only when you press “Summarize”, “Suggest reply” or “Suggest folder”, and your own draft text only with “Proofread” and “Rephrase”.",
+        Language::German => "Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“, „Antwort vorschlagen“, „Ordner vorschlagen“ oder bei einem Antwortvorschlag „Ändern“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“.",
+        Language::English => "Which accounts the assistant may work for. It reads a conversation only when you press “Summarize”, “Suggest reply”, “Suggest folder” or, on a suggested reply, “Revise”, and your own draft text only with “Proofread” and “Rephrase”.",
     }
 }
 

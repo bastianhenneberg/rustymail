@@ -36,7 +36,7 @@
     <string name="archive">Archivieren</string>
     <string name="archived">archiviert</string>
     <string name="assistant">Assistent</string>
-    <string name="assistant_accounts_hint">Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“, „Antwort vorschlagen“ oder „Ordner vorschlagen“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“.</string>
+    <string name="assistant_accounts_hint">Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“, „Antwort vorschlagen“, „Ordner vorschlagen“ oder bei einem Antwortvorschlag „Ändern“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“.</string>
     <string name="assistant_consent_since">Eingeschaltet am %1$s.</string>
     <string name="assistant_is_off">Der Assistent ist aus.</string>
     <string name="assistant_not_enabled_nothing_sent">Der Assistent ist für dieses Konto nicht eingeschaltet. Es wurde nichts verschickt.</string>

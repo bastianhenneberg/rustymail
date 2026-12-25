@@ -56,7 +56,7 @@ enum T {
     static var archive: String { NSLocalizedString("archive", comment: "") }
     /// Assistent
     static var assistant: String { NSLocalizedString("assistant", comment: "") }
-    /// Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“, „Antwort vorschlagen“ oder „Ordner vorschlagen“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“.
+    /// Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“, „Antwort vorschlagen“, „Ordner vorschlagen“ oder bei einem Antwortvorschlag „Ändern“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“.
     static var assistantAccountsHint: String { NSLocalizedString("assistant_accounts_hint", comment: "") }
     /// Der Assistent ist aus.
     static var assistantIsOff: String { NSLocalizedString("assistant_is_off", comment: "") }

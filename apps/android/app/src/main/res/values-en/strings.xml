@@ -36,7 +36,7 @@
     <string name="archive">Archive</string>
     <string name="archived">archived</string>
     <string name="assistant">Assistant</string>
-    <string name="assistant_accounts_hint">Which accounts the assistant may work for. It reads a conversation only when you press “Summarize”, “Suggest reply” or “Suggest folder”, and your own draft text only with “Proofread” and “Rephrase”.</string>
+    <string name="assistant_accounts_hint">Which accounts the assistant may work for. It reads a conversation only when you press “Summarize”, “Suggest reply”, “Suggest folder” or, on a suggested reply, “Revise”, and your own draft text only with “Proofread” and “Rephrase”.</string>
     <string name="assistant_consent_since">Switched on since %1$s.</string>
     <string name="assistant_is_off">The assistant is off.</string>
     <string name="assistant_not_enabled_nothing_sent">The assistant is not switched on for this account. Nothing was sent.</string>
