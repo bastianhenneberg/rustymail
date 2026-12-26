@@ -7,10 +7,10 @@
 //!
 //! Asks for every made-up mail as often as the last argument says, through
 //! the same source and prompt as the app. Whoever changes
-//! `prompts/folder.txt` runs it before and after. The mails in `TUNING` may
-//! guide the wording; those in `CHECK` and `OTHER` (another account)
-//! only tell whether it holds for others. The mails in `fresh.rs` are asked
-//! only with `fresh` as a fourth argument, once the wording stands.
+//! `prompts/folder.txt` or the kinds of mail runs it before and after. All
+//! mails here and in `more.rs` have guided the wording. Those in `fresh.rs`
+//! have not: they are asked only with `fresh` as a fourth argument, once the
+//! wording stands.
 //! The first request may make Ollama load the model.
 
 use std::collections::BTreeMap;
