@@ -164,6 +164,7 @@ Persisted names stay byte for byte, otherwise existing devices lose their data:
 | Metadaten | metadata | |
 | Klingel | Notifier | IMAP IDLE / JMAP push; `Watcher` rejected, the core already has `Beobachter`. |
 | Meldung (Klingel: Geändert / Still) | Notice (Changed / Quiet) | |
+| Stille, stumme Verbindung | silence, silent (`SilenceGuard`) | The connection stands and carries nothing. Not `Quiet`: that is a server with nothing to report. |
 | Push-Dienst (App auf dem Handy, z. B. ntfy) | Distributor | UnifiedPush's word: the app that receives pushes for other apps |
 | Push-Adresse | PushTarget | where the server sends for this device: address and keys (RFC 8291) |
 | Push-Anmeldung | PushSubscription, subscribe / renew / unsubscribe | the JMAP object (RFC 8620 §7.2) at the server |

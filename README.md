@@ -721,6 +721,18 @@ außer Benachrichtigungen sind an und erlaubt, siehe unten). Die
 Oberfläche liest die Liste nur neu, wenn `AbgleichFertig` eine Änderung
 meldet (`geaendert`), und hält dabei Auswahl und Bildlauf.
 
+**Eine stumme Verbindung fällt von selbst auf** (#12011). Steht die Leitung und
+das Gegenüber schweigt, meldet TCP nichts. Deshalb gilt eine Frist auf
+**Stille**, nicht auf die Gesamtdauer: 60 s ohne ein einziges Byte
+(`crates/mail-proto/src/silence.rs`). Ein Anhang von 20 MB über eine langsame
+Leitung läuft also durch. Was nur liest, wird danach einmal über eine neue
+Verbindung wiederholt; Ablegen, Verschieben und Senden nie, denn vielleicht hat
+der Server es schon getan. Im IDLE ist Stille normal (Stalwart und GreenMail
+senden dort nichts, Dovecot alle 2 min), darum beendet die Klingel es alle 60 s
+mit DONE und beginnt neu; JMAP-Push gilt nach 75 s ohne `ping` als tot. Hat ein
+SMTP-Server die Mail ganz, darf er 10 min prüfen (RFC 5321): Wer früher aufgibt,
+schickt sie doppelt. Nachmessen: `crates/mail-proto/examples/silent_peer.rs`.
+
 **Jetzt abgleichen** (#11907). Wer nicht warten will, drückt den Knopf am Konto
 (Desktop: Seitenleiste, dazu F5 und Strg+R für das Konto des offenen Ordners;
 Android und iOS: Ordnerliste). `Core::sync_account`

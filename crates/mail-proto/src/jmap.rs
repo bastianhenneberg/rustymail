@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 
 use crate::attachment;
 use crate::connecting::{CONNECT_TIMEOUT, Restart};
+use crate::silence::{SILENCE, transfer_time};
 use crate::timestamp;
 use crate::{
     AccountBackend, Address, Backfill, Changes, Flag, Folder, Headers, IdList, Location, Lookup,
@@ -107,6 +108,60 @@ pub struct JmapBackend {
     client: std::result::Result<reqwest::Client, String>,
     session: tokio::sync::OnceCell<ServerSession>,
     restart: Restart,
+    /// After this long without a byte an answer counts as lost.
+    silence: std::time::Duration,
+}
+
+/// Why a request came back without an answer.
+enum NoAnswer {
+    /// The connection stands, and nothing came.
+    Silent,
+    Broken(reqwest::Error),
+}
+
+impl NoAnswer {
+    fn is_connect(&self) -> bool {
+        matches!(self, Self::Broken(error) if error.is_connect())
+    }
+}
+
+impl std::fmt::Display for NoAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Silent => f.write_str(mail_texts::proto_no_response()),
+            Self::Broken(error) => f.write_str(&crate::tls::with_causes(error)),
+        }
+    }
+}
+
+impl From<NoAnswer> for ProtocolError {
+    fn from(reason: NoAnswer) -> Self {
+        Self::Unreachable(reason.to_string())
+    }
+}
+
+/// Whether a request may be sent again when its answer is lost.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Repeat {
+    /// It only reads.
+    Allowed,
+    /// The server may have carried it out.
+    Never,
+}
+
+/// The status and the whole body.
+type Answer = (reqwest::StatusCode, Vec<u8>);
+
+/// HTTP/2 puts all requests on one connection, and one that is dead stays in
+/// the pool: giving up a request does not close it. So hyper checks it with
+/// PING while an answer is outstanding, and a new one is open before
+/// [`SILENCE`] is over.
+fn http_settings() -> reqwest::ClientBuilder {
+    const CHECK: std::time::Duration = std::time::Duration::from_secs(20);
+    reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .http2_keep_alive_interval(CHECK)
+        .http2_keep_alive_timeout(CHECK)
 }
 
 /// Methods that change nothing at the server and may be sent twice.
@@ -125,12 +180,74 @@ impl JmapBackend {
             base_url: base_url.trim_end_matches('/').to_owned(),
             username,
             secret,
-            client: crate::tls::http_client(
-                crate::tls::Trust::Platform,
-                reqwest::Client::builder().connect_timeout(CONNECT_TIMEOUT),
-            ),
+            client: crate::tls::http_client(crate::tls::Trust::Platform, http_settings()),
             session: tokio::sync::OnceCell::new(),
             restart: Restart::default(),
+            silence: SILENCE,
+        }
+    }
+
+    /// Tests only, against a local test server with a self-signed
+    /// certificate.
+    #[cfg(feature = "test-support")]
+    pub fn trusting_any_certificate(mut self) -> Self {
+        self.client = crate::tls::http_client(crate::tls::Trust::Unverified, http_settings());
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_silence(mut self, silence: std::time::Duration) -> Self {
+        self.silence = silence;
+        self
+    }
+
+    /// Waits for the headers of an answer, but not without end.
+    async fn headers_within(
+        limit: std::time::Duration,
+        request: reqwest::RequestBuilder,
+    ) -> std::result::Result<reqwest::Response, NoAnswer> {
+        match tokio::time::timeout(limit, request.send()).await {
+            Ok(response) => response.map_err(NoAnswer::Broken),
+            Err(_) => Err(NoAnswer::Silent),
+        }
+    }
+
+    /// Sends a request and reads the answer to its end. It may take as long
+    /// as it likes, as long as bytes keep coming.
+    ///
+    /// `size` is what goes up: the headers of the answer only come after it,
+    /// and reqwest does not tell how far it is.
+    async fn exchange(
+        &self,
+        repeat: Repeat,
+        size: usize,
+        request: impl Fn() -> reqwest::RequestBuilder,
+    ) -> std::result::Result<Answer, NoAnswer> {
+        let limit = self.silence + transfer_time(size as u64);
+        let attempt = async || {
+            let send = || Self::headers_within(limit, request());
+            let mut response = match repeat {
+                Repeat::Allowed => self.restart.run(send).await?,
+                Repeat::Never => send().await?,
+            };
+            let mut body = Vec::new();
+            loop {
+                match tokio::time::timeout(self.silence, response.chunk()).await {
+                    Ok(Ok(Some(chunk))) => body.extend_from_slice(&chunk),
+                    Ok(Ok(None)) => return Ok((response.status(), body)),
+                    Ok(Err(error)) => return Err(NoAnswer::Broken(error)),
+                    Err(_) => return Err(NoAnswer::Silent),
+                }
+            }
+        };
+        match attempt().await {
+            // The kept connection was dead: once more over a new one, as with
+            // IMAP. Whoever cannot be reached at all is not asked twice.
+            Err(reason) if repeat == Repeat::Allowed && !reason.is_connect() => {
+                tracing::debug!(base_url = %self.base_url, %reason, "JMAP: asking again");
+                attempt().await
+            }
+            answer => answer,
         }
     }
 
@@ -145,29 +262,22 @@ impl JmapBackend {
             .get_or_try_init(|| async {
                 let address = format!("{}/.well-known/jmap", self.base_url);
                 let client = self.client()?;
-                let response = self
-                    .restart
-                    .run(|| {
+                let (status, body) = self
+                    .exchange(Repeat::Allowed, 0, || {
                         client
                             .get(&address)
                             .basic_auth(&self.username, Some(&self.secret))
-                            .send()
                     })
                     .await
-                    .map_err(|error| {
-                        ProtocolError::Unreachable(format!(
-                            "{address}: {}",
-                            crate::tls::with_causes(&error)
-                        ))
-                    })?;
+                    .map_err(|reason| ProtocolError::Unreachable(format!("{address}: {reason}")))?;
 
-                if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+                if status == reqwest::StatusCode::UNAUTHORIZED {
                     return Err(ProtocolError::LoginRejected(
                         mail_texts::proto_credentials_refused().to_owned(),
                     ));
                 }
 
-                let document: Value = response.json().await.map_err(|error| {
+                let document: Value = serde_json::from_slice(&body).map_err(|error| {
                     ProtocolError::Unexpected(mail_texts::proto_session_document(error))
                 })?;
 
@@ -210,7 +320,9 @@ impl JmapBackend {
                     .filter(|template| !template.is_empty())
                     .map(|template| self.complete_url(template));
                 let vapid_key = document
-                    .pointer("/capabilities/urn:ietf:params:jmap:webpush-vapid/applicationServerKey")
+                    .pointer(
+                        "/capabilities/urn:ietf:params:jmap:webpush-vapid/applicationServerKey",
+                    )
                     .and_then(Value::as_str)
                     .map(str::to_owned);
 
@@ -253,38 +365,31 @@ impl JmapBackend {
         });
 
         let client = self.client()?;
-        let send = || {
-            client
-                .post(&session.api_url)
-                .basic_auth(&self.username, Some(&self.secret))
-                .json(&body)
-                .send()
-        };
-        let response = if only_reads(method) {
-            self.restart.run(send).await
+        let repeat = if only_reads(method) {
+            Repeat::Allowed
         } else {
-            send().await
-        }
-        .map_err(|error| ProtocolError::Unreachable(crate::tls::with_causes(&error)))?;
+            Repeat::Never
+        };
+        let (status, answer) = self
+            .exchange(repeat, 0, || {
+                client
+                    .post(&session.api_url)
+                    .basic_auth(&self.username, Some(&self.secret))
+                    .json(&body)
+            })
+            .await?;
 
-        if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        if status == reqwest::StatusCode::UNAUTHORIZED {
             return Err(ProtocolError::LoginRejected(
                 mail_texts::proto_credentials_refused().to_owned(),
             ));
         }
         // Later, not never.
-        if response.status().is_server_error()
-            || response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS
-        {
-            return Err(ProtocolError::Unreachable(format!(
-                "{method}: {}",
-                response.status()
-            )));
+        if status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            return Err(ProtocolError::Unreachable(format!("{method}: {status}")));
         }
 
-        let document: Value = response
-            .json()
-            .await
+        let document: Value = serde_json::from_slice(&answer)
             .map_err(|error| ProtocolError::Unexpected(error.to_string()))?;
 
         let first = document
@@ -324,23 +429,22 @@ impl JmapBackend {
         let address = session
             .upload_template
             .replace("{accountId}", &session.account_id);
-        let response = self
-            .client()?
-            .post(&address)
-            .basic_auth(&self.username, Some(&self.secret))
-            .header(reqwest::header::CONTENT_TYPE, "message/rfc822")
-            .body(raw.to_vec())
-            .send()
-            .await
-            .map_err(|error| ProtocolError::Unreachable(crate::tls::with_causes(&error)))?;
-        if !response.status().is_success() {
+        let client = self.client()?;
+        let (status, answer) = self
+            .exchange(Repeat::Never, raw.len(), || {
+                client
+                    .post(&address)
+                    .basic_auth(&self.username, Some(&self.secret))
+                    .header(reqwest::header::CONTENT_TYPE, "message/rfc822")
+                    .body(raw.to_vec())
+            })
+            .await?;
+        if !status.is_success() {
             return Err(ProtocolError::Unexpected(
-                mail_texts::proto_upload_rejected(response.status()),
+                mail_texts::proto_upload_rejected(status),
             ));
         }
-        let document: Value = response
-            .json()
-            .await
+        let document: Value = serde_json::from_slice(&answer)
             .map_err(|error| ProtocolError::Unexpected(error.to_string()))?;
         document
             .get("blobId")
@@ -468,15 +572,15 @@ impl JmapBackend {
             .replace("{blobId}", blob_id)
             .replace("{name}", "nachricht.eml")
             .replace("{type}", "message/rfc822");
-        let response = self
-            .client()?
-            .get(&address)
-            .basic_auth(&self.username, Some(&self.secret))
-            .send()
-            .await
-            .map_err(|error| ProtocolError::Unreachable(crate::tls::with_causes(&error)))?;
+        let client = self.client()?;
+        let (status, raw) = self
+            .exchange(Repeat::Allowed, 0, || {
+                client
+                    .get(&address)
+                    .basic_auth(&self.username, Some(&self.secret))
+            })
+            .await?;
         // Without this check the server's error page counts as a mail.
-        let status = response.status();
         if status == reqwest::StatusCode::UNAUTHORIZED {
             return Err(ProtocolError::LoginRejected(
                 mail_texts::proto_credentials_refused().to_owned(),
@@ -492,11 +596,7 @@ impl JmapBackend {
                 mail_texts::proto_download_status(status),
             ));
         }
-        Ok(response
-            .bytes()
-            .await
-            .map_err(|error| ProtocolError::Unreachable(error.to_string()))?
-            .to_vec())
+        Ok(raw)
     }
 
     /// The id of the folder with a role (`drafts`, `sent` …).
@@ -1511,14 +1611,14 @@ impl AccountBackend for JmapBackend {
         let response = self
             .restart
             .run(|| {
-                client
+                let request = client
                     .get(&address)
                     .basic_auth(&self.username, Some(&self.secret))
-                    .header(reqwest::header::ACCEPT, "text/event-stream")
-                    .send()
+                    .header(reqwest::header::ACCEPT, "text/event-stream");
+                Self::headers_within(self.silence, request)
             })
             .await
-            .map_err(|error| ProtocolError::Unreachable(format!("Push: {error}")))?;
+            .map_err(|reason| ProtocolError::Unreachable(format!("Push: {reason}")))?;
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
             return Err(ProtocolError::LoginRejected(
                 mail_texts::proto_credentials_refused().to_owned(),
@@ -2436,7 +2536,10 @@ mod tests {
         type Answer = fn(&str) -> Value;
         let answers: [(&str, Answer); 4] = [
             ("no ids", |_| json!({ "total": 0 })),
-            ("counted but not named", |_| json!({ "ids": [], "total": 3 })),
+            (
+                "counted but not named",
+                |_| json!({ "ids": [], "total": 3 }),
+            ),
             ("no list", |method| match method {
                 "Email/query" => json!({ "ids": ["e1"], "total": 1 }),
                 _ => json!({ "state": "s2" }),
@@ -2803,7 +2906,10 @@ mod tests {
         for (key, expected) in [
             ("A".repeat(87), format!("{}=", "A".repeat(87))),
             ("A".repeat(22), format!("{}==", "A".repeat(22))),
-            (format!("{}==", "A".repeat(22)), format!("{}==", "A".repeat(22))),
+            (
+                format!("{}==", "A".repeat(22)),
+                format!("{}==", "A".repeat(22)),
+            ),
             ("AAAA".to_owned(), "AAAA".to_owned()),
         ] {
             assert_eq!(padded(&key), expected);
@@ -2826,7 +2932,10 @@ mod tests {
             .expect("subscribe");
         let entry = kept.lock().unwrap()[1].clone();
         assert_eq!(entry["types"], json!(["EmailDelivery"]));
-        assert_eq!(entry["keys"], json!({ "p256dh": "cHVibGlj", "auth": "c2hhcmVk" }));
+        assert_eq!(
+            entry["keys"],
+            json!({ "p256dh": "cHVibGlj", "auth": "c2hhcmVk" })
+        );
         assert!(!push.renew("phone").await.expect("renew"), "not confirmed");
 
         assert!(push.confirm("s1", "wrong").await.is_err());
@@ -2849,7 +2958,9 @@ mod tests {
         assert_eq!(urls, ["https://push.example/b"]);
 
         push.unsubscribe("phone").await.expect("unsubscribe");
-        push.unsubscribe("phone").await.expect("nothing left is fine");
+        push.unsubscribe("phone")
+            .await
+            .expect("nothing left is fine");
         let left = kept.lock().unwrap().clone();
         assert_eq!(left.len(), 1);
         assert_eq!(left[0]["id"], "tablet");
