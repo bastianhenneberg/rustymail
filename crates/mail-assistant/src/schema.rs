@@ -15,6 +15,7 @@
 
 use serde_json::{Value, json};
 
+use crate::mail_kind::kind_names;
 use crate::shape::Action;
 
 /// The entry of the folder list that means: none fits. An entry like the
@@ -23,16 +24,18 @@ use crate::shape::Action;
 /// 23.12.2026). No folder passed in may have this name.
 pub const NO_FOLDER: &str = "(keiner passt)"; // i18n: keep — part of the prompt
 
-/// The field before the folder: who writes and what kind of mail it is. Nobody
-/// reads it ([`crate::validate`] drops it); writing it down first keeps a
-/// small model from filing advertising under "Kunden" (qwen3:8b, 25.12.2026:
-/// a cold sales mail 0 of 10 right without it, 10 of 10 with it). The name
-/// sorts before "ordner": Ollama has the fields written in this order.
-const MAIL_KIND: &str = "art";
+/// Written before the folder: in free words who writes and what the mail is.
+/// Nobody reads it ([`crate::validate`] drops it); writing it down first
+/// keeps a small model from filing advertising under "Kunden" (qwen3:8b,
+/// 25.12.2026: a cold sales mail 0 of 10 right without it, 10 of 10 with it).
+/// Then the kind, which may settle the folder ([`crate::mail_kind`]). The
+/// names sort before "ordner": Ollama has the fields written in this order.
+const MAIL_SUMMARY: &str = "art";
+pub(crate) const MAIL_KIND: &str = "kategorie";
 
 /// An object with exactly the one field of the action
 /// ([`crate::ActionKind::field`]). For a folder the value is restricted to
-/// the names passed in and [`NO_FOLDER`], and `art` comes before it.
+/// the names passed in and [`NO_FOLDER`], and what the mail is comes before it.
 pub fn schema(action: &Action) -> Value {
     let field = action.kind().field();
     // i18n: keep-start — descriptions the model reads, part of the prompt
@@ -62,10 +65,11 @@ pub fn schema(action: &Action) -> Value {
         return json!({
             "type": "object",
             "properties": {
-                MAIL_KIND: { "type": "string", "description": "Wer schreibt, was er will und was für eine Mail es ist, in höchstens 15 Wörtern." }, // i18n: keep — part of the prompt
+                MAIL_SUMMARY: { "type": "string", "description": "Wer schreibt, was er will und was für eine Mail es ist, in höchstens 15 Wörtern." }, // i18n: keep — part of the prompt
+                MAIL_KIND: { "type": "string", "enum": kind_names(), "description": "Die Sorte, zu der die Mail gehört." }, // i18n: keep — part of the prompt
                 field: value,
             },
-            "required": [MAIL_KIND, field],
+            "required": [MAIL_SUMMARY, MAIL_KIND, field],
             "additionalProperties": false,
         });
     }
@@ -128,9 +132,9 @@ mod tests {
                 .expect("properties")
                 .keys()
                 .collect();
-            // The kind of mail is the only field that is not a suggestion.
+            // What the mail is comes first; it is no suggestion.
             let extra: &[&str] = match action {
-                Action::Folder { .. } => &[MAIL_KIND],
+                Action::Folder { .. } => &[MAIL_SUMMARY, MAIL_KIND],
                 _ => &[],
             };
             assert_eq!(fields[..extra.len()], *extra, "written first");

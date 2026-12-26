@@ -16,6 +16,7 @@
 //! in. An injected instruction produces at most a bad suggestion, and a
 //! human sees that.
 
+mod mail_kind;
 mod markdown;
 mod request;
 mod schema;

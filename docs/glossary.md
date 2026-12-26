@@ -537,6 +537,7 @@ German.
 | `OrdnerAnsicht` | `FolderInfo` |  |
 | `Ordnerrolle` | `FolderRole` |  |
 | `Ordnervorschlag` | `FolderSuggestion` | `None` where no folder fits; `name` is the whole path, "Kunden / Müller" |
+| Sorte der Mail (Feld `kategorie`) | `Kind`, `mail_kind` | what the model says the mail is; may settle the suggested folder |
 | `Protokoll` | `MailProtocol` | not `Protocol`: Swift metatype `.Protocol` |
 | `Rueckweg` | `LoopbackListener` |  |
 | `Schreibart` | `ComposeKind` |  |
