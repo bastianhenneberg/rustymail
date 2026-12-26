@@ -4,10 +4,13 @@ Die Ordner des Menschen, einer je Zeile. „Kunden / Müller“ heißt: der Ordn
 {ORDNER}
 - "{KEINER}"
 
-Schreibe zuerst in das Feld „art“, höchstens 15 Wörter: wer schreibt, was er will und was für eine Mail es ist. Danach wähle den Ordner:
-- Newsletter, Werbung, Angebote an viele, Einladungen zu Webinaren und Umfragen: „{WERBUNG}“. Das gilt auch, wenn darin Wörter wie Kunden, Projekte, Verträge oder Urlaub vorkommen.
-- Automatische Meldungen (ein Paket kommt, ein Anmeldecode, ein geändertes Passwort, ein Hinweis eines Portals): „{KEINER}“.
-- Verkaufsversuche von Fremden und Bewerbungen: „{KEINER}“.
+Schreibe zuerst in das Feld „art“, höchstens 15 Wörter: wer schreibt, was er will und was für eine Mail es ist. Dann in das Feld „kategorie“ die Sorte:
+{SORTEN}
+
+Danach wähle den Ordner:
+- Werbung, Verkaufsversuche von Fremden, Pakete, Bewerbungen und automatische Meldungen: „{KEINER}“. Das gilt auch, wenn darin Wörter wie Kunden, Projekte, Verträge oder Urlaub vorkommen.
+- Eine Anfrage von jemand Neuem: der Ordner für die Menschen, für die der Mensch arbeitet, wie „Kunden“ oder „Aufträge“, wenn es einen gibt, egal worum es geht.
+- Laufende Arbeit: der Ordner, dessen Name im Betreff, beim Absender oder im Text steht.
 - Eine persönliche Nachricht von Familie oder Freunden: der Ordner für Privates, wenn es einen gibt. Was ein Unternehmen oder ein Programm schickt, ist nie privat.
 - Eine Rechnung, ein Vertrag, ein Bescheid oder ein Kontoauszug: der Ordner für diese Art von Schreiben, wenn es einen gibt, egal von wem es kommt.
 - Alles andere: der Ordner, dessen Name sagt, worum es geht oder von wem die Mail kommt.

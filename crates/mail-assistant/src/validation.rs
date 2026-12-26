@@ -10,8 +10,9 @@ use std::fmt::Write as _;
 
 use serde_json::Value;
 
+use crate::mail_kind::settled_folder;
 use crate::markdown::{plain_text, plain_text_like};
-use crate::schema::NO_FOLDER;
+use crate::schema::{MAIL_KIND, NO_FOLDER};
 use crate::shape::{Action, Suggestion};
 
 /// A summary has at most this many characters. A longer one does not
@@ -47,7 +48,7 @@ fn unusable(reason: impl Into<String>) -> ShapeError {
 /// Reads `reply` (the JSON the model wrote) for `action`.
 ///
 /// - Only the action's field counts. Every other one is discarded, even if
-///   it looks valid.
+///   it looks valid. One exception: the kind of mail may settle the folder.
 /// - The text is [`sanitized`](sanitize) and must not be empty afterwards.
 /// - Summary at most [`MAX_SUMMARY_CHARS`] characters, reply at most
 ///   [`MAX_REPLY_BYTES`] bytes.
@@ -115,6 +116,11 @@ pub fn validate(action: &Action, reply: &str) -> Result<Suggestion, ShapeError> 
             let Some(found) = listed_folder(folder, &raw) else {
                 return Err(unusable(mail_texts::reason_folder_not_listed()));
             };
+            let found = fields
+                .get(MAIL_KIND)
+                .and_then(Value::as_str)
+                .and_then(|kind| settled_folder(kind, folder))
+                .unwrap_or(found);
             suggestion.folder = (found != NO_FOLDER).then(|| found.to_owned());
         }
         Action::Proofread { .. } | Action::Rephrase { .. } => unreachable!("returned above"),
@@ -397,6 +403,30 @@ mod tests {
                 "{wrong:?}"
             );
         }
+    }
+
+    /// The kind of mail settles the folder where it can, whatever the model
+    /// chose; otherwise its choice counts, also with a kind nobody knows.
+    #[test]
+    fn the_kind_of_mail_may_settle_the_folder() {
+        let action = Action::Folder {
+            folder: ["Bank", "Kunden", "Rechnungen"].map(str::to_owned).to_vec(),
+        };
+        for (kind, chosen, folder) in [
+            ("Bewerbung", "Kunden", None),
+            ("Paket", "Bank", None),
+            ("Rechnung", "Bank", Some("Rechnungen")),
+            ("Bank", "(keiner passt)", Some("Bank")),
+            ("Reise", "Kunden", Some("Kunden")),
+            ("Anfrage", "Kunden", Some("Kunden")),
+            ("Erfunden", "Kunden", Some("Kunden")),
+        ] {
+            let reply = format!(r#"{{"art":"x","kategorie":"{kind}","ordner":"{chosen}"}}"#);
+            let suggestion = validate(&action, &reply).expect(kind);
+            assert_eq!(suggestion.folder.as_deref(), folder, "{kind}");
+        }
+        // The kind excuses no invented folder.
+        assert!(validate(&action, r#"{"kategorie":"Paket","ordner":"Pakete"}"#).is_err());
     }
 
     /// The kind of mail the model writes first is not part of the suggestion.

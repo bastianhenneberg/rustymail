@@ -7,6 +7,7 @@
 
 use serde_json::Value;
 
+use crate::mail_kind::kinds_for_prompt;
 use crate::schema::{NO_FOLDER, schema};
 use crate::shape::{Action, ActionKind, MailContent, Message, Tone};
 use crate::validation::{ShapeError, sanitize};
@@ -141,7 +142,7 @@ pub fn request(action: &Action, mail: &MailContent, id: &str) -> Result<Request,
             // The folder names last: one containing "{KEINER}" stays as it is.
             FOLDER_PROMPT
                 .replace("{KEINER}", NO_FOLDER)
-                .replace("{WERBUNG}", bulk_mail_folder(folder))
+                .replace("{SORTEN}", &kinds_for_prompt())
                 .replace("{ORDNER}", &list)
         }
         Action::ReviseReply { .. } => {
@@ -189,22 +190,6 @@ fn folder_line(name: &str, all: &[String]) -> String {
     } else {
         line
     }
-}
-
-/// Where newsletters and advertising go: a folder made for them, otherwise
-/// [`NO_FOLDER`]. Decided here and not by the model: told about the
-/// exception, qwen3:8b either ignored such a folder or filed all kinds of
-/// notices somewhere (25.12.2026).
-fn bulk_mail_folder(folder: &[String]) -> &str {
-    // i18n: keep — what people call such a folder, in both languages
-    const NAMES: [&str; 3] = ["newsletter", "werbung", "advertising"];
-    folder
-        .iter()
-        .find(|path| {
-            let own = path.rsplit(" / ").next().unwrap_or(path).to_lowercase();
-            NAMES.iter().any(|name| own.contains(name))
-        })
-        .map_or(NO_FOLDER, String::as_str)
 }
 
 /// The draft and the instructions of an [`Action::ReviseReply`], sanitized.
@@ -485,19 +470,6 @@ mod tests {
             folder: folder.iter().map(|name| (*name).to_owned()).collect(),
         };
         request(&action, &mail("x"), ID).expect("request").system
-    }
-
-    /// Newsletters go to a folder made for them, otherwise nowhere.
-    #[test]
-    fn newsletters_go_to_their_own_folder_or_to_none() {
-        let rule = "Webinaren und Umfragen: ";
-        let without = folder_prompt(&["Kunden", "Privat"]);
-        assert!(without.contains(&format!("{rule}„(keiner passt)“")));
-        let with = folder_prompt(&["Kunden", "Privat / Newsletter"]);
-        assert!(with.contains(&format!("{rule}„Privat / Newsletter“")));
-        // Only the folder's own name counts, not the one above it.
-        let below = folder_prompt(&["Werbung / Kampagne"]);
-        assert!(below.contains(&format!("{rule}„(keiner passt)“")));
     }
 
     #[test]

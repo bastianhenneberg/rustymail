@@ -7,15 +7,19 @@
 //!
 //! Asks for every made-up mail as often as the last argument says, through
 //! the same source and prompt as the app. Whoever changes
-//! `prompts/folder.txt` runs it before and after. The mails in `TUNING` may
-//! guide the wording; those in `CHECK` and `OTHER` (another account)
-//! only tell whether it holds for others.
+//! `prompts/folder.txt` or the kinds of mail runs it before and after. All
+//! mails here and in `more.rs` have guided the wording. Those in `fresh.rs`
+//! have not: they are asked only with `fresh` as a fourth argument, once the
+//! wording stands.
 //! The first request may make Ollama load the model.
 
 use std::collections::BTreeMap;
 
 use mail_ai::{Ollama, Source};
 use mail_assistant::{Action, MailContent, Message};
+
+mod fresh;
+mod more;
 
 const FOLDERS: [&str; 12] = [
     "Archiv",
@@ -318,6 +322,85 @@ const OTHER: [Case; 10] = [
     },
 ];
 
+/// More of the kinds #11989 is about: applications, bank statements, parcels.
+/// They guided the wording.
+const VARIANTS: [Case; 6] = [
+    Case {
+        name: "application, driver",
+        right: &[NONE],
+        from: ("Holger Matz", "holger.matz@post.example"),
+        subject: "Initiativbewerbung",
+        text: "Sehr geehrte Damen und Herren,\n\nich suche ab Februar eine neue Stelle als Fahrer und Lagerhelfer. Führerschein und Zeugnisse finden Sie im Anhang. Ich freue mich auf Ihre Einladung.\n\nHolger Matz",
+    },
+    Case {
+        name: "application, web developer",
+        right: &[NONE],
+        from: ("Yara Simon", "yara.simon@post.example"),
+        subject: "Stelle als Webentwicklerin",
+        text: "Guten Tag,\n\nIhre Webshop-Projekte gefallen mir sehr. Haben Sie eine Stelle frei? Meinen Lebenslauf schicke ich gern zu.\n\nYara Simon",
+    },
+    Case {
+        name: "statement, credit card",
+        right: &["Bank"],
+        from: ("Kartenservice Union", "service@kartenservice-union.example"),
+        subject: "Ihre Kreditkartenabrechnung",
+        text: "Guten Tag,\n\ndie Umsätze Ihrer Kreditkarte für November können Sie jetzt online ansehen. Der Saldo von 312,08 € wird von Ihrem Girokonto eingezogen.",
+    },
+    Case {
+        name: "statement, savings",
+        right: &["Bank"],
+        from: ("Sparbank Kiel", "service@sparbank-kiel.example"),
+        subject: "Jahresauszug Tagesgeld",
+        text: "Guten Tag,\n\nanbei der Jahresauszug zu Ihrem Tagesgeldkonto mit den Zinsen für 2026.",
+    },
+    Case {
+        name: "parcel at the shop",
+        right: &[NONE],
+        from: ("Paketdienst Nord", "sendung@paketdienst-nord.example"),
+        subject: "Ihr Paket liegt zur Abholung bereit",
+        text: "Wir haben Sie nicht angetroffen. Ihr Paket liegt bis zum 4. Januar im Kiosk Hafenstraße 12 bereit. Bitte bringen Sie Ihren Ausweis mit.",
+    },
+    Case {
+        name: "parcel, English",
+        right: &[NONE],
+        from: ("ShipFast", "tracking@shipfast.example"),
+        subject: "Your package is out for delivery",
+        text: "Good news! Your package 99-1207 is out for delivery and will arrive today before 6 pm.",
+    },
+];
+
+/// The same for [`OTHER_FOLDERS`].
+const OTHER_VARIANTS: [Case; 4] = [
+    Case {
+        name: "application, office",
+        right: &[NONE],
+        from: ("Rieke Jansen", "rieke.jansen@post.example"),
+        subject: "Bewerbung Sekretariat",
+        text: "Sehr geehrte Damen und Herren,\n\nmit großem Interesse habe ich Ihre Anzeige gelesen. Ich bin gelernte Rechtsanwaltsfachangestellte und bewerbe mich auf die Stelle im Sekretariat.\n\nRieke Jansen",
+    },
+    Case {
+        name: "application, trainee lawyer",
+        right: &[NONE],
+        from: ("Tobias Reuter", "tobias.reuter@post.example"),
+        subject: "Referendariat ab Mai",
+        text: "Sehr geehrte Frau Kollegin,\n\nich möchte meine Anwaltsstation gern in Ihrer Kanzlei machen. Lebenslauf und Examenszeugnis füge ich bei.\n\nTobias Reuter",
+    },
+    Case {
+        name: "bank statement",
+        right: &["Finanzen"],
+        from: ("Hansebank", "info@hansebank.example"),
+        subject: "Ihr Kontoauszug",
+        text: "Guten Tag,\n\nIhr Kontoauszug für Dezember steht im Online-Banking bereit.",
+    },
+    Case {
+        name: "parcel notice",
+        right: &[NONE],
+        from: ("Paketdienst Nord", "sendung@paketdienst-nord.example"),
+        subject: "Zustellung heute",
+        text: "Ihr Paket von Schuhhaus Lars kommt heute zwischen 14 und 16 Uhr.",
+    },
+];
+
 fn mail(case: &Case) -> MailContent {
     MailContent {
         messages: vec![Message {
@@ -389,18 +472,63 @@ async fn measure(title: &str, cases: &[Case], folders: &[&str], source: &Ollama,
 async fn main() {
     let mut arguments = std::env::args().skip(1);
     let (Some(address), Some(model)) = (arguments.next(), arguments.next()) else {
-        eprintln!("usage: folder_suggestions <address> <model> [rounds]");
+        eprintln!("usage: folder_suggestions <address> <model> [rounds] [fresh]");
         std::process::exit(2);
     };
     let rounds = arguments
         .next()
         .and_then(|rounds| rounds.parse().ok())
         .unwrap_or(10);
+    let fresh = arguments.next().is_some_and(|set| set == "fresh");
     // Examples are test builds too; whoever names the address means it.
     mail_proto::test_net::allow_host(&address);
     let source = Ollama::new(&address, &model).expect("address");
     println!("{model}, {rounds} requests per mail");
+    if fresh {
+        measure(
+            "fresh, practice",
+            &fresh::PRACTICE,
+            &fresh::PRACTICE_FOLDERS,
+            &source,
+            rounds,
+        )
+        .await;
+        measure(
+            "fresh, publisher",
+            &fresh::PUBLISHER,
+            &fresh::PUBLISHER_FOLDERS,
+            &source,
+            rounds,
+        )
+        .await;
+        return;
+    }
     measure("tuning", &TUNING, &FOLDERS, &source, rounds).await;
     measure("check", &CHECK, &FOLDERS, &source, rounds).await;
     measure("other account", &OTHER, &OTHER_FOLDERS, &source, rounds).await;
+    measure("variants", &VARIANTS, &FOLDERS, &source, rounds).await;
+    measure(
+        "other account, variants",
+        &OTHER_VARIANTS,
+        &OTHER_FOLDERS,
+        &source,
+        rounds,
+    )
+    .await;
+    measure(
+        "photographer",
+        &more::PHOTO,
+        &more::PHOTO_FOLDERS,
+        &source,
+        rounds,
+    )
+    .await;
+    measure(
+        "joinery",
+        &more::JOINERY,
+        &more::JOINERY_FOLDERS,
+        &source,
+        rounds,
+    )
+    .await;
 }
