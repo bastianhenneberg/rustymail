@@ -10,6 +10,8 @@
 //! real_account sync    data=DIR access=FILE protocol=jmap|imap port=P out=FILE
 //! real_account watch   data=DIR access=FILE port=P log=PROXY_LOG control=DIR out=FILE
 //! real_account suggest data=DIR access=FILE port=P ollama=HOST:PORT model=M n=8 reps=3 inbox=30 out=FILE
+//! real_account corpus  data=DIR access=FILE port=P n=50 inbox=50 out=CORPUS
+//! real_account replay  corpus=CORPUS ollama=HOST:PORT model=M reps=3 out=FILE
 //! ```
 //!
 //! `access` has two lines, `user=` and `password=`. The password is in no
@@ -23,13 +25,19 @@
 //! and schema by the ones for the full list — rebuilt with the public
 //! `mail_assistant::request` and checked to be byte-identical to what the
 //! core sent before the replacement. The mail text is not touched.
+//!
+//! **corpus** collects the same requests in a file without asking a model,
+//! and who wrote what in which folder; **replay** asks them with the prompt
+//! of this build, without the mail server. So one login serves any number
+//! of comparisons (#12012). The corpus holds real mail: it stays where the
+//! data directory is, and is deleted with it.
 
 use std::collections::HashMap;
 use std::io::Write as _;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use mail_assistant::{Action, MailContent, Message, NO_FOLDER};
+use mail_assistant::{Action, MailContent, Message, NO_FOLDER, YearArchive};
 use mail_core::{
     AssistantSource, AuthMethod, ConnectionSettings, Core, CoreConfig, CoreError, Event,
     EventListener, FolderRole, Keyring, MailProtocol, NewAccount, Result, TlsMode,
@@ -198,6 +206,8 @@ async fn main() {
         "sync" => sync(&args).await,
         "watch" => watch(&args).await,
         "suggest" => suggest(&args).await,
+        "corpus" => corpus(&args).await,
+        "replay" => replay(&args).await,
         other => panic!("unknown mode {other}"),
     }
 }
@@ -470,6 +480,9 @@ struct Forwarder {
     full: Option<Vec<String>>,
     /// What came back for the last request.
     last: Option<Answer>,
+    /// Answer "none fits" without asking a model, and keep the request.
+    capture: bool,
+    captured: Option<Value>,
 }
 
 #[derive(Debug, Clone)]
@@ -545,6 +558,7 @@ fn rewrite(body: &[u8], forwarder: &mut Forwarder) -> (Vec<u8>, Answer) {
     let rebuild = |names: &[String]| {
         mail_assistant::request(
             &Action::Folder {
+                archive: None,
                 folder: names.to_vec(),
             },
             &dummy_mail(),
@@ -658,6 +672,24 @@ async fn forward(
             },
         )
     };
+    let capture = path == "/api/chat" && forwarder.lock().unwrap().capture;
+    if capture {
+        let content = json!({"art": "", "kategorie": "Anderes", "ordner": NO_FOLDER}).to_string();
+        let response = json!({"message": {"role": "assistant", "content": content},
+            "done": true, "done_reason": "stop"})
+        .to_string();
+        {
+            let mut forwarder = forwarder.lock().unwrap();
+            forwarder.captured = serde_json::from_slice(&body).ok();
+            forwarder.last = Some(answer);
+        }
+        let reply = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+            response.len()
+        );
+        client.write_all(reply.as_bytes()).await.ok()?;
+        return client.shutdown().await.ok();
+    }
     let started = Instant::now();
     let mut server = TcpStream::connect(&upstream).await.ok()?;
     let head = format!(
@@ -703,7 +735,11 @@ async fn start_forwarder(upstream: String) -> (u16, Arc<Mutex<Forwarder>>) {
 }
 
 /// The final folder as the core decides it, with the full list.
-fn decided(full: &[String], content: &str) -> (Option<String>, Option<String>, Option<String>) {
+fn decided(
+    full: &[String],
+    date_ms: i64,
+    content: &str,
+) -> (Option<String>, Option<String>, Option<String>) {
     let kind = serde_json::from_str::<Value>(content.trim())
         .ok()
         .and_then(|value| value["kategorie"].as_str().map(str::to_owned));
@@ -711,12 +747,35 @@ fn decided(full: &[String], content: &str) -> (Option<String>, Option<String>, O
         .ok()
         .and_then(|value| value["ordner"].as_str().map(str::to_owned));
     let action = Action::Folder {
+        archive: YearArchive::find(&archives(full), full, date_ms),
         folder: full.to_vec(),
     };
     match mail_assistant::validate(&action, content) {
         Ok(suggestion) => (suggestion.folder, kind, raw_folder),
         Err(error) => (Some(format!("<unusable: {error}>")), kind, raw_folder),
     }
+}
+
+/// Which folders the core takes for an archive: rebuilt from the names, it
+/// asks for the role as well. Without years in it an archive does not count.
+fn archives(full: &[String]) -> Vec<String> {
+    full.iter()
+        .filter(|name| {
+            let info = mail_proto::Folder {
+                path: (*name).clone(),
+                name: name.rsplit(" / ").next().unwrap_or(name).to_owned(),
+                delimiter: '/',
+                parent: None,
+                total: 0,
+                unread: 0,
+                role: None,
+                uidvalidity: None,
+                highestmodseq: None,
+            };
+            mail_proto::role::folder_with_role(&[info], "archive").is_some()
+        })
+        .cloned()
+        .collect()
 }
 
 async fn suggest(args: &Args) {
@@ -775,7 +834,7 @@ async fn suggest(args: &Args) {
         let (folder, kind, _) = answer
             .as_ref()
             .and_then(|answer| answer.content.as_deref())
-            .map(|content| decided(&full, content))
+            .map(|content| decided(&full, row.last_message_at, content))
             .unwrap_or((None, None, None));
         out.line(json!({
             "step": "inbox", "index": index, "ms": ms,
@@ -831,7 +890,7 @@ async fn suggest(args: &Args) {
                 let (decision, kind, raw_folder) = answer
                     .content
                     .as_deref()
-                    .map(|content| decided(&full, content))
+                    .map(|content| decided(&full, row.last_message_at, content))
                     .unwrap_or((None, None, None));
                 out.line(json!({
                     "step": "folder", "folder": folder.path, "truth": answer.truth,
@@ -842,5 +901,155 @@ async fn suggest(args: &Args) {
                 }));
             }
         }
+    }
+}
+
+/// Whether mail in this folder was put there by a person, as far as the
+/// role tells.
+fn filed_by_hand(role: &FolderRole) -> bool {
+    matches!(role, FolderRole::Archive | FolderRole::Other)
+}
+
+async fn corpus(args: &Args) {
+    let (core, account) = core_with_account(args, Arc::new(Counter::default())).await;
+    let mut out = Out::new(args.get("out"));
+    let (port, forwarder) = start_forwarder(String::new()).await;
+    forwarder.lock().unwrap().capture = true;
+    core.assistant_configure(AssistantSource::Ollama {
+        address: format!("http://127.0.0.1:{port}"),
+        model: "none".into(),
+    })
+    .expect("assistant");
+    core.assistant_grant_consent(account.clone(), true)
+        .expect("consent");
+    let folders = match core.folders(account.clone()).await {
+        Ok(folders) => folders,
+        Err(error) => {
+            stop_on_refused_login(&error);
+            panic!("folders: {error}");
+        }
+    };
+    let inbox = folders
+        .iter()
+        .find(|folder| folder.role == FolderRole::Inbox)
+        .expect("inbox");
+    // The inbox first: it gives the full list.
+    let order =
+        std::iter::once(inbox).chain(folders.iter().filter(|folder| filed_by_hand(&folder.role)));
+    for folder in order {
+        if let Err(error) = core.sync(folder.id.clone()).await {
+            stop_on_refused_login(&error);
+            panic!("sync: {error}");
+        }
+        let from_inbox = folder.id == inbox.id;
+        let n = args.number(if from_inbox { "inbox" } else { "n" }, 50);
+        let page = core
+            .threads(folder.id.clone(), None, 200)
+            .await
+            .expect("threads");
+        for (index, row) in page.rows.iter().enumerate() {
+            {
+                let mut forwarder = forwarder.lock().unwrap();
+                forwarder.last = None;
+                forwarder.captured = None;
+            }
+            let mut error = None;
+            if index < n {
+                error = core
+                    .assistant_suggest_folder(folder.id.clone(), row.thread_id.clone())
+                    .await
+                    .err()
+                    .map(|error| error.to_string());
+            }
+            let messages = core
+                .thread(folder.id.clone(), row.thread_id.clone())
+                .await
+                .expect("thread");
+            let (answer, payload, full) = {
+                let forwarder = forwarder.lock().unwrap();
+                (
+                    forwarder.last.clone(),
+                    forwarder.captured.clone(),
+                    forwarder.full.clone(),
+                )
+            };
+            out.line(json!({
+                "folder": folder.path, "inbox": from_inbox, "index": index, "full": full,
+                "truth": answer.as_ref().and_then(|answer| answer.truth.clone()),
+                "identical": answer.as_ref().map(|answer| answer.rebuilt_identical),
+                "payload": payload, "error": error,
+                "messages": messages.iter().map(|message| json!({
+                    "from": message.from.address, "from_me": message.from_me,
+                    "sent_at": message.sent_at, "subject": message.subject,
+                })).collect::<Vec<_>>(),
+            }));
+        }
+    }
+}
+
+/// Asks every request of a corpus with system text and schema of this build.
+async fn replay(args: &Args) {
+    let address = args.get("ollama");
+    let client = TcpClient(address.to_owned());
+    let mut out = Out::new(args.get("out"));
+    let text = std::fs::read_to_string(args.get("corpus")).expect("corpus");
+    for line in text.lines() {
+        let case: Value = serde_json::from_str(line).expect("line");
+        let mut payload = case["payload"].clone();
+        let (Some(user), Some(full)) = (
+            payload["messages"][1]["content"].as_str(),
+            schema_list(&payload["format"]),
+        ) else {
+            continue;
+        };
+        let id = marker_id(user).expect("marker");
+        let request = mail_assistant::request(
+            &Action::Folder {
+                archive: None,
+                folder: full.clone(),
+            },
+            &dummy_mail(),
+            &id,
+        )
+        .expect("request");
+        payload["messages"][0]["content"] = json!(request.system);
+        payload["format"] = request.schema;
+        payload["model"] = json!(args.get("model"));
+        let date_ms = case["messages"]
+            .as_array()
+            .and_then(|messages| messages.last()?["sent_at"].as_i64())
+            .unwrap_or_default();
+        for rep in 0..args.number("reps", 3) {
+            let content = client.chat(&payload).await.unwrap_or_default();
+            let (decided, kind, raw_folder) = decided(&full, date_ms, &content);
+            out.line(json!({
+                "inbox": case["inbox"], "truth": case["truth"], "index": case["index"],
+                "rep": rep, "decided": decided, "raw_folder": raw_folder, "kind": kind,
+                "content": content,
+            }));
+        }
+    }
+}
+
+struct TcpClient(String);
+
+impl TcpClient {
+    /// The text of one answer of Ollama's `/api/chat`.
+    async fn chat(&self, payload: &Value) -> Option<String> {
+        let body = payload.to_string();
+        let mut server = TcpStream::connect(&self.0).await.ok()?;
+        let head = format!(
+            "POST /api/chat HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            self.0,
+            body.len()
+        );
+        server.write_all(head.as_bytes()).await.ok()?;
+        server.write_all(body.as_bytes()).await.ok()?;
+        let mut raw = Vec::new();
+        server.read_to_end(&mut raw).await.ok()?;
+        let (_, response) = response_body(&raw);
+        serde_json::from_slice::<Value>(&response).ok()?["message"]["content"]
+            .as_str()
+            .map(str::to_owned)
     }
 }

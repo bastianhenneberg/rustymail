@@ -49,7 +49,7 @@ pub fn schema(action: &Action) -> Value {
             "items": { "type": "string" },
             "description": "Nur der Text der Antwort, ohne Betreff und ohne Empfänger, ein Eintrag je Absatz.",
         }),
-        Action::Folder { folder } => json!({
+        Action::Folder { folder, .. } => json!({
             "type": "string",
             "enum": folder.iter().map(String::as_str).chain([NO_FOLDER]).collect::<Vec<_>>(),
             "description": "Genau einer der vorhandenen Ordner, oder dass keiner passt.",
@@ -91,6 +91,7 @@ mod tests {
             Action::Summarize,
             Action::Reply { hint: None },
             Action::Folder {
+                archive: None,
                 folder: vec!["Rechnungen".into(), "Privat".into()],
             },
             Action::Proofread { text: "x".into() },
@@ -147,6 +148,7 @@ mod tests {
     #[test]
     fn folder_only_from_the_list_or_none() {
         let schema = schema(&Action::Folder {
+            archive: None,
             folder: vec!["Rechnungen".into(), "Privat".into()],
         });
         assert_eq!(

@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::year_archive::YearArchive;
+
 /// What the assistant is to do with a thread. Only at the press of a button.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "art", rename_all = "snake_case")]
@@ -36,6 +38,10 @@ pub enum Action {
     Folder {
         #[serde(rename = "ordner")]
         folder: Vec<String>,
+        /// The archive among them that is sorted by year, if there is one.
+        /// The model is not told; [`crate::validate`] picks the year.
+        #[serde(default)]
+        archive: Option<YearArchive>,
     },
     /// Correct spelling, grammar and punctuation of the human's own text.
     /// No mail goes along.

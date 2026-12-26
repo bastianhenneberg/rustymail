@@ -11,18 +11,39 @@
 //! mails here and in `more.rs` have guided the wording. Those in `fresh.rs`
 //! have not: they are asked only with `fresh` as a fourth argument, once the
 //! wording stands.
+//! `years` asks the first mails again in an account with an archive by year.
 //! The first request may make Ollama load the model.
 
 use std::collections::BTreeMap;
 
 use mail_ai::{Ollama, Source};
-use mail_assistant::{Action, MailContent, Message};
+use mail_assistant::{Action, MailContent, Message, YearArchive};
 
 mod fresh;
 mod more;
 
 const FOLDERS: [&str; 12] = [
     "Archiv",
+    "Bank",
+    "Behörden",
+    "Kunden",
+    "Kunden / Müller Bau",
+    "Kunden / Tischlerei Brandt",
+    "Privat",
+    "Privat / Urlaub",
+    "Projekte",
+    "Projekte / Webshop",
+    "Rechnungen",
+    "Verträge",
+];
+
+/// [`FOLDERS`] with an archive by year: a folder that fits still has to win,
+/// and mail for none of them is to stay that (#12012).
+const YEAR_FOLDERS: [&str; 15] = [
+    "Archiv",
+    "Archiv / 2024",
+    "Archiv / 2025",
+    "Archiv / 2026",
     "Bank",
     "Behörden",
     "Kunden",
@@ -401,12 +422,15 @@ const OTHER_VARIANTS: [Case; 4] = [
     },
 ];
 
+/// 25.12.2026, for every mail.
+const DATE_MS: i64 = 1_798_207_380_000;
+
 fn mail(case: &Case) -> MailContent {
     MailContent {
         messages: vec![Message {
             sender_name: Some(case.from.0.into()),
             sender_address: case.from.1.into(),
-            date_ms: 1_798_207_380_000,
+            date_ms: DATE_MS,
             subject: case.subject.into(),
             text: case.text.into(),
             quoted: String::new(),
@@ -424,8 +448,10 @@ struct Tally {
 }
 
 async fn measure(title: &str, cases: &[Case], folders: &[&str], source: &Ollama, rounds: usize) {
+    let folder: Vec<String> = folders.iter().map(|name| (*name).to_owned()).collect();
     let action = Action::Folder {
-        folder: folders.iter().map(|name| (*name).to_owned()).collect(),
+        archive: YearArchive::find(&["Archiv".into()], &folder, DATE_MS),
+        folder,
     };
     let mut tally = Tally::default();
     println!("\n| {title} | right | hits | answers |\n|---|---|---|---|");
@@ -472,18 +498,25 @@ async fn measure(title: &str, cases: &[Case], folders: &[&str], source: &Ollama,
 async fn main() {
     let mut arguments = std::env::args().skip(1);
     let (Some(address), Some(model)) = (arguments.next(), arguments.next()) else {
-        eprintln!("usage: folder_suggestions <address> <model> [rounds] [fresh]");
+        eprintln!("usage: folder_suggestions <address> <model> [rounds] [fresh|years]");
         std::process::exit(2);
     };
     let rounds = arguments
         .next()
         .and_then(|rounds| rounds.parse().ok())
         .unwrap_or(10);
-    let fresh = arguments.next().is_some_and(|set| set == "fresh");
+    let set = arguments.next();
+    let fresh = set.as_deref() == Some("fresh");
     // Examples are test builds too; whoever names the address means it.
     mail_proto::test_net::allow_host(&address);
     let source = Ollama::new(&address, &model).expect("address");
     println!("{model}, {rounds} requests per mail");
+    if set.as_deref() == Some("years") {
+        measure("tuning, years", &TUNING, &YEAR_FOLDERS, &source, rounds).await;
+        measure("check, years", &CHECK, &YEAR_FOLDERS, &source, rounds).await;
+        measure("variants, years", &VARIANTS, &YEAR_FOLDERS, &source, rounds).await;
+        return;
+    }
     if fresh {
         measure(
             "fresh, practice",

@@ -49,6 +49,8 @@ fn unusable(reason: impl Into<String>) -> ShapeError {
 ///
 /// - Only the action's field counts. Every other one is discarded, even if
 ///   it looks valid. One exception: the kind of mail may settle the folder.
+/// - The year in an archive by year comes from the date of the mail
+///   ([`crate::YearArchive`]), whichever one the model chose.
 /// - The text is [`sanitized`](sanitize) and must not be empty afterwards.
 /// - Summary at most [`MAX_SUMMARY_CHARS`] characters, reply at most
 ///   [`MAX_REPLY_BYTES`] bytes.
@@ -112,15 +114,20 @@ pub fn validate(action: &Action, reply: &str) -> Result<Suggestion, ShapeError> 
             }
             suggestion.reply = Some(text);
         }
-        Action::Folder { folder } => {
+        Action::Folder { folder, archive } => {
             let Some(found) = listed_folder(folder, &raw) else {
                 return Err(unusable(mail_texts::reason_folder_not_listed()));
             };
-            let found = fields
+            let settled = fields
                 .get(MAIL_KIND)
                 .and_then(Value::as_str)
-                .and_then(|kind| settled_folder(kind, folder))
-                .unwrap_or(found);
+                .and_then(|kind| settled_folder(kind, folder));
+            let found = match archive.as_ref().filter(|archive| archive.contains(found)) {
+                Some(archive) => settled
+                    .filter(|settled| *settled != NO_FOLDER || !archive.only_archives)
+                    .unwrap_or(&archive.folder),
+                None => settled.unwrap_or(found),
+            };
             suggestion.folder = (found != NO_FOLDER).then(|| found.to_owned());
         }
         Action::Proofread { .. } | Action::Rephrase { .. } => unreachable!("returned above"),
@@ -345,6 +352,7 @@ mod tests {
 
     fn folder() -> Action {
         Action::Folder {
+            archive: None,
             folder: vec!["Rechnungen".into(), "Privat".into()],
         }
     }
@@ -410,6 +418,7 @@ mod tests {
     #[test]
     fn the_kind_of_mail_may_settle_the_folder() {
         let action = Action::Folder {
+            archive: None,
             folder: ["Bank", "Kunden", "Rechnungen"].map(str::to_owned).to_vec(),
         };
         for (kind, chosen, folder) in [
@@ -427,6 +436,39 @@ mod tests {
         }
         // The kind excuses no invented folder.
         assert!(validate(&action, r#"{"kategorie":"Paket","ordner":"Pakete"}"#).is_err());
+    }
+
+    /// In an archive by year the date decides. The kind says "none" only if
+    /// there are folders for topics; one made for the kind always wins.
+    #[test]
+    fn the_date_picks_the_year_in_an_archive() {
+        let ask = |folder: &[&str], kind: &str, chosen: &str| {
+            let folder: Vec<String> = folder.iter().map(|name| (*name).to_owned()).collect();
+            let action = Action::Folder {
+                archive: crate::YearArchive::find(&["Ablage".into()], &folder, 1_798_207_380_000),
+                folder,
+            };
+            let reply = format!(r#"{{"art":"x","kategorie":"{kind}","ordner":"{chosen}"}}"#);
+            validate(&action, &reply).expect(kind).folder
+        };
+        let archive = ["Ablage", "Ablage / 2025", "Ablage / 2026"];
+        for (kind, chosen, folder) in [
+            ("Anderes", "Ablage", Some("Ablage / 2026")),
+            ("Meldung", "Ablage / 2026", Some("Ablage / 2026")),
+            ("Paket", "Ablage / 2025", Some("Ablage / 2026")),
+            ("Anderes", "(keiner passt)", None),
+        ] {
+            assert_eq!(ask(&archive, kind, chosen).as_deref(), folder, "{kind}");
+        }
+        let topics = [&archive[..], &["Kunden", "Rechnungen"]].concat();
+        for (kind, chosen, folder) in [
+            ("Anderes", "Ablage / 2025", Some("Ablage / 2026")),
+            ("Paket", "Ablage / 2026", None),
+            ("Rechnung", "Ablage / 2026", Some("Rechnungen")),
+            ("Anfrage", "Kunden", Some("Kunden")),
+        ] {
+            assert_eq!(ask(&topics, kind, chosen).as_deref(), folder, "{kind}");
+        }
     }
 
     /// The kind of mail the model writes first is not part of the suggestion.
@@ -447,6 +489,7 @@ mod tests {
     fn folder_in_different_case_counts_only_without_doubt() {
         let ask = |folder: &[&str], name: &str| {
             let action = Action::Folder {
+                archive: None,
                 folder: folder.iter().map(|name| (*name).to_owned()).collect(),
             };
             validate(&action, &serde_json::json!({ "ordner": name }).to_string())

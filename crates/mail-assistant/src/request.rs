@@ -133,7 +133,7 @@ pub fn request(action: &Action, mail: &MailContent, id: &str) -> Result<Request,
             ),
             None => REPLY_PROMPT.to_owned(),
         },
-        Action::Folder { folder } => {
+        Action::Folder { folder, .. } => {
             let list = folder
                 .iter()
                 .map(|name| folder_line(name, folder))
@@ -336,6 +336,11 @@ fn message_as_text(message: &Message, number: usize, total: usize) -> String {
     text
 }
 
+/// The year of a mail, in UTC like the date the model reads.
+pub(crate) fn year(date_ms: i64) -> i64 {
+    civil_from_days(date_ms.div_euclid(86_400_000)).0
+}
+
 /// `2026-12-22 14:03 UTC`. Without the device's time zone: the model is not
 /// to learn where the human is, and the mail states its own.
 fn format_date(ms: i64) -> String {
@@ -452,6 +457,7 @@ mod tests {
 
         let folder = request(
             &Action::Folder {
+                archive: None,
                 folder: vec!["Rechnungen".into(), "Kunden/\"A\"".into()],
             },
             &mail("x"),
@@ -467,6 +473,7 @@ mod tests {
 
     fn folder_prompt(folder: &[&str]) -> String {
         let action = Action::Folder {
+            archive: None,
             folder: folder.iter().map(|name| (*name).to_owned()).collect(),
         };
         request(&action, &mail("x"), ID).expect("request").system

@@ -541,6 +541,7 @@ German.
 | `Ordnerrolle` | `FolderRole` |  |
 | `Ordnervorschlag` | `FolderSuggestion` | `None` where no folder fits; `name` is the whole path, "Kunden / Müller" |
 | Sorte der Mail (Feld `kategorie`) | `Kind`, `mail_kind` | what the model says the mail is; may settle the suggested folder |
+| Archiv nach Jahren ("Archive / 2026") | `YearArchive` | the date of the mail picks the year, not the model |
 | `Protokoll` | `MailProtocol` | not `Protocol`: Swift metatype `.Protocol` |
 | `Rueckweg` | `LoopbackListener` |  |
 | `Schreibart` | `ComposeKind` |  |

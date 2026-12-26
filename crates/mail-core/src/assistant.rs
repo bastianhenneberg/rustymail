@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use mail_ai::{Anthropic, Ollama, Source};
-use mail_assistant::{Action, MailContent, Message};
+use mail_assistant::{Action, MailContent, Message, YearArchive};
 use thiserror::Error;
 
 use crate::core::{Core, now_ms, parse};
@@ -547,6 +547,20 @@ fn choices(folders: &[FolderInfo], current_folder: &str) -> Vec<(String, String)
                 && !upwards(folder, &by_id).any(|folder| system.contains(folder.id.as_str()))
         })
         .map(|(folder, name)| (folder.id.clone(), name))
+        .collect()
+}
+
+/// The names of all archives, as in [`folder_names`]. An account may have
+/// several: one the server names and one another program has made.
+fn archives(folders: &[FolderInfo]) -> Vec<String> {
+    folders
+        .iter()
+        .zip(folder_names(folders))
+        .filter(|(folder, _)| {
+            crate::folder_info_for_role(std::slice::from_ref(*folder), FolderRole::Archive)
+                .is_some()
+        })
+        .map(|(_, name)| name)
         .collect()
 }
 
@@ -1213,8 +1227,12 @@ impl Core {
                         limit: MAX_FOLDER_CHOICES as u64,
                     });
                 }
+                let names: Vec<String> = choices.iter().map(|(_, name)| name.clone()).collect();
                 let action = Action::Folder {
-                    folder: choices.iter().map(|(_, name)| name.clone()).collect(),
+                    archive: mail.messages.last().and_then(|newest| {
+                        YearArchive::find(&archives(&folders), &names, newest.date_ms)
+                    }),
+                    folder: names,
                 };
                 let suggestion = source.run(&action, &mail).await?;
                 let Some(chosen) = suggestion.folder else {
