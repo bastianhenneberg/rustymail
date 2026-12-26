@@ -703,6 +703,33 @@ async fn a_folder_suggestion_moves_nothing() {
     assert_eq!(state(), (0, 0, 1));
 }
 
+/// An archive by year: the date of the mail picks the year, though the model
+/// says another one and calls the mail a notice.
+#[tokio::test]
+async fn the_year_in_the_archive_comes_from_the_mail() {
+    let setup = setup(MAIL).await;
+    let year = |id: &str, name: &str| mail_proto::Folder {
+        name: name.into(),
+        parent: Some("e".into()),
+        ..folder(id, None)
+    };
+    setup.set_folders(vec![
+        folder("INBOX", Some("inbox")),
+        mail_proto::Folder {
+            name: "Ablage".into(),
+            ..folder("e", Some("archive"))
+        },
+        year("f", "2025"),
+        year("g", "2026"),
+    ]);
+    let reply = r#"{"kategorie":"Meldung","ordner":"Archiv / 2025"}"#;
+    let fake = Fake::start(move |_| ok(anthropic(reply))).await;
+    setup.set_up_anthropic(&fake);
+    setup.grant_consent();
+    let suggestion = setup.suggest_folder().await.expect("answer").expect("one");
+    assert!(suggestion.folder_id.ends_with("/g"), "{suggestion:?}");
+}
+
 /// "None fits" is an answer, not an error, and not a guess.
 #[tokio::test]
 async fn no_folder_fits() {

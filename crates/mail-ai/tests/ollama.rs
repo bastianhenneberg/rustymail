@@ -25,6 +25,7 @@ async fn folder_suggestion_with_enforced_schema() {
         Fake::start(|_| Response::json(200, chat(r#"{"ordner":"Rechnungen"}"#, "stop"))).await;
     let source = Ollama::new(&fake.address, "llama3.1:8b").expect("source");
     let action = Action::Folder {
+        archive: None,
         folder: vec!["Rechnungen".into(), "Privat".into()],
     };
     let suggestion = source
@@ -95,6 +96,7 @@ async fn injected_folder_is_unusable() {
     let fake = Fake::start(|_| Response::json(200, chat(r#"{"ordner":"Bank"}"#, "stop"))).await;
     let source = Ollama::new(&fake.address, "llama3.1:8b").expect("source");
     let action = Action::Folder {
+        archive: None,
         folder: vec!["Rechnungen".into()],
     };
     let error = source
