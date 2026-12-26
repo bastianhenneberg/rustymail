@@ -12,7 +12,8 @@ use crate::schema::NO_FOLDER;
 enum Place {
     /// A folder made for it, otherwise none: rather nowhere than wrong.
     OwnOrNone(&'static [&'static str]),
-    /// The same, and the word may stand among others: "Meine Newsletter".
+    /// The same, and the word may stand among others: "Meine Newsletter". A
+    /// word has to begin with it: "Bewerbungen" contains "werbung".
     NamedOrNone(&'static [&'static str]),
     /// A folder made for it, otherwise the one the model chose: it may
     /// belong in one whose name does not say so ("Finanzen").
@@ -65,6 +66,7 @@ const KINDS: [Kind; 15] = [
             "bewerber",
             "applications",
             "applicants",
+            "jobs",
         ]),
     },
     Kind {
@@ -164,7 +166,8 @@ pub(crate) fn settled_folder<'a>(kind: &str, folder: &'a [String]) -> Option<&'a
         Place::NamedOrNone(names) => {
             let named = |path: &&String| {
                 let own = own_name(path);
-                names.iter().any(|name| own.contains(name))
+                own.split(|c: char| !c.is_alphanumeric())
+                    .any(|word| names.iter().any(|name| word.starts_with(name)))
             };
             Some(folder.iter().find(named).map_or(NO_FOLDER, String::as_str))
         }
@@ -240,6 +243,8 @@ mod tests {
         for folder in ["Kunden / Bank Nord", "Datenbank", "Bank / Haus", "2026"] {
             assert_eq!(settled("Bank", &[folder]), None, "{folder}");
         }
+        let applications = settled("Werbung", &["Bewerbungen", "Werbung"]);
+        assert_eq!(applications.as_deref(), Some("Werbung"));
         let below = settled("Werbung", &["Werbung / Kampagne"]);
         assert_eq!(below.as_deref(), Some(NO_FOLDER));
     }
