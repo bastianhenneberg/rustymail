@@ -24,6 +24,7 @@ pub mod reference;
 mod refusal;
 pub mod role;
 pub mod sasl;
+mod silence;
 #[cfg(feature = "test-support")]
 pub mod test_net;
 pub mod timestamp;

@@ -20,6 +20,7 @@ use async_imap::types::NameAttribute;
 use async_trait::async_trait;
 use futures::StreamExt;
 use mail_parser::MessageParser;
+use mail_send::smtp::AssertReply;
 use rustls::pki_types::ServerName;
 use tokio::net::TcpStream;
 use tokio::sync::{Mutex, MutexGuard};
@@ -29,6 +30,7 @@ use tokio_util::compat::{Compat, TokioAsyncReadCompatExt};
 use crate::attachment;
 use crate::connecting::{CONNECT_TIMEOUT, Restart};
 use crate::sasl::XOauth2;
+use crate::silence::{SILENCE, SilenceGuard, VERDICT};
 use crate::tls::{self, Trust};
 use crate::{
     AccountBackend, AccountMetadata, Address, AuthMethod, Backfill, Changes, Flag, Folder, Headers,
@@ -38,9 +40,10 @@ use crate::{
 
 mod metadata;
 
-type GuardedStream = LivenessGuard<Compat<tokio_rustls::client::TlsStream<TcpStream>>>;
+type TlsStream = SilenceGuard<tokio_rustls::client::TlsStream<TcpStream>>;
+type GuardedStream = LivenessGuard<Compat<TlsStream>>;
 type ServerSession = Session<GuardedStream>;
-type Outbox = mail_send::SmtpClient<tokio_rustls::client::TlsStream<TcpStream>>;
+type Outbox = mail_send::SmtpClient<TlsStream>;
 
 /// The stream under the IMAP session — with an eye on whether it is still alive.
 ///
@@ -87,6 +90,26 @@ impl<S> LivenessGuard<S> {
     #[cfg(not(feature = "test-support"))]
     fn is_dropped(&self) -> bool {
         false
+    }
+}
+
+impl GuardedStream {
+    /// The error of a connection that is gone; `None` while it stands.
+    fn why_lost(&self) -> Option<ProtocolError> {
+        if !self.closed {
+            None
+        } else if self.inner.get_ref().fell_silent() {
+            Some(ProtocolError::Unreachable(
+                mail_texts::proto_no_response().to_owned(),
+            ))
+        } else {
+            Some(connection_lost())
+        }
+    }
+
+    /// How long the server may say nothing; `None`: as long as it likes.
+    fn allow_silence(&mut self, limit: Option<std::time::Duration>) {
+        self.inner.get_mut().set_limit(limit);
     }
 }
 
@@ -231,6 +254,8 @@ pub struct ImapBackend {
     last_used: std::sync::Mutex<std::time::Instant>,
     backfill_timeout: std::time::Duration,
     connect_timeout: std::time::Duration,
+    /// After this long without a byte a connection counts as dead.
+    silence: std::time::Duration,
     restart: Restart,
 }
 
@@ -258,6 +283,7 @@ impl ImapBackend {
             last_used: std::sync::Mutex::new(std::time::Instant::now()),
             backfill_timeout: BACKFILL_TIMEOUT,
             connect_timeout: CONNECT_TIMEOUT,
+            silence: SILENCE,
             restart: Restart::default(),
         }
     }
@@ -274,6 +300,7 @@ impl ImapBackend {
             last_used: std::sync::Mutex::new(std::time::Instant::now()),
             backfill_timeout: BACKFILL_TIMEOUT,
             connect_timeout: CONNECT_TIMEOUT,
+            silence: SILENCE,
             restart: Restart::default(),
         }
     }
@@ -294,6 +321,13 @@ impl ImapBackend {
     #[cfg(feature = "test-support")]
     pub fn with_connect_timeout(mut self, timeout: std::time::Duration) -> Self {
         self.connect_timeout = timeout;
+        self
+    }
+
+    /// Tests only: also how often the notifier checks its connection.
+    #[cfg(feature = "test-support")]
+    pub fn with_silence(mut self, silence: std::time::Duration) -> Self {
+        self.silence = silence;
         self
     }
 
@@ -447,7 +481,9 @@ impl ImapBackend {
             .await
             .map_err(|error| ProtocolError::Unreachable(format!("TLS: {error}")))?;
 
-        let mut client = async_imap::Client::new(LivenessGuard::new(tls.compat()));
+        let mut client = async_imap::Client::new(LivenessGuard::new(
+            SilenceGuard::new(tls, self.silence).compat(),
+        ));
 
         // The greeting must be read BEFORE the login. Otherwise
         // `authenticate` takes it for the start of the response and then skips
@@ -568,16 +604,10 @@ impl ImapBackend {
         retry_policy: RetryPolicy,
         first_attempt: bool,
     ) -> Step<T> {
-        let is_closed = locked
+        let lost = locked
             .as_ref()
-            .is_some_and(|session| session.get_ref().closed);
-        let result = if is_closed {
-            Err(ProtocolError::Unreachable(
-                mail_texts::proto_connection_closed().to_owned(),
-            ))
-        } else {
-            result
-        };
+            .and_then(|session| session.get_ref().why_lost());
+        let result = lost.map_or(result, Err);
         match result {
             Ok(value) => Step::Finished(Ok(value)),
             Err(error) => {
@@ -660,11 +690,17 @@ impl ImapBackend {
         crate::test_net::check(&target.host)
             .map_err(|refused| ProtocolError::Unreachable(refused.to_string()))?;
 
-        builder.connect().await.map_err(|error| match error {
+        let client = builder.connect().await.map_err(|error| match error {
             mail_send::Error::AuthenticationFailed(answer) => {
                 self.login_rejected(secret, answer.message())
             }
             other => convert_smtp_error(other),
+        })?;
+        Ok(mail_send::SmtpClient {
+            stream: SilenceGuard::new(client.stream, self.silence),
+            // An hour per command and for the transfer; the guard notices
+            // much earlier when nothing moves any more.
+            timeout: client.timeout,
         })
     }
 
@@ -745,6 +781,7 @@ impl ImapBackend {
         tracing::debug!(host = %self.access.host, %path, "IMAP notifier is up");
         Ok(Some(ImapNotifier {
             session: Some(session),
+            silence: self.silence,
         }))
     }
 }
@@ -850,6 +887,9 @@ pub struct ImapNotifier {
     /// `None` after a `wait` was cancelled or failed: the session
     /// was held by the IDLE handle then and went with it.
     session: Option<ServerSession>,
+    /// So often the connection is checked, and so long it may stay silent
+    /// outside of IDLE.
+    silence: std::time::Duration,
 }
 
 impl ImapNotifier {
@@ -865,7 +905,26 @@ impl ImapNotifier {
 
 #[async_trait]
 impl Notifier for ImapNotifier {
+    /// During IDLE silence is normal, so it proves nothing: Stalwart and
+    /// GreenMail sent nothing at all in six minutes, Dovecot "Still here"
+    /// every two (measured on 2026-12-26). Whether the connection still
+    /// stands only shows when the server has to answer. That is why IDLE
+    /// ends and begins again at this pace.
     async fn wait(&mut self, at_most: std::time::Duration) -> Result<Notice> {
+        let end = tokio::time::Instant::now() + at_most;
+        loop {
+            let rest = end.saturating_duration_since(tokio::time::Instant::now());
+            let notice = self.idle(rest.min(self.silence)).await?;
+            if notice == Notice::Changed || rest <= self.silence {
+                return Ok(notice);
+            }
+        }
+    }
+}
+
+impl ImapNotifier {
+    /// One IDLE, from its start to the answer to DONE.
+    async fn idle(&mut self, at_most: std::time::Duration) -> Result<Notice> {
         let session = self.session.take().ok_or_else(|| {
             ProtocolError::Unreachable(mail_texts::proto_bell_interrupted().to_owned())
         })?;
@@ -880,21 +939,24 @@ impl Notifier for ImapNotifier {
             return Ok(Notice::Changed);
         }
         let mut handle = session.idle();
-        handle.init().await.map_err(convert_error)?;
-        if handle.as_mut().closed {
-            return Err(connection_lost());
+        let begun = handle.init().await;
+        if let Some(lost) = handle.as_mut().why_lost() {
+            return Err(lost);
         }
+        begun.map_err(convert_error)?;
         if missed(|| unsolicited.try_recv().is_ok()) {
             let session = finish_idle(handle).await?;
             self.session = Some(session);
             return Ok(Notice::Changed);
         }
+        handle.as_mut().allow_silence(None);
         let response = {
             // Hold on to the stop button: if it is dropped, the wait ends
             // at once with "interrupted".
             let (wait, _stop) = handle.wait_with_timeout(at_most);
             wait.await
         };
+        handle.as_mut().allow_silence(Some(self.silence));
         // async-imap reports the end of the stream as "manually interrupted" —
         // the same silence as with every other command. The guard knows.
         if handle.as_mut().closed {
@@ -1882,17 +1944,9 @@ impl AccountBackend for ImapBackend {
 
     async fn send(&self, raw: &[u8], sender: &str, recipients: &[String]) -> Result<()> {
         let mut client = self.outbox().await?;
-
-        client
-            .send(mail_send::smtp::message::Message::new(
-                sender.to_owned(),
-                recipients.to_vec(),
-                raw.to_vec(),
-            ))
+        submit(&mut client, raw, sender, recipients)
             .await
-            .map_err(convert_smtp_error)?;
-
-        Ok(())
+            .map_err(convert_smtp_error)
     }
 
     fn restart_connecting(&self) {
@@ -2315,6 +2369,25 @@ fn from_fetch_response(response: &async_imap::types::Fetch) -> Option<Headers> {
         size: response.size.unwrap_or(0),
         flags: response.flags().map(|flag| from_imap_flag(&flag)).collect(),
     })
+}
+
+/// Hands over one mail. By hand instead of `SmtpClient::send`, because the
+/// server may take longer for its verdict than for anything before it.
+async fn submit(
+    client: &mut Outbox,
+    raw: &[u8],
+    sender: &str,
+    recipients: &[String],
+) -> mail_send::Result<()> {
+    let parameters = mail_send::smtp::message::Parameters::new();
+    client.mail_from(sender, &parameters).await?;
+    for recipient in recipients {
+        client.rcpt_to(recipient, &parameters).await?;
+    }
+    client.cmd(b"DATA\r\n").await?.assert_code(354)?;
+    client.write_message(raw).await?;
+    client.stream.set_limit(Some(VERDICT));
+    client.read().await?.assert_positive_completion()
 }
 
 fn convert_smtp_error(error: mail_send::Error) -> ProtocolError {
