@@ -122,11 +122,9 @@ pub fn validate(action: &Action, reply: &str) -> Result<Suggestion, ShapeError> 
                 .get(MAIL_KIND)
                 .and_then(Value::as_str)
                 .and_then(|kind| settled_folder(kind, folder));
-            // In an archive by year no mail is in the wrong place because of
-            // its kind; only a folder made for the kind is better.
             let found = match archive.as_ref().filter(|archive| archive.contains(found)) {
                 Some(archive) => settled
-                    .filter(|settled| *settled != NO_FOLDER)
+                    .filter(|settled| *settled != NO_FOLDER || !archive.only_archives)
                     .unwrap_or(&archive.folder),
                 None => settled.unwrap_or(found),
             };
@@ -440,35 +438,36 @@ mod tests {
         assert!(validate(&action, r#"{"kategorie":"Paket","ordner":"Pakete"}"#).is_err());
     }
 
-    /// In an archive by year the date decides, and the kind does not veto;
-    /// a folder made for the kind still wins, and a topic stays a topic.
+    /// In an archive by year the date decides. The kind says "none" only if
+    /// there are folders for topics; one made for the kind always wins.
     #[test]
-    fn an_archive_by_year_takes_every_kind_of_mail() {
-        let folder = [
-            "Ablage",
-            "Ablage / 2025",
-            "Ablage / 2026",
-            "Ablage / Kunden",
-            "Rechnungen",
-        ]
-        .map(str::to_owned)
-        .to_vec();
-        let action = Action::Folder {
-            archive: crate::YearArchive::find(&["Ablage".into()], &folder, 1_798_207_380_000),
-            folder,
+    fn the_date_picks_the_year_in_an_archive() {
+        let ask = |folder: &[&str], kind: &str, chosen: &str| {
+            let folder: Vec<String> = folder.iter().map(|name| (*name).to_owned()).collect();
+            let action = Action::Folder {
+                archive: crate::YearArchive::find(&["Ablage".into()], &folder, 1_798_207_380_000),
+                folder,
+            };
+            let reply = format!(r#"{{"art":"x","kategorie":"{kind}","ordner":"{chosen}"}}"#);
+            validate(&action, &reply).expect(kind).folder
         };
+        let archive = ["Ablage", "Ablage / 2025", "Ablage / 2026"];
         for (kind, chosen, folder) in [
+            ("Anderes", "Ablage", Some("Ablage / 2026")),
             ("Meldung", "Ablage / 2026", Some("Ablage / 2026")),
             ("Paket", "Ablage / 2025", Some("Ablage / 2026")),
-            ("Anderes", "Ablage", Some("Ablage / 2026")),
-            ("Rechnung", "Ablage / 2026", Some("Rechnungen")),
-            ("Paket", "Ablage / Kunden", None),
-            ("Paket", "Rechnungen", None),
             ("Anderes", "(keiner passt)", None),
         ] {
-            let reply = format!(r#"{{"art":"x","kategorie":"{kind}","ordner":"{chosen}"}}"#);
-            let suggestion = validate(&action, &reply).expect(kind);
-            assert_eq!(suggestion.folder.as_deref(), folder, "{kind}, {chosen}");
+            assert_eq!(ask(&archive, kind, chosen).as_deref(), folder, "{kind}");
+        }
+        let topics = [&archive[..], &["Kunden", "Rechnungen"]].concat();
+        for (kind, chosen, folder) in [
+            ("Anderes", "Ablage / 2025", Some("Ablage / 2026")),
+            ("Paket", "Ablage / 2026", None),
+            ("Rechnung", "Ablage / 2026", Some("Rechnungen")),
+            ("Anfrage", "Kunden", Some("Kunden")),
+        ] {
+            assert_eq!(ask(&topics, kind, chosen).as_deref(), folder, "{kind}");
         }
     }
 

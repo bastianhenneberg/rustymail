@@ -13,6 +13,11 @@ pub struct YearArchive {
     pub top: String,
     /// "Archive / 2026"; without a folder for that year the archive itself.
     pub folder: String,
+    /// The account has archives only, no folder for any topic. Then the kind
+    /// of mail has no topic to protect. With other folders it has: there a
+    /// parcel notice is not to be suggested for the archive (136 instead of
+    /// 159 of 160 right without this).
+    pub only_archives: bool,
 }
 
 impl YearArchive {
@@ -26,12 +31,18 @@ impl YearArchive {
                 .filter(|path| year_in(top, path).is_some())
                 .peekable();
             years.peek()?;
+            let archived = |path: &String| {
+                archives
+                    .iter()
+                    .any(|top| path == top || year_in(top, path).is_some())
+            };
             Some(Self {
                 top: top.clone(),
                 folder: years
                     .find(|path| year_in(top, path) == Some(&year))
                     .unwrap_or(top)
                     .clone(),
+                only_archives: folder.iter().all(archived),
             })
         })
     }
@@ -79,6 +90,19 @@ mod tests {
             find(&["Ablage"], &folder[..2]),
             Some(("Ablage".into(), "Ablage".into()))
         );
+    }
+
+    #[test]
+    fn a_folder_with_another_name_is_a_topic() {
+        for (folder, only) in [
+            (&["Ablage", "Ablage / 2026", "Leer"][..], true),
+            (&["Ablage", "Ablage / 2026", "Kunden"], false),
+            (&["Ablage", "Ablage / 2026", "Ablage / Kunden"], false),
+        ] {
+            let folder: Vec<String> = folder.iter().map(|name| (*name).to_owned()).collect();
+            let archive = YearArchive::find(&["Ablage".into(), "Leer".into()], &folder, DATE);
+            assert_eq!(archive.expect("one").only_archives, only, "{folder:?}");
+        }
     }
 
     #[test]
