@@ -856,7 +856,7 @@ enum T {
     static var trashEmptied: String { NSLocalizedString("trash_emptied", comment: "") }
     /// Papierkorb wird geleert …
     static var trashEmptying: String { NSLocalizedString("trash_emptying", comment: "") }
-    /// Papierkorb wird geleert … {done} von {total}
+    /// Papierkorb wird geleert … {done}/{total}
     static func trashEmptyingProgress(_ done: Int, _ total: Int) -> String {
         String.localizedStringWithFormat(NSLocalizedString("trash_emptying_progress", comment: ""), done, total)
     }
@@ -864,7 +864,7 @@ enum T {
     static func trashNotEmptied(_ reason: String) -> String {
         String.localizedStringWithFormat(NSLocalizedString("trash_not_emptied", comment: ""), reason)
     }
-    /// Papierkorb nicht ganz geleert: {left} von {total} Mails sind noch da. {reason}
+    /// Papierkorb nicht ganz geleert, noch da: {left} (von {total}). {reason}
     static func trashNotFullyEmptied(_ left: Int, _ total: Int, _ reason: String) -> String {
         String.localizedStringWithFormat(NSLocalizedString("trash_not_fully_emptied", comment: ""), left, total, reason)
     }

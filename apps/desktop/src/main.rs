@@ -66,6 +66,7 @@ mod context_menu;
 mod drafts;
 mod drag;
 mod editor;
+mod empty_trash;
 mod folder_review;
 mod formatted_copy;
 mod folder_tree;
@@ -1298,6 +1299,8 @@ struct Mailbox {
     remote_content_permissions: remote_content::RemoteContentPermissions,
     /// A clicked link waiting for confirmation.
     link_question: Option<link::Prompt>,
+    /// "Papierkorb leeren": the button, the question, the progress.
+    empty_trash: empty_trash::EmptyTrash,
     /// The original view in which text is currently selected.
     selection_original: Option<String>,
     /// A mouse press in an original view, as long as it lasts.
@@ -1469,6 +1472,7 @@ impl Mailbox {
             remote_images: HashSet::new(),
             remote_content_permissions: Default::default(),
             link_question: None,
+            empty_trash: Default::default(),
             selection_original: None,
             selecting: Default::default(),
             drag: None,
@@ -2056,7 +2060,10 @@ impl Mailbox {
         let mut thread = false;
         let mut changed_folders: Vec<String> = Vec::new();
         for event in events {
-            if let Event::AccountHealth { account_id, health } = event {
+            if let Event::TrashProgress { .. } = event {
+                self.empty_trash.report(&event);
+                cx.notify();
+            } else if let Event::AccountHealth { account_id, health } = event {
                 if let Some(account) = self
                     .accounts
                     .iter_mut()
@@ -2521,6 +2528,7 @@ impl Mailbox {
             .base_handle
             .set_offset(point(px(0.0), px(0.0)));
         self.selected_folder = Some(id.clone());
+        self.empty_trash.folder_left();
         self.threads.clear();
         self.list_options.new_folder();
         // Whoever clicks a folder wants to see it, not the search.
@@ -3974,7 +3982,7 @@ impl Render for Mailbox {
             .on_action(cx.listener(|this, _: &OpenSearch, window, cx| this.open_search(window, cx)))
             .on_action(cx.listener(|this, _: &Escape, window, cx| {
                 // First Esc closes the prompt before a link.
-                if this.link_question.take().is_some() {
+                if this.link_question.take().is_some() || this.empty_trash.dismiss() {
                     cx.notify();
                 } else if !this.filing.selection.is_empty() {
                     this.filing.selection.clear();
@@ -4457,6 +4465,7 @@ impl Mailbox {
             })
             .child(search_row)
             .children(self.filter_bar(cx))
+            .children(self.trash_bar(cx))
             .children(self.calendar_row(cx))
             .child(with_scrollbar(
                 "rollbalken-liste", // i18n: keep — element id

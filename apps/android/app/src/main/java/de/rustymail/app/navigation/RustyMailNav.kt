@@ -75,7 +75,6 @@ import de.rustymail.core.AttachmentInfo
 import de.rustymail.core.ComposeKind
 import de.rustymail.core.DraftContent
 import de.rustymail.core.DraftFile
-import de.rustymail.core.FolderRole
 import de.rustymail.core.ListFilter
 import de.rustymail.core.MessageInfo
 import de.rustymail.core.Provider
@@ -201,7 +200,7 @@ private fun Postfach(
                 graph.ereignisse.forMailbox,
                 graph.wache::ordnerZeigen,
                 graph.quittungen.alle,
-                spamFolder = { folderForRole(it, FolderRole.SPAM) },
+                folderForRole = ::folderForRole,
                 texts = graph.texts,
             )
         }
@@ -291,6 +290,12 @@ private fun Postfach(
                 override fun retryMove(refused: RefusedMoves) = postfach.refusals.retry(refused)
 
                 override fun refusedShown() = postfach.refusals.shown()
+
+                override fun askEmptyTrash() = postfach.emptyTrash.ask()
+
+                override fun confirmEmptyTrash() = postfach.emptyTrash.confirm()
+
+                override fun cancelEmptyTrash() = postfach.emptyTrash.cancel()
 
                 override fun setSeen(
                     threadIds: List<String>,

@@ -3035,7 +3035,7 @@ pub fn trash_emptying_in(language: Language) -> &'static str {
     }
 }
 
-/// Papierkorb wird geleert … {done} von {total}
+/// Papierkorb wird geleert … {done}/{total}
 pub fn trash_emptying_progress(done: u64, total: u64) -> String {
     trash_emptying_progress_in(crate::language(), done, total)
 }
@@ -3043,8 +3043,8 @@ pub fn trash_emptying_progress(done: u64, total: u64) -> String {
 /// [`trash_emptying_progress`] in a given language.
 pub fn trash_emptying_progress_in(language: Language, done: u64, total: u64) -> String {
     match language {
-        Language::German => format!("Papierkorb wird geleert … {done} von {total}", done = done, total = total),
-        Language::English => format!("Emptying the trash… {done} of {total}", done = done, total = total),
+        Language::German => format!("Papierkorb wird geleert … {done}/{total}", done = done, total = total),
+        Language::English => format!("Emptying the trash… {done}/{total}", done = done, total = total),
     }
 }
 
@@ -3061,7 +3061,7 @@ pub fn trash_not_emptied_in(language: Language, reason: impl std::fmt::Display) 
     }
 }
 
-/// Papierkorb nicht ganz geleert: {left} von {total} Mails sind noch da. {reason}
+/// Papierkorb nicht ganz geleert, noch da: {left} (von {total}). {reason}
 pub fn trash_not_fully_emptied(left: u64, total: u64, reason: impl std::fmt::Display) -> String {
     trash_not_fully_emptied_in(crate::language(), left, total, reason)
 }
@@ -3069,8 +3069,8 @@ pub fn trash_not_fully_emptied(left: u64, total: u64, reason: impl std::fmt::Dis
 /// [`trash_not_fully_emptied`] in a given language.
 pub fn trash_not_fully_emptied_in(language: Language, left: u64, total: u64, reason: impl std::fmt::Display) -> String {
     match language {
-        Language::German => format!("Papierkorb nicht ganz geleert: {left} von {total} Mails sind noch da. {reason}", left = left, total = total, reason = reason),
-        Language::English => format!("Trash not fully emptied: {left} of {total} emails are still there. {reason}", left = left, total = total, reason = reason),
+        Language::German => format!("Papierkorb nicht ganz geleert, noch da: {left} (von {total}). {reason}", left = left, total = total, reason = reason),
+        Language::English => format!("Trash not fully emptied, still there: {left} (of {total}). {reason}", left = left, total = total, reason = reason),
     }
 }
 

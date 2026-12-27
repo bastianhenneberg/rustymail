@@ -423,9 +423,9 @@
     <string name="trash_counting">Counting the emails in the trash…</string>
     <string name="trash_emptied">Trash emptied.</string>
     <string name="trash_emptying">Emptying the trash…</string>
-    <string name="trash_emptying_progress">Emptying the trash… %1$d of %2$d</string>
+    <string name="trash_emptying_progress">Emptying the trash… %1$d/%2$d</string>
     <string name="trash_not_emptied">Trash not emptied, nothing was deleted. %1$s</string>
-    <string name="trash_not_fully_emptied">Trash not fully emptied: %1$d of %2$d emails are still there. %3$s</string>
+    <string name="trash_not_fully_emptied">Trash not fully emptied, still there: %1$d (of %2$d). %3$s</string>
     <string name="treat_as_sent">Treat as sent</string>
     <string name="treated_as_sent">Treated as sent.</string>
     <string name="underlined">Underlined</string>

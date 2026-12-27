@@ -6538,13 +6538,13 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Papierkorb wird geleert … %1$lld von %2$lld"
+            "value" : "Papierkorb wird geleert … %1$lld/%2$lld"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Emptying the trash… %1$lld of %2$lld"
+            "value" : "Emptying the trash… %1$lld/%2$lld"
           }
         }
       }
@@ -6572,13 +6572,13 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Papierkorb nicht ganz geleert: %1$lld von %2$lld Mails sind noch da. %3$@"
+            "value" : "Papierkorb nicht ganz geleert, noch da: %1$lld (von %2$lld). %3$@"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Trash not fully emptied: %1$lld of %2$lld emails are still there. %3$@"
+            "value" : "Trash not fully emptied, still there: %1$lld (of %2$lld). %3$@"
           }
         }
       }

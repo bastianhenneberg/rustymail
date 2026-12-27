@@ -423,9 +423,9 @@
     <string name="trash_counting">Zähle die Mails im Papierkorb …</string>
     <string name="trash_emptied">Papierkorb geleert.</string>
     <string name="trash_emptying">Papierkorb wird geleert …</string>
-    <string name="trash_emptying_progress">Papierkorb wird geleert … %1$d von %2$d</string>
+    <string name="trash_emptying_progress">Papierkorb wird geleert … %1$d/%2$d</string>
     <string name="trash_not_emptied">Papierkorb nicht geleert, es wurde nichts gelöscht. %1$s</string>
-    <string name="trash_not_fully_emptied">Papierkorb nicht ganz geleert: %1$d von %2$d Mails sind noch da. %3$s</string>
+    <string name="trash_not_fully_emptied">Papierkorb nicht ganz geleert, noch da: %1$d (von %2$d). %3$s</string>
     <string name="treat_as_sent">Als gesendet behandeln</string>
     <string name="treated_as_sent">Als gesendet behandelt.</string>
     <string name="underlined">Unterstrichen</string>
