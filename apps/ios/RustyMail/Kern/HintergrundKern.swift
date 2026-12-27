@@ -202,6 +202,14 @@ final class HintergrundKern: KernDienst {
         try await kern.retryMove(refused: refused)
     }
 
+    @concurrent func trashContents(folderId: String) async throws -> TrashContents {
+        try await kern.trashContents(folderId: folderId)
+    }
+
+    @concurrent func emptyTrash(contents: TrashContents) async throws -> EmptiedTrash {
+        try await kern.emptyTrash(contents: contents)
+    }
+
     @concurrent func schreibvorlage(kontoId: String, art: ComposeKind, bezugNachrichtId: String?) async throws -> ComposeTemplate {
         try await kern.composeTemplate(accountId: kontoId, kind: art, referenceLocalId: bezugNachrichtId)
     }

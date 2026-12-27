@@ -62,6 +62,9 @@ final class PostfachModell {
     /// Entwürfe sind eine eigene, kurze Liste ohne Filter und Sortierung.
     var listeWaehlbar: Bool { ordnerId != nil && !istEntwuerfe }
 
+    /// „Papierkorb leeren“: the question and how far it is.
+    let emptyTrash: EmptyTrash
+
     private let quelle: any KernQuelle
     /// Sagt der Wache, welcher Ordner auf dem Schirm ist: Er wird im kurzen Takt nachgefragt.
     private let zeigen: (String, String?) -> Void
@@ -91,6 +94,7 @@ final class PostfachModell {
         anzeigename: @escaping (FolderInfo) -> String = { folderDisplayName(role: $0.role, label: $0.label) }
     ) {
         self.quelle = quelle
+        emptyTrash = EmptyTrash(source: quelle)
         self.zeigen = zeigen
         self.melden = melden
         self.anzeigename = anzeigename
@@ -291,6 +295,8 @@ final class PostfachModell {
             }
         case let .moveRefused(text, refused):
             refusal = Refusal(text: text, refused: refused)
+        case let .trashProgress(folderId, done, total):
+            emptyTrash.progress(folderId, done, total)
         case .syncRunning, .newMail:
             // Zu sehen ist erst das Ergebnis: AbgleichFertig liest neu.
             break
@@ -330,6 +336,7 @@ final class PostfachModell {
     /// Ein anderer Ordner beginnt ungefiltert; seine Sortierung kommt mit den Zeilen.
     private func listeLeeren() {
         neueWahl()
+        emptyTrash.dismiss()
         zeilen = []
         filter = .all
         sortierung = .newestFirst

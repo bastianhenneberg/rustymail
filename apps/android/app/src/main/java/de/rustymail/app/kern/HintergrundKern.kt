@@ -17,6 +17,7 @@ import de.rustymail.core.CoreInterface
 import de.rustymail.core.Draft
 import de.rustymail.core.DraftContent
 import de.rustymail.core.DraftFile
+import de.rustymail.core.EmptiedTrash
 import de.rustymail.core.FolderInfo
 import de.rustymail.core.FolderRole
 import de.rustymail.core.FolderSuggestion
@@ -41,6 +42,7 @@ import de.rustymail.core.SortOrder
 import de.rustymail.core.ThreadPage
 import de.rustymail.core.ThreadSummary
 import de.rustymail.core.Tone
+import de.rustymail.core.TrashContents
 import de.rustymail.core.Watch
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
@@ -321,6 +323,10 @@ class HintergrundKern(
     override suspend fun undoMove(receipt: MoveReceipt) = auf { undoMove(receipt) }
 
     override suspend fun retryMove(refused: RefusedMoves) = auf { retryMove(refused) }
+
+    override suspend fun trashContents(folderId: String): TrashContents = auf { trashContents(folderId) }
+
+    override suspend fun emptyTrash(contents: TrashContents): EmptiedTrash = auf { emptyTrash(contents) }
 
     // The assistant. The core's synchronous calls (SQLite, Keystore vault)
     // cannot be moved here without changing their signature: callers run

@@ -122,8 +122,16 @@ struct PostfachBildschirm: View {
         .id(modell.gezeigterStand)
         .schemagrund(farben.grund)
         .safeAreaInset(edge: .top, spacing: 0) {
-            if leisteOffen {
-                Filterleiste(modell: modell)
+            VStack(spacing: 0) {
+                if leisteOffen {
+                    Filterleiste(modell: modell)
+                }
+                if modell.trashBarVisible, !editing {
+                    TrashBar(modell: modell) { contents in
+                        umgebung.leiste.forgetUndo(from: contents.folderId)
+                        Task { await modell.confirmEmptyTrash(contents) }
+                    }
+                }
             }
         }
         .overlay {
@@ -136,7 +144,7 @@ struct PostfachBildschirm: View {
         .refreshable { await modell.aktualisieren() }
         .navigationTitle(editing ? selectionTitle(selection.count) : (modell.gewaehlterOrdner?.label ?? T.mailboxTitle))
         // Der grosse Titel läge unter der Filterleiste.
-        .navigationBarTitleDisplayMode(leisteOffen || editing ? .inline : .automatic)
+        .navigationBarTitleDisplayMode(leisteOffen || modell.trashBarVisible || editing ? .inline : .automatic)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Button(T.folders, systemImage: "sidebar.left") { ordnerOffen = true }
@@ -231,6 +239,12 @@ struct PostfachBildschirm: View {
             if let meldung {
                 umgebung.leiste.zeigen(meldung)
                 modell.meldung = nil
+            }
+        }
+        .onChange(of: modell.emptyTrash.message) { _, message in
+            if let message {
+                umgebung.leiste.zeigen(message)
+                modell.emptyTrash.message = nil
             }
         }
         .onChange(of: modell.refusal) { _, refusal in

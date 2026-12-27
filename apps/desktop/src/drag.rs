@@ -785,6 +785,17 @@ impl Mailbox {
         );
     }
 
+    /// The trash is being emptied: what was deleted into it a moment ago
+    /// cannot be brought back any more, so "Rückgängig" must not offer it.
+    pub(crate) fn forget_undo_from(&mut self, trash: &str) {
+        let latest = self.filing.latest.as_ref();
+        if let Some(WayBack::Moves(receipts)) = latest.and_then(|latest| latest.way_back.as_ref())
+            && receipts.iter().any(|receipt| receipt.to_folder_id == trash)
+        {
+            self.filing.latest = None;
+        }
+    }
+
     /// Below the list: "Verschoben nach … · Rückgängig".
     pub(crate) fn undo_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let latest = self.filing.latest.as_ref()?;

@@ -108,6 +108,7 @@ fun PostfachScreen(
             Column(Modifier.padding(innen)) {
                 hinweis()
                 Filterleiste(zustand, aktionen)
+                TrashBar(zustand, aktionen)
                 PullToRefreshBox(
                     isRefreshing = zustand.gleichtAb,
                     onRefresh = aktionen::aktualisieren,

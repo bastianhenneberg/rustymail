@@ -1107,6 +1107,19 @@ pub fn proto_tls_not_set_up_in(language: Language, error: impl std::fmt::Display
     }
 }
 
+/// Der Server hat Mails im Papierkorb behalten, ohne einen Grund zu nennen.
+pub fn proto_trash_kept_by_server() -> &'static str {
+    proto_trash_kept_by_server_in(crate::language())
+}
+
+/// [`proto_trash_kept_by_server`] in a given language.
+pub fn proto_trash_kept_by_server_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Der Server hat Mails im Papierkorb behalten, ohne einen Grund zu nennen.",
+        Language::English => "The server kept mails in the trash without giving a reason.",
+    }
+}
+
 /// Server antwortet unerwartet: {reason}
 pub fn proto_unexpected(reason: impl std::fmt::Display) -> String {
     proto_unexpected_in(crate::language(), reason)
@@ -1210,6 +1223,19 @@ pub fn proto_what_create_sent_folder_in(language: Language) -> &'static str {
     match language {
         Language::German => "Gesendet-Ordner anlegen",
         Language::English => "Creating the Sent folder",
+    }
+}
+
+/// Papierkorb leeren
+pub fn proto_what_empty_trash() -> &'static str {
+    proto_what_empty_trash_in(crate::language())
+}
+
+/// [`proto_what_empty_trash`] in a given language.
+pub fn proto_what_empty_trash_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Papierkorb leeren",
+        Language::English => "Emptying the trash",
     }
 }
 

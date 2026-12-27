@@ -52,6 +52,12 @@ final class Leiste {
         bestand += 1
     }
 
+    /// The trash is being emptied: what was deleted into it a moment ago
+    /// cannot be brought back any more.
+    func forgetUndo(from trash: String) {
+        if eintrag?.verschiebung?.toFolderId == trash { schliessen() }
+    }
+
     func schliessen() {
         ausblenden?.cancel()
         eintrag = nil

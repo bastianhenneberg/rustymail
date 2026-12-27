@@ -30,6 +30,7 @@ mod correspondents;
 pub mod document;
 pub mod draft;
 pub mod drag;
+pub mod empty_trash;
 pub mod error;
 pub mod event;
 pub mod info;
@@ -79,6 +80,7 @@ pub use compose_document::{
 pub use core::{Core, CoreConfig};
 pub use draft::{Draft, DraftContent};
 pub use drag::{MoveReceipt, PreviousSnooze, folder_for_role, folder_info_for_role};
+pub use empty_trash::{EmptiedTrash, TrashContents};
 pub use error::core_error_text;
 pub use error::{CoreError, Result};
 pub use event::{Event, EventListener, NewMessage, RefusedMoves};

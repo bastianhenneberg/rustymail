@@ -16,11 +16,21 @@ interface ListenAktionen {
     fun aeltereHolen()
 }
 
+/** „Papierkorb leeren“: count and ask, then delete or leave it. */
+interface TrashActions {
+    fun askEmptyTrash()
+
+    fun confirmEmptyTrash()
+
+    fun cancelEmptyTrash()
+}
+
 /** Was das Postfach tun kann; was mit gewählten Gesprächen geschieht, steht in [UmzugAktionen]. */
 interface PostfachAktionen :
     UmzugAktionen,
     ListenAktionen,
-    FlagActions {
+    FlagActions,
+    TrashActions {
     fun kontoWaehlen(kontoId: String)
 
     fun ordnerWaehlen(ordnerId: String)

@@ -57,6 +57,12 @@ pub enum Event {
         folder_id: String,
         messages: Vec<NewMessage>,
     },
+    /// `Core::empty_trash` has got so far: `done` of `total` mails.
+    TrashProgress {
+        folder_id: String,
+        done: u32,
+        total: u32,
+    },
     /// Something went wrong, but not in response to a command — a sync in
     /// the background, for example. Belongs in a quiet bar, not in a
     /// dialog.
