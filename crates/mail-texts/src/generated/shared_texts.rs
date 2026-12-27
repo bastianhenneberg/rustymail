@@ -670,6 +670,19 @@ pub fn delete_in(language: Language) -> &'static str {
     }
 }
 
+/// Endgültig löschen
+pub fn delete_permanently() -> &'static str {
+    delete_permanently_in(crate::language())
+}
+
+/// [`delete_permanently`] in a given language.
+pub fn delete_permanently_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Endgültig löschen",
+        Language::English => "Delete permanently",
+    }
+}
+
 /// Verwerfen
 pub fn discard() -> &'static str {
     discard_in(crate::language())
@@ -680,6 +693,47 @@ pub fn discard_in(language: Language) -> &'static str {
     match language {
         Language::German => "Verwerfen",
         Language::English => "Discard",
+    }
+}
+
+/// Papierkorb leeren
+pub fn empty_trash() -> &'static str {
+    empty_trash_in(crate::language())
+}
+
+/// [`empty_trash`] in a given language.
+pub fn empty_trash_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Papierkorb leeren",
+        Language::English => "Empty trash",
+    }
+}
+
+/// 1 Mail endgültig löschen? / {count} Mails endgültig löschen?
+pub fn empty_trash_question(count: u64) -> String {
+    empty_trash_question_in(crate::language(), count)
+}
+
+/// [`empty_trash_question`] in a given language.
+pub fn empty_trash_question_in(language: Language, count: u64) -> String {
+    match (language, count == 1) {
+        (Language::German, true) => "1 Mail endgültig löschen?".to_owned(),
+        (Language::German, false) => format!("{count} Mails endgültig löschen?", count = count),
+        (Language::English, true) => "Delete 1 email permanently?".to_owned(),
+        (Language::English, false) => format!("Delete {count} emails permanently?", count = count),
+    }
+}
+
+/// Das lässt sich nicht rückgängig machen.
+pub fn empty_trash_warning() -> &'static str {
+    empty_trash_warning_in(crate::language())
+}
+
+/// [`empty_trash_warning`] in a given language.
+pub fn empty_trash_warning_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Das lässt sich nicht rückgängig machen.",
+        Language::English => "This cannot be undone.",
     }
 }
 
@@ -2926,6 +2980,97 @@ pub fn too_many_requests_retry_in_in(language: Language, seconds: u64) -> String
         (Language::German, false) => format!("Zu viele Anfragen an das Modell. Bitte in etwa {seconds} Sekunden noch einmal.", seconds = seconds),
         (Language::English, true) => format!("Too many requests to the model. Please try again in about {seconds} second.", seconds = seconds),
         (Language::English, false) => format!("Too many requests to the model. Please try again in about {seconds} seconds.", seconds = seconds),
+    }
+}
+
+/// Der Papierkorb ist schon leer.
+pub fn trash_already_empty() -> &'static str {
+    trash_already_empty_in(crate::language())
+}
+
+/// [`trash_already_empty`] in a given language.
+pub fn trash_already_empty_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Der Papierkorb ist schon leer.",
+        Language::English => "The trash is already empty.",
+    }
+}
+
+/// Zähle die Mails im Papierkorb …
+pub fn trash_counting() -> &'static str {
+    trash_counting_in(crate::language())
+}
+
+/// [`trash_counting`] in a given language.
+pub fn trash_counting_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Zähle die Mails im Papierkorb …",
+        Language::English => "Counting the emails in the trash…",
+    }
+}
+
+/// Papierkorb geleert.
+pub fn trash_emptied() -> &'static str {
+    trash_emptied_in(crate::language())
+}
+
+/// [`trash_emptied`] in a given language.
+pub fn trash_emptied_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Papierkorb geleert.",
+        Language::English => "Trash emptied.",
+    }
+}
+
+/// Papierkorb wird geleert …
+pub fn trash_emptying() -> &'static str {
+    trash_emptying_in(crate::language())
+}
+
+/// [`trash_emptying`] in a given language.
+pub fn trash_emptying_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Papierkorb wird geleert …",
+        Language::English => "Emptying the trash…",
+    }
+}
+
+/// Papierkorb wird geleert … {done}/{total}
+pub fn trash_emptying_progress(done: u64, total: u64) -> String {
+    trash_emptying_progress_in(crate::language(), done, total)
+}
+
+/// [`trash_emptying_progress`] in a given language.
+pub fn trash_emptying_progress_in(language: Language, done: u64, total: u64) -> String {
+    match language {
+        Language::German => format!("Papierkorb wird geleert … {done}/{total}", done = done, total = total),
+        Language::English => format!("Emptying the trash… {done}/{total}", done = done, total = total),
+    }
+}
+
+/// Papierkorb nicht geleert, es wurde nichts gelöscht. {reason}
+pub fn trash_not_emptied(reason: impl std::fmt::Display) -> String {
+    trash_not_emptied_in(crate::language(), reason)
+}
+
+/// [`trash_not_emptied`] in a given language.
+pub fn trash_not_emptied_in(language: Language, reason: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("Papierkorb nicht geleert, es wurde nichts gelöscht. {reason}", reason = reason),
+        Language::English => format!("Trash not emptied, nothing was deleted. {reason}", reason = reason),
+    }
+}
+
+/// Papierkorb nicht ganz geleert, noch da: {left} (von {total}). {reason}
+pub fn trash_not_fully_emptied(left: u64, total: u64, reason: impl std::fmt::Display) -> String {
+    trash_not_fully_emptied_in(crate::language(), left, total, reason)
+}
+
+/// [`trash_not_fully_emptied`] in a given language.
+pub fn trash_not_fully_emptied_in(language: Language, left: u64, total: u64, reason: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("Papierkorb nicht ganz geleert, noch da: {left} (von {total}). {reason}", left = left, total = total, reason = reason),
+        Language::English => format!("Trash not fully emptied, still there: {left} (of {total}). {reason}", left = left, total = total, reason = reason),
     }
 }
 

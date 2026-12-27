@@ -60,6 +60,9 @@ data class PostfachZustand(
     val listenstand: Int = 0,
     /** Where „Als Spam" moves to, found by the core (also by name); `null`: the account has none. */
     val spamFolder: FolderInfo? = null,
+    /** The trash, found the same way; there the list offers „Papierkorb leeren“. */
+    val trashFolder: FolderInfo? = null,
+    val trashStep: TrashStep = TrashStep.Idle,
     /** Accounts syncing at the press of their button in the drawer. */
     val syncingAccounts: Set<String> = emptySet(),
     /** Why the last press failed, per account; gone with the next sync that works. */
@@ -96,8 +99,8 @@ class PostfachViewModel(
     ereignisse: Flow<Event>,
     private val zeigen: (kontoId: String, ordnerId: String?) -> Unit,
     quittungen: Flow<Quittung> = emptyFlow(),
-    /** The core's `folderForRole(…, SPAM)`; tests run without the core. */
-    private val spamFolder: (List<FolderInfo>) -> FolderInfo? = { null },
+    /** The core's `folderForRole`; tests run without the core. */
+    private val folderForRole: (List<FolderInfo>, FolderRole) -> FolderInfo? = { _, _ -> null },
     /** What the bars say (receipts, discarded drafts), folder names and the core's error sentences. */
     private val texts: Texts,
 ) : ViewModel() {
@@ -115,6 +118,12 @@ class PostfachViewModel(
     /** Moves and deletes the server refuses. */
     val refusals =
         Refusals(zustandFluss, quelle, viewModelScope, texts) {
+            lokalLesen()
+            zaehlen()
+        }
+
+    val emptyTrash =
+        EmptyTrash(zustandFluss, quelle, viewModelScope, texts) {
             lokalLesen()
             zaehlen()
         }
@@ -145,7 +154,7 @@ class PostfachViewModel(
                 if (stand.ordner.isEmpty()) {
                     kontoWaehlen(accountId)
                 } else {
-                    zustandFluss.rereadFolders(quelle.kern(), accountId, texts, spamFolder)
+                    zustandFluss.rereadFolders(quelle.kern(), accountId, texts, folderForRole)
                 }
             }
         }
@@ -154,6 +163,7 @@ class PostfachViewModel(
         viewModelScope.launch {
             ereignisse.collect {
                 refusals.take(it)
+                emptyTrash.take(it)
                 verarbeiten(it)
             }
         }
@@ -177,12 +187,13 @@ class PostfachViewModel(
                 zeilen = emptyList(),
                 laedt = true,
                 auswahl = emptySet(),
+                trashStep = it.trashStep.folderLeft(),
             )
         }
         viewModelScope.launch {
             versuchen {
                 val ordner = quelle.kern().benannteOrdner(kontoId, texts::folderName)
-                zustandFluss.update { it.copy(ordner = ordner, spamFolder = spamFolder(ordner)) }
+                zustandFluss.update { it.withFolders(ordner, folderForRole) }
                 (ordner.firstOrNull { it.role == FolderRole.INBOX } ?: ordner.firstOrNull())
                     ?.let { ordnerWaehlen(it.id) }
                     ?: zustandFluss.update { it.copy(laedt = false) }
@@ -199,6 +210,7 @@ class PostfachViewModel(
                 weitereMarke = null,
                 laedt = true,
                 auswahl = emptySet(),
+                trashStep = it.trashStep.folderLeft(),
                 filter = ListFilter.ALL,
                 sortierung = SortOrder.NEWEST_FIRST,
                 aeltereBeimServer = false,
@@ -260,7 +272,7 @@ class PostfachViewModel(
             lokalLesen()
             // Die Ordner neu, nicht nur ihre Zahlen: „Schlummern" entsteht beim ersten
             // Schlummern, andere legt ein anderes Gerät an.
-            stand.kontoId?.let { zustandFluss.rereadFolders(kern, it, texts, spamFolder) }
+            stand.kontoId?.let { zustandFluss.rereadFolders(kern, it, texts, folderForRole) }
             zaehlen()
             // Die Körper der neuesten vorladen, damit das Öffnen nicht auf den
             // Server wartet. Ein Fehler hier ist keiner fürs Lesen.
@@ -363,8 +375,10 @@ class PostfachViewModel(
                 zustandFluss.update { it.copy(meldung = ereignis.text) }
             }
 
-            is Event.SyncRunning, is Event.NewMail, is Event.MoveRefused -> {
-                // MoveRefused: [refusals]. Zu sehen ist erst das Ergebnis: AbgleichFertig liest neu.
+            is Event.SyncRunning, is Event.NewMail, is Event.MoveRefused, is Event.TrashProgress,
+            -> {
+                // MoveRefused: [refusals], TrashProgress: [emptyTrash].
+                // Zu sehen ist erst das Ergebnis: AbgleichFertig liest neu.
                 // Neue Post ist für die Benachrichtigung (Postmelder).
             }
         }
@@ -388,14 +402,23 @@ private suspend fun MutableStateFlow<PostfachZustand>.rereadFolders(
     core: CoreInterface,
     accountId: String,
     texts: Texts,
-    spamFolder: (List<FolderInfo>) -> FolderInfo?,
+    folderForRole: (List<FolderInfo>, FolderRole) -> FolderInfo?,
 ) {
     val folders = core.benannteOrdner(accountId, texts::folderName)
     update {
         // Another account chosen meanwhile: these folders are not its own.
-        if (it.kontoId == accountId) it.copy(ordner = folders, spamFolder = spamFolder(folders)) else it
+        if (it.kontoId == accountId) it.withFolders(folders, folderForRole) else it
     }
 }
+
+private fun PostfachZustand.withFolders(
+    folders: List<FolderInfo>,
+    folderForRole: (List<FolderInfo>, FolderRole) -> FolderInfo?,
+) = copy(
+    ordner = folders,
+    spamFolder = folderForRole(folders, FolderRole.SPAM),
+    trashFolder = folderForRole(folders, FolderRole.TRASH),
+)
 
 /** Die Ordner eines Kontos, sortiert und so benannt, wie die Liste sie zeigt. */
 private suspend fun CoreInterface.benannteOrdner(

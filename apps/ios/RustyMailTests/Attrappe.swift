@@ -423,6 +423,19 @@ actor Attrappe: KernDienst {
         try ruf("retryMove:\(refused.localIds.joined(separator: ","))")
     }
 
+    var trash = TrashContents(folderId: "k/Trash", count: 0, serverIds: [], uidvalidity: nil)
+    var emptied = EmptiedTrash(total: 0, left: 0, reason: nil)
+
+    func trashContents(folderId: String) async throws -> TrashContents {
+        try ruf("trashContents:\(folderId)")
+        return trash
+    }
+
+    func emptyTrash(contents: TrashContents) async throws -> EmptiedTrash {
+        try ruf("emptyTrash:\(contents.serverIds.joined(separator: ","))")
+        return emptied
+    }
+
     func schreibvorlage(kontoId: String, art: ComposeKind, bezugNachrichtId: String?) async throws -> ComposeTemplate {
         try ruf("schreibvorlage")
         guard let vorlage else { throw CoreError.NotFound(what: "Vorlage") }

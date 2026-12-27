@@ -74,6 +74,8 @@ protocol KernDienst: Sendable {
     func schlummern(ordnerId: String, threadIds: [String], bis: Int64) async throws -> MoveReceipt
     func verschiebenRueckgaengig(verschiebung: MoveReceipt) async throws
     func retryMove(refused: RefusedMoves) async throws
+    func trashContents(folderId: String) async throws -> TrashContents
+    func emptyTrash(contents: TrashContents) async throws -> EmptiedTrash
 
     func schreibvorlage(kontoId: String, art: ComposeKind, bezugNachrichtId: String?) async throws -> ComposeTemplate
     func entwuerfe(ordnerId: String) async throws -> [ThreadSummary]

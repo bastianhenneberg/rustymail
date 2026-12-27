@@ -1017,6 +1017,19 @@ pub fn not_an_address_in(language: Language, piece: impl std::fmt::Display) -> S
     }
 }
 
+/// Nur der Papierkorb lässt sich leeren.
+pub fn only_the_trash_can_be_emptied() -> &'static str {
+    only_the_trash_can_be_emptied_in(crate::language())
+}
+
+/// [`only_the_trash_can_be_emptied`] in a given language.
+pub fn only_the_trash_can_be_emptied_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Nur der Papierkorb lässt sich leeren.",
+        Language::English => "Only the trash can be emptied.",
+    }
+}
+
 /// Wegräumen geht nur ins Archiv oder in den Papierkorb.
 pub fn put_away_archive_or_trash() -> &'static str {
     put_away_archive_or_trash_in(crate::language())
@@ -1618,6 +1631,19 @@ pub fn to_prefix_in(language: Language) -> &'static str {
     match language {
         Language::German => "An: ",
         Language::English => "To: ",
+    }
+}
+
+/// Eine gerade zurückgeholte Mail ist noch auf dem Weg aus dem Papierkorb. Bitte gleich noch einmal versuchen.
+pub fn trash_undo_is_waiting() -> &'static str {
+    trash_undo_is_waiting_in(crate::language())
+}
+
+/// [`trash_undo_is_waiting`] in a given language.
+pub fn trash_undo_is_waiting_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Eine gerade zurückgeholte Mail ist noch auf dem Weg aus dem Papierkorb. Bitte gleich noch einmal versuchen.",
+        Language::English => "A mail you have just brought back is still on its way out of the trash. Please try again in a moment.",
     }
 }
 

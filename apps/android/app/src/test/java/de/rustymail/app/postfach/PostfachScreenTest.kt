@@ -44,6 +44,7 @@ import de.rustymail.core.MoveReceipt
 import de.rustymail.core.RefusedMoves
 import de.rustymail.core.SortOrder
 import de.rustymail.core.ThreadSummary
+import de.rustymail.core.TrashContents
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -65,6 +66,7 @@ class PostfachScreenTest {
     private val marked = mutableListOf<String>()
     private val syncPressed = mutableListOf<String>()
     private val retried = mutableListOf<RefusedMoves>()
+    private val trash = mutableListOf<String>()
 
     private val aktionen =
         object : PostfachAktionen {
@@ -164,6 +166,18 @@ class PostfachScreenTest {
             }
 
             override fun refusedShown() = Unit
+
+            override fun askEmptyTrash() {
+                trash += "ask"
+            }
+
+            override fun confirmEmptyTrash() {
+                trash += "confirm"
+            }
+
+            override fun cancelEmptyTrash() {
+                trash += "cancel"
+            }
         }
 
     private val gefiltert = mutableListOf<ListFilter>()
@@ -269,6 +283,39 @@ class PostfachScreenTest {
         compose.onNodeWithText("Erneut versuchen").performClick()
         compose.waitForIdle()
         assertEquals(listOf(refused), retried)
+    }
+
+    private val inTrash =
+        ordner("Trash", FolderRole.OTHER).let {
+            zustand.copy(ordner = zustand.ordner + it, trashFolder = it, ordnerId = it.id)
+        }
+
+    @Test
+    fun only_a_trash_with_mails_offers_to_empty_it() {
+        var state by mutableStateOf(inTrash)
+        compose.setContent { PostfachScreen(state, aktionen) }
+        compose.onNodeWithText("Papierkorb leeren").performClick()
+        assertEquals(listOf("ask"), trash)
+
+        state = inTrash.copy(zeilen = emptyList())
+        compose.onNodeWithText("Papierkorb leeren").assertDoesNotExist()
+        // A filter that matches nothing does not mean there is nothing.
+        state = inTrash.copy(zeilen = emptyList(), filter = ListFilter.UNREAD)
+        compose.onNodeWithText("Papierkorb leeren").assertIsDisplayed()
+        state = inTrash.copy(ordnerId = "k1/INBOX")
+        compose.onNodeWithText("Papierkorb leeren").assertDoesNotExist()
+    }
+
+    @Test
+    fun the_question_names_the_count_and_deletes_only_on_yes() {
+        val asking = TrashStep.Asking(TrashContents("k1/Trash", 3u, emptyList(), null))
+        compose.setContent { PostfachScreen(inTrash.copy(trashStep = asking), aktionen) }
+        compose.onNodeWithText("3 Mails endgültig löschen?").assertIsDisplayed()
+        compose.onNodeWithText("Das lässt sich nicht rückgängig machen.").assertIsDisplayed()
+        compose.onNodeWithText("Abbrechen").performClick()
+        assertEquals(listOf("cancel"), trash)
+        compose.onNodeWithText("Endgültig löschen").performClick()
+        assertEquals(listOf("cancel", "confirm"), trash)
     }
 
     /** With an unread one chosen the envelope sets seen; flag and spam sit behind ⋮. */

@@ -42,6 +42,9 @@
 #                                  (#11980). The mail comes from
 #                                  docs/list_position_testpost.py ios-scrollen@localhost,
 #                                  GreenMail is on 14993 (IMAPS) and 14465 (SMTPS).
+#   ./build.sh --testserver emptytrash  "Papierkorb leeren" (#12027). The mail
+#                                  comes from docs/empty_trash_testpost.py,
+#                                  GreenMail is on 18993 (IMAPS) and 18465 (SMTPS).
 #   ./build.sh ipa                 Geräte-App (arm64, Release) ohne Signatur als
 #                                  build/RustyMail.ipa. Wer sie installiert,
 #                                  signiert mit der eigenen Apple-ID und
@@ -220,7 +223,7 @@ for schritt in "$@"; do
             { zusammenfassung "$ergebnisse/einheit.xcresult"; exit 1; }
         zusammenfassung "$ergebnisse/einheit.xcresult"
         ;;
-    rundgang | freigabe | editor | gesendet | nachzug | sortierung | nachholen | parity | sprache | assistent | accountsync | listposition)
+    rundgang | freigabe | editor | gesendet | nachzug | sortierung | nachholen | parity | sprache | assistent | accountsync | listposition | emptytrash)
         if [ "$schritt" != freigabe ] && [ "$testserver" != true ]; then
             echo "$schritt nur mit --testserver" >&2
             exit 2
@@ -241,6 +244,7 @@ for schritt in "$@"; do
         assistent) test_name=AssistantTour ;;
         accountsync) test_name=AccountSyncTour ;;
         listposition) test_name=ListPositionTour ;;
+        emptytrash) test_name=EmptyTrashTour ;;
         *) test_name=${RUSTYMAIL_UITEST:-EditorRundgang} ;;
         esac
         buendel="$ergebnisse/$schritt.xcresult"

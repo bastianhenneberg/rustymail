@@ -258,6 +258,15 @@ pub struct IdList {
     pub cursor: Option<String>,
 }
 
+/// What came of [`AccountBackend::delete_from_trash`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrashDeletion {
+    /// No longer in the trash.
+    pub gone: Vec<String>,
+    /// Why the server kept the others.
+    pub refused: Option<String>,
+}
+
 /// What came out of fetching one specific mail.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RawLookup {
@@ -664,6 +673,26 @@ pub trait AccountBackend: Send + Sync {
     /// epoch and the id would hit a foreign message. If the message no
     /// longer exists, that counts as success.
     async fn delete_permanently(&self, path: &str, location: &Location) -> Result<bool>;
+
+    /// Deletes these messages of the trash permanently, and nothing else in
+    /// it. `path` MUST be the trash: nothing here checks that.
+    ///
+    /// Whatever has left the folder in the meantime stays untouched and
+    /// counts as gone. With JMAP a message can lie in further folders; there
+    /// it only leaves the trash.
+    ///
+    /// `None`: the folder has a different epoch than `uidvalidity`, and
+    /// nothing was deleted. After an error some of them may be gone.
+    async fn delete_from_trash(
+        &self,
+        _path: &str,
+        _uidvalidity: Option<u32>,
+        _ids: &[String],
+    ) -> Result<Option<TrashDeletion>> {
+        Err(ProtocolError::NotImplemented(
+            mail_texts::proto_what_empty_trash(),
+        ))
+    }
 
     /// Creates the drafts folder and returns its id. Only call this if the
     /// server has none.

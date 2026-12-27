@@ -106,6 +106,7 @@ Persisted names stay byte for byte, otherwise existing devices lose their data:
 | beantwortet | answered | the flag, and `ThreadSummary.answered`: the last message from somebody else has a reply (`answered.rs`). English UI text: “Replied”. |
 | Schlüsselwort | keyword | IMAP keyword |
 | Flaggenstand | FlagState | |
+| Papierkorb leeren | empty the trash (`empty_trash`) | Deletes for good what `TrashContents` lists (#12027); a single mail is only ever moved to the trash. |
 | Anhang, Anhänge | Attachment, attachments | |
 | Anhangbefund | attachment_check | the stored finding "has attachments yes/no" |
 | OhneBefund | Unchecked | |

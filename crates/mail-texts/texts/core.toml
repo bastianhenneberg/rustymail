@@ -577,6 +577,14 @@ de.other = "{count:n} Nachrichten konnten nicht nach „{target}“ verschoben w
 en.one = "1 message could not be moved to “{target}” and stays in “{folder}”. {reason}"
 en.other = "{count:n} messages could not be moved to “{target}” and stay in “{folder}”. {reason}"
 
+[only_the_trash_can_be_emptied]
+de = "Nur der Papierkorb lässt sich leeren."
+en = "Only the trash can be emptied."
+
+[trash_undo_is_waiting]
+de = "Eine gerade zurückgeholte Mail ist noch auf dem Weg aus dem Papierkorb. Bitte gleich noch einmal versuchen."
+en = "A mail you have just brought back is still on its way out of the trash. Please try again in a moment."
+
 [delete_never_arrived]
 de.one = "1 Mail, die du gelöscht hattest, ist wieder in „{folder}“, weil das Löschen den Server nicht erreicht hat. Bitte erneut löschen."
 de.other = "{count:n} Mails, die du gelöscht hattest, sind wieder in „{folder}“, weil das Löschen den Server nicht erreicht hat. Bitte erneut löschen."

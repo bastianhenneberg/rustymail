@@ -190,7 +190,9 @@ class PostfachViewModelTest {
                     quelle(kern),
                     ereignisse,
                     zeigen = { _, _ -> },
-                    spamFolder = { alle -> alle.firstOrNull { it.path == "Archive" } },
+                    folderForRole = { all, role ->
+                        all.firstOrNull { role == FolderRole.SPAM && it.path == "Archive" }
+                    },
                     texts = XmlTexts.GERMAN,
                 )
             testScheduler.advanceUntilIdle()

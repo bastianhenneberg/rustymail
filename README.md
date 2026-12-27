@@ -389,6 +389,27 @@ nach. Hat der Server keinen Entwürfe-Ordner, legt der Kern „Drafts" an.
 **Grenzen:** Adressen, die noch nicht fertig getippt sind, fehlen in der Kopie
 beim Server; auf dem Gerät stehen sie.
 
+## Papierkorb leeren (#12027)
+
+Im Papierkorb steht über der Liste „Papierkorb leeren“ (Desktop, Android, iOS);
+ist er leer, fehlt der Knopf. Zwei Aufrufe im Kern, dazwischen liegt die Rückfrage:
+
+1. `Core::trash_contents` fragt den **Server**, was im Papierkorb liegt, auch
+   Mails, die hier nie geladen wurden. Diese Zahl steht in der Rückfrage.
+2. `Core::empty_trash` löscht **genau diese** Mails endgültig, in Paketen zu 200.
+   Was danach ankommt, bleibt. Lokal geht eine Zeile erst, wenn der Server die
+   Löschung bestätigt hat.
+
+- Der Kern prüft selbst, dass der Ordner der Papierkorb ist.
+- Nur mit Verbindung: Ohne Netz kommt ein Fehler, nichts wandert in die Warteschlange.
+- Was hier schon aus dem Papierkorb geholt ist und beim Server noch wartet,
+  bleibt. Wartet ein „Rückgängig“, wird gar nicht gelöscht.
+- JMAP: Liegt eine Mail auch in einem anderen Ordner, verliert sie nur den Papierkorb.
+- Unterordner des Papierkorbs bleiben, wie sie sind.
+
+Test gegen echte Server: `crates/mail-core/tests/trash_against_servers.rs`, nur
+gegen einen eigenen Wegwerf-Container.
+
 ## Abholen für Dienste: `mail-fetcher` (#11681, #11720)
 
 Mail-Technik für einen Dienst ohne Fenster, als eigene Kiste, damit er sie

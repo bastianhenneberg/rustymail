@@ -482,6 +482,14 @@ en = "the new text has {chars:n} characters, at most {limit:n}"
 de = "die Antwort kündigt den Text nur an"
 en = "the answer only announces the text"
 
+[proto_what_empty_trash]
+de = "Papierkorb leeren"
+en = "Emptying the trash"
+
+[proto_trash_kept_by_server]
+de = "Der Server hat Mails im Papierkorb behalten, ohne einen Grund zu nennen."
+en = "The server kept mails in the trash without giving a reason."
+
 # ---------------------------------------------------------------- mail-store
 
 [store_migration_failed]
