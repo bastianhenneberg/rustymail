@@ -450,7 +450,7 @@ struct Tally {
 async fn measure(title: &str, cases: &[Case], folders: &[&str], source: &Ollama, rounds: usize) {
     let folder: Vec<String> = folders.iter().map(|name| (*name).to_owned()).collect();
     let action = Action::Folder {
-        archive: YearArchive::find(&["Archiv".into()], &folder, DATE_MS),
+        archive: YearArchive::find(&["Archiv".into()], &folder, mail_assistant::utc_year(DATE_MS)),
         folder,
     };
     let mut tally = Tally::default();

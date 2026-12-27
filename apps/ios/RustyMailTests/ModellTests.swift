@@ -60,6 +60,18 @@ struct PostfachModellTests {
         #expect(modell.syncFailures.isEmpty)
     }
 
+    /// #12026: archiving creates "Archiv / 2024"; the list has it without a sync.
+    @Test func aNewFolderAppearsByItself() async {
+        let modell = await eingerichtet()
+        await attrappe.aendern { $0.ordnerJeKonto["k"]?.append(ordner("k/Archiv/2024", .other, "2024")) }
+        await modell.verarbeiten(.foldersChanged(accountId: "other"))
+        #expect(modell.ordner.count == 2)
+        await modell.verarbeiten(.foldersChanged(accountId: "k"))
+        #expect(modell.ordner.map(\.label).contains("2024"))
+        #expect(modell.ordnerId == "k/INBOX")
+        #expect(modell.zeilen.map(\.threadId) == ["1", "2"])
+    }
+
     @Test func aFailedAccountSyncStaysAtTheAccountUntilOneWorks() async {
         let modell = await eingerichtet()
         await attrappe.aendern { $0.fehler["syncAccount:k"] = .Unreachable(reason: "offline") }

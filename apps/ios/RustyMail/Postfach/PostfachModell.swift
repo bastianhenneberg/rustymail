@@ -283,6 +283,12 @@ final class PostfachModell {
             }
         case let .failure(text):
             meldung = text
+        case let .foldersChanged(kontoId):
+            guard kontoId == self.kontoId else { return }
+            await versuchen {
+                let neu = try await benannteOrdner(kontoId)
+                if self.kontoId == kontoId { ordner = neu }
+            }
         case let .moveRefused(text, refused):
             refusal = Refusal(text: text, refused: refused)
         case .syncRunning, .newMail:

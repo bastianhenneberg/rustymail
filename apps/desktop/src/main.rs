@@ -2078,6 +2078,8 @@ impl Mailbox {
                 cx.notify();
             } else if let Event::MoveRefused { text, refused } = event {
                 self.move_refused(text, refused, cx);
+            } else if let Event::FoldersChanged { account_id } = event {
+                self.reread_folders(account_id, window, cx);
             } else if let Event::SyncFinished {
                 account_id,
                 folder_id,

@@ -86,6 +86,8 @@ pub struct Core {
     /// What the mailbox assistant is currently doing or has ready per
     /// thread, in memory only.
     pub(crate) assistant_ledger: crate::assistant::AssistantLedger,
+    /// Account and id of the year folders filed into (`year_folder.rs`).
+    pub(crate) filed_into: Mutex<std::collections::HashSet<(String, String)>>,
 }
 
 #[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
@@ -118,6 +120,7 @@ impl Core {
             logins: Logins::default(),
             self_ref: self_ref.clone(),
             sync_locks: Mutex::new(HashMap::new()),
+            filed_into: Mutex::default(),
             snooze_check: Mutex::new(HashMap::new()),
             gap_check: Mutex::new(HashMap::new()),
             new_mail_ledger: Default::default(),
@@ -435,26 +438,18 @@ impl Core {
             self.new_mail_ledger
                 .save_sent(&account_id, &format!("{account_id}/{sent}"));
         }
+        self.learn_folders(&account_id, &folders)?;
         let unread = {
-            let mut store = self.store()?;
-            let listed: Vec<_> = folders
-                .iter()
-                .map(|folder| {
-                    let id = format!("{account_id}/{}", folder.path);
-                    (id, folder.path.clone(), folder.delimiter)
-                })
-                .collect();
-            store
-                .save_listed_folders(&account_id, &listed)
-                .map_err(store_error)?;
+            let store = self.store()?;
             // JMAP delivers its numbers along. IMAP does not and leaves them
             // all at 0; there the syncs ask (`unread.rs`). While a change
             // waits in the queue, the server's number is the old one.
             let counted = folders.iter().any(|folder| folder.unread > 0);
             if counted && store.jobs(&account_id, 1).map_err(store_error)?.is_empty() {
-                for (folder, (id, ..)) in folders.iter().zip(&listed) {
+                for folder in &folders {
+                    let id = format!("{account_id}/{}", folder.path);
                     store
-                        .save_server_unread(id, folder.unread)
+                        .save_server_unread(&id, folder.unread)
                         .map_err(store_error)?;
                 }
             }
@@ -1079,9 +1074,12 @@ impl Core {
         self.work_off_queue(&account_id).await
     }
 
-    /// Puts a thread into the archive.
+    /// Puts a thread into the archive, every message into the folder of its
+    /// year (`year_folder.rs`).
     pub async fn archive(&self, folder_id: String, thread_id: String) -> Result<()> {
-        self.move_messages(&folder_id, &thread_id, "archive").await
+        self.put_threads_away(folder_id, vec![thread_id], FolderRole::Archive)
+            .await
+            .map(drop)
     }
 
     /// Throws a thread into the trash.
@@ -1090,7 +1088,9 @@ impl Core {
     /// accidental slip could no longer be undone. The user empties the trash
     /// themselves.
     pub async fn delete(&self, folder_id: String, thread_id: String) -> Result<()> {
-        self.move_messages(&folder_id, &thread_id, "trash").await
+        self.put_threads_away(folder_id, vec![thread_id], FolderRole::Trash)
+            .await
+            .map(drop)
     }
 
     /// Searches the own contents of an account — subject, sender,
@@ -1840,74 +1840,11 @@ impl Core {
         Ok(())
     }
 
-    /// Moves a thread into the folder with this role.
-    ///
-    /// Locally the rows disappear at once — by **deleting**, not by
-    /// re-attaching: in the target folder the message gets a new id at the
-    /// server, and one made up here would be a message that does not exist
-    /// at the next sync. The sync of the target folder fetches it properly
-    /// again.
-    async fn move_messages(&self, folder_id: &str, thread_id: &str, role: &str) -> Result<()> {
-        let (account_id, _path) = parse(folder_id)?;
-
-        // The target is at the server, not in the database — and it must be
-        // settled BEFORE the local delete. Otherwise the rows are gone and
-        // the job has no target.
-        let backend = self.backend(&account_id)?;
-        let folders = backend.folders().await?;
-        let target = folder_with_role(&folders, role).ok_or_else(|| CoreError::NotFound {
-            what: mail_texts::what_folder_with_role(role),
-        })?;
-        let target_id = format!("{account_id}/{target}");
-
-        let affected = {
-            let store = self.store()?;
-            let messages = store
-                .messages_in_thread(folder_id, thread_id)
-                .map_err(|error| CoreError::Store {
-                    reason: error.to_string(),
-                })?;
-
-            for message in &messages {
-                let action = mail_sync::PendingOperation::Move {
-                    local_id: message.id.clone(),
-                    to_folder_id: target_id.clone(),
-                };
-                let payload = serde_json::to_string(&action).map_err(|error| CoreError::Store {
-                    reason: mail_texts::reason_job_not_writable(error),
-                })?;
-                store
-                    .create_job(&account_id, "verschieben", &payload)
-                    .map_err(|error| CoreError::Store {
-                        reason: error.to_string(),
-                    })?;
-                store
-                    .forget_message(&message.id)
-                    .map_err(|error| CoreError::Store {
-                        reason: error.to_string(),
-                    })?;
-            }
-
-            messages.len()
-        };
-
-        if affected == 0 {
-            return Err(CoreError::NotFound {
-                what: mail_texts::what_thread(thread_id),
-            });
-        }
-
-        if let Err(error) = self.process_queue(account_id).await {
-            tracing::debug!(%error, "queue not empty yet");
-        }
-
-        Ok(())
-    }
-
     pub(crate) async fn run_job(
         &self,
         backend: &dyn AccountBackend,
         action: &mail_store::Job,
+        filed: &mut crate::year_folder::FiledPaths,
     ) -> Result<()> {
         let operation: mail_sync::PendingOperation = serde_json::from_str(&action.payload_json)
             .map_err(|error| CoreError::Store {
@@ -1951,15 +1888,27 @@ impl Core {
             mail_sync::PendingOperation::Move {
                 local_id,
                 to_folder_id,
+                year,
             } => {
                 let (folder_id, id) = split_id(&local_id)?;
                 let (_account, from) = parse(&folder_id)?;
-                let (_account, to) = parse(&to_folder_id)?;
+                let to = match year {
+                    Some(year) => {
+                        self.path_for_year(backend, &to_folder_id, year, filed)
+                            .await?
+                    }
+                    None => parse(&to_folder_id)?.1,
+                };
+                if from == to {
+                    // Filed out of the archive, and the server allows no
+                    // folder in it. The next sync shows the message again.
+                    return self
+                        .store()?
+                        .forget_sync_state(&folder_id)
+                        .map_err(store_error);
+                }
                 // The id is from the folder as it is known here.
-                let uidvalidity = self
-                    .store()?
-                    .uidvalidity(&folder_id)
-                    .map_err(store_error)?;
+                let uidvalidity = self.store()?.uidvalidity(&folder_id).map_err(store_error)?;
                 let location = mail_proto::Location { id, uidvalidity };
                 if !backend.move_located(&from, &location, &to).await? {
                     return Err(crate::job_queue::other_epoch());
@@ -1973,17 +1922,28 @@ impl Core {
                 unread,
                 remove_keyword: keyword_removed,
                 set_keyword: keyword_set,
+                year,
             } => {
-                crate::drag::move_back(
-                    backend,
-                    &message_id,
-                    &from_folder_id,
-                    &to_folder_id,
-                    unread,
-                    keyword_removed.as_deref(),
-                    keyword_set.as_deref(),
-                )
-                .await
+                let places = match year {
+                    Some(year) => self.filed_in(backend, &from_folder_id, year).await?,
+                    None => vec![from_folder_id],
+                };
+                for place in places {
+                    let found = crate::drag::move_back(
+                        backend,
+                        &message_id,
+                        &place,
+                        &to_folder_id,
+                        unread,
+                        keyword_removed.as_deref(),
+                        keyword_set.as_deref(),
+                    )
+                    .await?;
+                    if found {
+                        break;
+                    }
+                }
+                Ok(())
             }
             other => Err(CoreError::NotYetBuilt {
                 what: mail_texts::what_job_kind(format_args!("{other:?}")),

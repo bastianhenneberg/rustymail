@@ -93,6 +93,10 @@ pub enum PendingOperation {
         local_id: String,
         #[serde(rename = "nach_ordner_id")]
         to_folder_id: String,
+        /// The target is the archive, and the message goes into the folder
+        /// of this year below it. Missing in jobs stored by older versions.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        year: Option<i32>,
     },
     #[serde(rename = "Senden")] // i18n: keep — a stored name
     Send {
@@ -129,6 +133,9 @@ pub enum PendingOperation {
         /// the one before. Missing in jobs stored by older versions.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         set_keyword: Option<String>,
+        /// It was filed under this year below `from_folder_id`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        year: Option<i32>,
     },
 }
 

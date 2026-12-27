@@ -445,7 +445,7 @@ mod tests {
         let ask = |folder: &[&str], kind: &str, chosen: &str| {
             let folder: Vec<String> = folder.iter().map(|name| (*name).to_owned()).collect();
             let action = Action::Folder {
-                archive: crate::YearArchive::find(&["Ablage".into()], &folder, 1_798_207_380_000),
+                archive: crate::YearArchive::find(&["Ablage".into()], &folder, 2026),
                 folder,
             };
             let reply = format!(r#"{{"art":"x","kategorie":"{kind}","ordner":"{chosen}"}}"#);

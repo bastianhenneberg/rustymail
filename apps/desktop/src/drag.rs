@@ -1314,6 +1314,7 @@ mod tests {
             snoozed: false,
             failure: failure.map(str::to_owned),
             previous_snoozes: Vec::new(),
+            years: Vec::new(),
         };
         let parts = [
             part("Bank", &["a", "b"]),

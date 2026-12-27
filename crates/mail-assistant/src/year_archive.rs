@@ -22,9 +22,9 @@ pub struct YearArchive {
 
 impl YearArchive {
     /// The first of `archives` that has folders named after years among
-    /// `folder`. `date_ms`: of the mail, as in [`crate::Message`].
-    pub fn find(archives: &[String], folder: &[String], date_ms: i64) -> Option<Self> {
-        let year = crate::request::year(date_ms).to_string();
+    /// `folder`. `year`: of the mail, by the same clock that files it.
+    pub fn find(archives: &[String], folder: &[String], year: i64) -> Option<Self> {
+        let year = year.to_string();
         archives.iter().find_map(|top| {
             let mut years = folder
                 .iter()
@@ -57,24 +57,27 @@ impl YearArchive {
 /// The year, if `path` is a folder named after one right below `top`.
 fn year_in<'a>(top: &str, path: &'a str) -> Option<&'a str> {
     let name = path.strip_prefix(top)?.strip_prefix(" / ")?;
-    let is_year = name.len() == 4
+    is_year_name(name).then_some(name)
+}
+
+/// Whether a folder of this name in an archive holds the mail of one year.
+pub fn is_year_name(name: &str) -> bool {
+    name.len() == 4
         && (name.starts_with("19") || name.starts_with("20"))
-        && name.bytes().all(|byte| byte.is_ascii_digit());
-    is_year.then_some(name)
+        && name.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// 25.12.2026.
-    const DATE: i64 = 1_798_207_380_000;
+    const YEAR: i64 = 2026;
 
     fn find(archives: &[&str], folder: &[&str]) -> Option<(String, String)> {
         let owned = |names: &[&str]| -> Vec<String> {
             names.iter().map(|name| (*name).to_owned()).collect()
         };
-        YearArchive::find(&owned(archives), &owned(folder), DATE)
+        YearArchive::find(&owned(archives), &owned(folder), YEAR)
             .map(|archive| (archive.top, archive.folder))
     }
 
@@ -100,7 +103,7 @@ mod tests {
             (&["Ablage", "Ablage / 2026", "Ablage / Kunden"], false),
         ] {
             let folder: Vec<String> = folder.iter().map(|name| (*name).to_owned()).collect();
-            let archive = YearArchive::find(&["Ablage".into(), "Leer".into()], &folder, DATE);
+            let archive = YearArchive::find(&["Ablage".into(), "Leer".into()], &folder, YEAR);
             assert_eq!(archive.expect("one").only_archives, only, "{folder:?}");
         }
     }

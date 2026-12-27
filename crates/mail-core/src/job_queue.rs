@@ -22,6 +22,7 @@ use crate::core::{Core, folder_with_role, now_ms, parse, split_id};
 use crate::drag::{job_text, store_error};
 use crate::error::{CoreError, Result};
 use crate::event::{Event, RefusedMoves};
+use crate::year_folder::{FiledPaths, MessageYear};
 
 /// How long a server that is there may fail to get one job through ("try
 /// again later", or the connection dies on it) before that counts as a no.
@@ -35,6 +36,7 @@ struct RefusedMove {
     /// Where the message is and stays.
     folder_id: String,
     to_folder_id: String,
+    year: Option<i32>,
     reason: String,
     /// The id still means this message, so it can be tried once more.
     repeatable: bool,
@@ -66,6 +68,11 @@ impl Core {
                 let action = PendingOperation::Move {
                     local_id: local_id.clone(),
                     to_folder_id: refused.to_folder_id.clone(),
+                    year: refused
+                        .years
+                        .iter()
+                        .find(|filed| filed.id == local_id)
+                        .map(|filed| filed.year),
                 };
                 store
                     .create_job(&account_id, "verschieben", &job_text(&action)?)
@@ -103,8 +110,9 @@ impl Core {
         self.report_dead_moves(backend.as_ref(), dead).await?;
         let mut done = 0;
         let mut refused = Vec::new();
+        let mut filed = FiledPaths::new();
         for job in jobs {
-            let mut result = self.run_job(backend.as_ref(), &job).await;
+            let mut result = self.run_job(backend.as_ref(), &job, &mut filed).await;
             if let Err(CoreError::Unreachable { .. }) = result {
                 // Only the kept connection may have died. If the server
                 // answers otherwise, once more: every job is repeatable.
@@ -112,7 +120,7 @@ impl Core {
                     self.keep_waiting(&job, &error.into())?;
                     break;
                 }
-                result = self.run_job(backend.as_ref(), &job).await;
+                result = self.run_job(backend.as_ref(), &job, &mut filed).await;
                 if let Err(error @ CoreError::Unreachable { .. }) = &result
                     && now_ms() - job.created_at < PATIENCE_MS
                 {
@@ -221,6 +229,15 @@ impl Core {
                     from_folder_id: first.folder_id.clone(),
                     to_folder_id: first.to_folder_id.clone(),
                     uidvalidity,
+                    years: group
+                        .iter()
+                        .filter_map(|one| {
+                            Some(MessageYear {
+                                id: one.local_id.clone(),
+                                year: one.year?,
+                            })
+                        })
+                        .collect(),
                     local_ids: group.into_iter().map(|one| one.local_id).collect(),
                 },
             });
@@ -316,24 +333,26 @@ pub(crate) fn other_epoch() -> CoreError {
 }
 
 fn refused_move(job: &Job, error: &CoreError) -> Option<RefusedMove> {
-    let (local_id, to_folder_id) = as_move(job)?;
+    let (local_id, to_folder_id, year) = as_move(job)?;
     let (folder_id, _) = split_id(&local_id).ok()?;
     Some(RefusedMove {
         job_id: job.id,
         local_id,
         folder_id,
         to_folder_id,
+        year,
         reason: error.to_string(),
         repeatable: !matches!(error, CoreError::NotFound { .. }),
     })
 }
 
-fn as_move(job: &Job) -> Option<(String, String)> {
+fn as_move(job: &Job) -> Option<(String, String, Option<i32>)> {
     match serde_json::from_str(&job.payload_json) {
         Ok(PendingOperation::Move {
             local_id,
             to_folder_id,
-        }) => Some((local_id, to_folder_id)),
+            year,
+        }) => Some((local_id, to_folder_id, year)),
         _ => None,
     }
 }
@@ -359,7 +378,7 @@ impl OnTheWay {
         on_the_way.waiting = jobs
             .iter()
             .filter_map(as_move)
-            .filter_map(|(local_id, _)| on_the_way.server_id(&local_id))
+            .filter_map(|(local_id, ..)| on_the_way.server_id(&local_id))
             .collect();
         Ok(on_the_way)
     }

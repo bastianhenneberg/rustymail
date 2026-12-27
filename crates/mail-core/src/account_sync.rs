@@ -79,6 +79,11 @@ impl Core {
         {
             folders.push(sent);
         }
+        for filed_into in self.filed_into(account_id) {
+            if !folders.contains(&filed_into) {
+                folders.push(filed_into);
+            }
+        }
         Ok(folders)
     }
 

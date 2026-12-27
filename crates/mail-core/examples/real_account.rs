@@ -747,7 +747,7 @@ fn decided(
         .ok()
         .and_then(|value| value["ordner"].as_str().map(str::to_owned));
     let action = Action::Folder {
-        archive: YearArchive::find(&archives(full), full, date_ms),
+        archive: YearArchive::find(&archives(full), full, mail_assistant::utc_year(date_ms)),
         folder: full.to_vec(),
     };
     match mail_assistant::validate(&action, content) {

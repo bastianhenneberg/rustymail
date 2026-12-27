@@ -53,6 +53,7 @@ mod sync;
 pub mod thread;
 mod unread;
 mod watcher;
+mod year_folder;
 
 pub use account::{
     AccountChange, AccountSettings, AuthMethod, ConnectionSettings, MailProtocol, NewAccount,
@@ -98,6 +99,7 @@ pub use signature::{
 pub use sort_order::{ListFilter, SortOrder};
 pub use thread::QuoteFold;
 pub use watcher::Watch;
+pub use year_folder::MessageYear;
 
 /// The fixed filter for every logger of a shell — see
 /// `mail_proto::logging`. Here, so that no shell has to know mail-proto

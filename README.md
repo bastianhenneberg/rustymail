@@ -733,6 +733,19 @@ mit DONE und beginnt neu; JMAP-Push gilt nach 75 s ohne `ping` als tot. Hat ein
 SMTP-Server die Mail ganz, darf er 10 min prüfen (RFC 5321): Wer früher aufgibt,
 schickt sie doppelt. Nachmessen: `crates/mail-proto/examples/silent_peer.rs`.
 
+**Archivieren legt nach Jahren ab** (#12026). Was ins Archiv geht, liegt danach in
+„Archiv/<Jahr>“, auf allen Geräten gleich und ohne Einstellung am Server
+(`crates/mail-core/src/year_folder.rs`). Es zählt das Datum jeder einzelnen Mail in
+der Zeitzone des Geräts, nicht das des Gesprächs: Ein Gespräch über Silvester verteilt sich auf
+zwei Ordner. Das gilt für den Knopf ebenso wie für Ziehen und „Ordner vorschlagen“, sobald
+das Ziel der Archivordner selbst ist; wer einen Jahresordner wählt, bekommt genau den. Der
+Auftrag in der Warteschlange trägt Archiv und Jahr. Den Ordner sucht der Kern
+erst beim Abarbeiten und legt ihn an, wenn er fehlt. So geht es auch ohne Netz: Welcher
+Ordner Archiv und Papierkorb ist, merkt sich das Gerät (`folders.role`). Ein neuer Ordner
+kommt als `Event::FoldersChanged` in die Ordnerliste. Erlaubt der Server keine
+Unterordner, geht die Mail wie früher ins Archiv selbst. Gmails „Alle Nachrichten“
+bekommt keine Jahre. Prüfen: `crates/mail-core/tests/archive_by_year_against_servers.rs`.
+
 **Jetzt abgleichen** (#11907). Wer nicht warten will, drückt den Knopf am Konto
 (Desktop: Seitenleiste, dazu F5 und Strg+R für das Konto des offenen Ordners;
 Android und iOS: Ordnerliste). `Core::sync_account`
