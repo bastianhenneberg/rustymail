@@ -718,6 +718,16 @@ pub trait AccountBackend: Send + Sync {
         ))
     }
 
+    /// Creates a folder right below `parent`, one from `folders`. A no from
+    /// the server is an error, also if the folder exists already: whoever
+    /// calls this looks at `folders` afterwards. ASCII names only, as with
+    /// `ensure_folder`.
+    async fn create_folder_below(&self, _parent: &Folder, _name: &str) -> Result<()> {
+        Err(ProtocolError::NotImplemented(
+            mail_texts::proto_what_create_folder(),
+        ))
+    }
+
     /// Does the folder keep keywords of its own like `$schlummer-…`? For IMAP
     /// only if PERMANENTFLAGS contains `\*` — Exchange, for one, mostly does
     /// not allow it. No answer: no. Whoever does not know whether a keyword

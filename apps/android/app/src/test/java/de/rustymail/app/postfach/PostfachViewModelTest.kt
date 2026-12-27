@@ -312,6 +312,29 @@ class PostfachViewModelTest {
             )
         }
 
+    /** #12026: archiving creates "Archive / 2024"; the list has it without a sync. */
+    @Test
+    fun a_new_folder_appears_by_itself() =
+        runTest(haupt.dispatcher) {
+            val postfach = postfach()
+            testScheduler.advanceUntilIdle()
+            val before = postfach.zustand.value
+            spaeter = listOf(ordner("Archive/2024", FolderRole.OTHER))
+            ereignisse.emit(Event.FoldersChanged("k2"))
+            testScheduler.advanceUntilIdle()
+            assertEquals(
+                before.ordner.map { it.path },
+                postfach.zustand.value.ordner
+                    .map { it.path },
+            )
+            ereignisse.emit(Event.FoldersChanged("k1"))
+            testScheduler.advanceUntilIdle()
+            val stand = postfach.zustand.value
+            assertTrue(stand.ordner.any { it.path == "Archive/2024" })
+            assertEquals(before.ordnerId, stand.ordnerId)
+            assertEquals(before.zeilen, stand.zeilen)
+        }
+
     /** #1942: Ohne Kontowechsel, sobald der Hintergrund das Konto erreicht. */
     @Test
     fun ein_beim_start_gescheitertes_konto_laedt_sich_nach() =

@@ -203,7 +203,8 @@ fn database_from_before_r1_reads_completely() {
             },
             PendingOperation::Move {
                 local_id: "n1".into(),
-                to_folder_id: "o2".into()
+                to_folder_id: "o2".into(),
+                year: None,
             },
             PendingOperation::Send {
                 draft_id: "e1".into()
@@ -218,6 +219,7 @@ fn database_from_before_r1_reads_completely() {
                 unread: true,
                 remove_keyword: Some("$schlummer-1700000900000".into()),
                 set_keyword: None,
+                year: None,
             },
         ]
     );

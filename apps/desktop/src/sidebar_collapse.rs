@@ -289,6 +289,43 @@ impl Mailbox {
         }
     }
 
+    /// The core has met a folder this list does not have, e.g. the first one
+    /// of a new year in the archive.
+    pub(crate) fn reread_folders(
+        &mut self,
+        account_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(core) = self.core.clone() else {
+            return;
+        };
+        let asked = account_id.clone();
+        self.in_core(
+            window,
+            cx,
+            async move { core.folders(account_id).await },
+            move |this, result, _window, cx| {
+                match result {
+                    Ok(folders) if this.selected_account.as_ref() == Some(&asked) => {
+                        // Empty: the account is just being opened and brings
+                        // its own list.
+                        if !this.folder.is_empty() {
+                            this.folder = folders;
+                        }
+                    }
+                    Ok(folders) => {
+                        if let Some(room) = this.other_accounts.get_mut(&asked) {
+                            *room = OtherFolders::Ready(folders);
+                        }
+                    }
+                    Err(error) => tracing::warn!(%error, "folder list not read again"),
+                }
+                cx.notify();
+            },
+        );
+    }
+
     /// The selected account changes: the folders of the old one stay.
     pub(crate) fn folders_aside(&mut self) {
         let folder = std::mem::take(&mut self.folder);

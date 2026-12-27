@@ -1978,6 +1978,19 @@ impl AccountBackend for ImapBackend {
         })
     }
 
+    async fn create_folder_below(&self, parent: &Folder, name: &str) -> Result<()> {
+        let path = format!("{}{}{name}", parent.path, parent.delimiter);
+        with_session!(self, RetryPolicy::Retry, |session| {
+            session.create(&path).await.map_err(convert_error)?;
+            // Many programs show subscribed folders only. The folder is there
+            // either way.
+            if let Err(error) = session.subscribe(&path).await {
+                tracing::debug!(%error, "new folder not subscribed");
+            }
+            Ok(())
+        })
+    }
+
     async fn account_metadata(&self, key: &str) -> Result<AccountMetadata> {
         with_session!(self, RetryPolicy::Retry, |session| {
             metadata::read(session, key).await

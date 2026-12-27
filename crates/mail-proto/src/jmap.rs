@@ -1615,6 +1615,21 @@ impl AccountBackend for JmapBackend {
             .ok_or_else(|| ProtocolError::Unexpected(mail_texts::proto_folder_not_created(name)))
     }
 
+    async fn create_folder_below(&self, parent: &Folder, name: &str) -> Result<()> {
+        let account = self.account_id().await?;
+        let new = json!({ "name": name, "parentId": parent.path, "isSubscribed": true });
+        let response = self
+            .call(
+                "Mailbox/set",
+                json!({ "accountId": account, "create": { NEW: new } }),
+            )
+            .await?;
+        response
+            .pointer(&format!("/created/{NEW}/id"))
+            .map(|_| ())
+            .ok_or_else(|| ProtocolError::Unexpected(mail_texts::proto_folder_not_created(name)))
+    }
+
     /// Sending with JMAP means: first import the message as a draft, then
     /// submit it. After a successful submission the server deletes the
     /// draft itself (`onSuccessDestroyEmail`) — the copy in "Sent" is
@@ -3228,6 +3243,52 @@ mod tests {
 
     /// The folder tree: `Mailbox/get` asks for `parentId`, and the folder
     /// carries it as `parent` — `null` on the top level.
+    #[tokio::test]
+    async fn a_folder_below_another_names_it_as_parent() {
+        let allowed = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let (base_url, transcript) = fake_server({
+            let allowed = allowed.clone();
+            Arc::new(move |_, _| {
+                if allowed.load(std::sync::atomic::Ordering::SeqCst) {
+                    json!({ "created": { NEW: { "id": "m9" } } })
+                } else {
+                    json!({ "notCreated": { NEW: { "type": "forbidden" } } })
+                }
+            })
+        })
+        .await;
+        let backend = JmapBackend::new(base_url, "a".into(), "b".into());
+        let archive = Folder {
+            path: "m7".into(),
+            name: "Archiv".into(),
+            delimiter: '/',
+            parent: None,
+            total: 0,
+            unread: 0,
+            role: Some("archive".into()),
+            uidvalidity: None,
+            highestmodseq: None,
+        };
+        backend
+            .create_folder_below(&archive, "2024")
+            .await
+            .expect("create");
+        {
+            let transcript = transcript.lock().unwrap();
+            let (method, request) = &transcript[0];
+            assert_eq!(method, "Mailbox/set");
+            let new = &request["create"][NEW];
+            assert_eq!(new["name"], "2024");
+            assert_eq!(new["parentId"], "m7");
+        }
+        allowed.store(false, std::sync::atomic::Ordering::SeqCst);
+        let refused = backend.create_folder_below(&archive, "2024").await;
+        assert!(
+            matches!(refused, Err(ProtocolError::Unexpected(_))),
+            "{refused:?}"
+        );
+    }
+
     #[tokio::test]
     async fn folders_carry_the_parent_id() {
         let (base_url, transcript) = fake_server(Arc::new(|_, _| {

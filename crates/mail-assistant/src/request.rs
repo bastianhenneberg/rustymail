@@ -337,7 +337,7 @@ fn message_as_text(message: &Message, number: usize, total: usize) -> String {
 }
 
 /// The year of a mail, in UTC like the date the model reads.
-pub(crate) fn year(date_ms: i64) -> i64 {
+pub fn year(date_ms: i64) -> i64 {
     civil_from_days(date_ms.div_euclid(86_400_000)).0
 }
 

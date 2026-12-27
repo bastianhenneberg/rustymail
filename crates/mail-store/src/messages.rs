@@ -233,6 +233,63 @@ impl Store {
         Ok(())
     }
 
+    /// What the core uses which folder for: (id, role). Replaces what was
+    /// stored for the account, so a folder that is no longer it loses its role.
+    pub fn save_folder_roles(
+        &mut self,
+        account_id: &str,
+        roles: &[(String, String)],
+    ) -> Result<()> {
+        let tx = self.connection.transaction()?;
+        tx.execute(
+            "UPDATE folders SET role = NULL WHERE account_id = ?1 AND role IS NOT NULL",
+            [account_id],
+        )?;
+        for (id, role) in roles {
+            tx.execute("UPDATE folders SET role = ?2 WHERE id = ?1", [id, role])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The role stored for a folder (`save_folder_roles`).
+    pub fn folder_role(&self, folder_id: &str) -> Result<Option<String>> {
+        let role = self
+            .connection()
+            .query_row(
+                "SELECT role FROM folders WHERE id = ?1",
+                [folder_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(role.flatten())
+    }
+
+    /// The id of the folder with this stored role.
+    pub fn folder_with_stored_role(&self, account_id: &str, role: &str) -> Result<Option<String>> {
+        let id = self
+            .connection()
+            .query_row(
+                "SELECT id FROM folders WHERE account_id = ?1 AND role = ?2 LIMIT 1",
+                [account_id, role],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(id)
+    }
+
+    /// The calendar year of a time in the device's time zone. SQLite asks the
+    /// system for the zone, on the phones as well. `None` if it is out of
+    /// range.
+    pub fn local_year(&self, at_ms: i64) -> Result<Option<i32>> {
+        let year = self.connection().query_row(
+            "SELECT CAST(strftime('%Y', ?1, 'unixepoch', 'localtime') AS INTEGER)",
+            [at_ms.div_euclid(1000)],
+            |row| row.get(0),
+        )?;
+        Ok(year)
+    }
+
     /// Id and path of every folder of an account.
     pub fn folder_paths(&self, account_id: &str) -> Result<Vec<(String, String)>> {
         let folders = self
@@ -324,6 +381,54 @@ impl Store {
 mod tests {
     use super::*;
     use crate::AccountRow;
+
+    #[test]
+    fn a_folder_keeps_its_stored_role_until_the_next_list() {
+        let mut store = store_with_folder();
+        let folder = |id: &str| (id.to_owned(), id.to_owned(), '/');
+        let listed = [folder("k1/A"), folder("k1/B")];
+        store.save_listed_folders("k1", &listed).expect("list");
+        let role = |id: &str, role: &str| (id.to_owned(), role.to_owned());
+        let find = |store: &Store, role| store.folder_with_stored_role("k1", role).expect("read");
+
+        store
+            .save_folder_roles("k1", &[role("k1/A", "archive")])
+            .expect("write");
+        assert_eq!(
+            store.folder_role("k1/A").expect("read").as_deref(),
+            Some("archive")
+        );
+        assert_eq!(find(&store, "archive").as_deref(), Some("k1/A"));
+
+        store.save_folder_roles("k1", &[role("k1/B", "archive")]).expect("write");
+        assert_eq!(store.folder_role("k1/A").expect("read"), None);
+        assert_eq!(find(&store, "archive").as_deref(), Some("k1/B"));
+        assert_eq!(find(&store, "trash"), None);
+        assert_eq!(store.folder_role("k1/unknown").expect("read"), None);
+    }
+
+    /// The zone belongs to the process, so each one gets its own.
+    #[test]
+    fn the_year_is_the_one_on_the_clock_here() {
+        // 31.12.2024, 23:30 UTC.
+        const NEW_YEARS_EVE: i64 = 1_735_687_800_000;
+        if let Ok(expected) = std::env::var("RUSTYMAIL_TEST_YEAR") {
+            let store = Store::in_memory().expect("store");
+            let year = store.local_year(NEW_YEARS_EVE).expect("year");
+            assert_eq!(year, expected.parse().ok());
+            assert_eq!(store.local_year(i64::MAX).expect("no error"), None);
+            return;
+        }
+        for (zone, year) in [("Europe/Berlin", "2025"), ("America/New_York", "2024")] {
+            let child = std::process::Command::new(std::env::current_exe().expect("test"))
+                .args(["the_year_is_the_one_on_the_clock_here", "--nocapture"])
+                .env("TZ", zone)
+                .env("RUSTYMAIL_TEST_YEAR", year)
+                .output()
+                .expect("run");
+            assert!(child.status.success(), "{zone}: {child:?}");
+        }
+    }
 
     #[test]
     fn message_id_elsewhere_only_sees_other_folders_of_the_same_account() {

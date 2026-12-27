@@ -16,6 +16,7 @@
 use crate::core::{Core, folder_with_role, parse};
 use crate::error::{CoreError, Result};
 use crate::info::{FolderInfo, FolderRole};
+use crate::year_folder::{MessageYear, filing_year, known_year_folder};
 
 /// The receipt of a move — everything undoing it needs. The
 /// UI holds it as long as "Rückgängig" is offered.
@@ -47,6 +48,10 @@ pub struct MoveReceipt {
     /// "Schlummern" that nobody wakes.
     #[cfg_attr(feature = "ffi", uniffi(default = []))]
     pub previous_snoozes: Vec<PreviousSnooze>,
+    /// Archived: `to_folder_id` is the archive, and each of these messages
+    /// went into the folder of its year below it (`year_folder.rs`).
+    #[cfg_attr(feature = "ffi", uniffi(default = []))]
+    pub years: Vec<MessageYear>,
 }
 
 /// The snooze a message had before it was snoozed again.
@@ -173,11 +178,9 @@ impl Core {
                 reason: mail_texts::move_between_accounts().to_owned(),
             });
         }
-        if folder_id == to_folder_id {
-            return Err(CoreError::InvalidInput {
-                reason: mail_texts::move_same_folder().to_owned(),
-            });
-        }
+        let same_folder = || CoreError::InvalidInput {
+            reason: mail_texts::move_same_folder().to_owned(),
+        };
 
         let mut receipt = MoveReceipt {
             from_folder_id: folder_id.to_owned(),
@@ -189,23 +192,30 @@ impl Core {
             snoozed: false,
             failure: None,
             previous_snoozes: Vec::new(),
+            years: Vec::new(),
         };
 
+        let mut already_there = false;
         {
             let store = self.store()?;
             for thread_id in thread_ids {
-                if let Err(error) = queue_thread_move(&store, &account_id, thread_id, &mut receipt)
-                {
-                    if receipt.threads == 0 {
-                        return Err(error);
+                match queue_thread_move(&store, &account_id, thread_id, &mut receipt) {
+                    Ok(stays) => already_there |= stays,
+                    Err(error) => {
+                        if receipt.threads == 0 {
+                            return Err(error);
+                        }
+                        tracing::warn!(%error, moved = receipt.threads, "move stopped halfway");
+                        receipt.failure = Some(error.to_string());
+                        break;
                     }
-                    tracing::warn!(%error, moved = receipt.threads, "move stopped halfway");
-                    receipt.failure = Some(error.to_string());
-                    break;
                 }
             }
         }
 
+        if receipt.threads == 0 && already_there {
+            return Err(same_folder());
+        }
         if receipt.threads == 0 {
             return Err(CoreError::NotFound {
                 what: mail_texts::what_threads_to_move().to_owned(),
@@ -223,7 +233,8 @@ impl Core {
 #[cfg_attr(feature = "ffi", uniffi::export(async_runtime = "tokio"))]
 impl Core {
     /// Moves threads from `folder_id` to `to_folder_id` (a
-    /// folder id of the same account, as `folders` returns it).
+    /// folder id of the same account, as `folders` returns it). Into the
+    /// archive means: every message into the folder of its year there.
     ///
     /// Locally they are gone at once, the server gets it through the
     /// queue. The result is the receipt for
@@ -272,12 +283,8 @@ impl Core {
             }
         };
         let (account_id, _) = parse(&folder_id)?;
-        let folder = self.backend(&account_id)?.folders().await?;
-        let target = folder_with_role(&folder, role).ok_or_else(|| CoreError::NotFound {
-            what: mail_texts::what_folder_with_role(role),
-        })?;
-        self.move_threads(folder_id, thread_ids, format!("{account_id}/{target}"))
-            .await
+        let target = self.put_away_target(&account_id, role).await?;
+        self.move_threads(folder_id, thread_ids, target).await
     }
 
     /// Undoes a move: the messages go back into their old
@@ -299,13 +306,18 @@ impl Core {
 
         {
             let store = self.store()?;
-            let same_folder = receipt.from_folder_id == receipt.to_folder_id;
             // Rolls back when dropped, so on every `?` below.
             let transaction = store
                 .connection()
                 .unchecked_transaction()
                 .map_err(store_error)?;
             for message_id in &receipt.message_ids {
+                let year = receipt
+                    .years
+                    .iter()
+                    .find(|filed| filed.id == *message_id)
+                    .map(|filed| filed.year);
+                let same_folder = receipt.from_folder_id == receipt.to_folder_id && year.is_none();
                 let previous = receipt
                     .previous_snoozes
                     .iter()
@@ -346,6 +358,7 @@ impl Core {
                     unread: false,
                     remove_keyword,
                     set_keyword,
+                    year,
                 };
                 store
                     .create_job(&account_id, "zurueckholen", &job_text(&action)?)
@@ -355,6 +368,13 @@ impl Core {
                 if !same_folder {
                     store
                         .forget_messages_with_message_id(&receipt.to_folder_id, message_id)
+                        .map_err(store_error)?;
+                }
+                if let Some(year) = year
+                    && let Some(filed_in) = known_year_folder(&store, &account_id, year)?
+                {
+                    store
+                        .forget_messages_with_message_id(&filed_in, message_id)
                         .map_err(store_error)?;
                 }
             }
@@ -376,12 +396,14 @@ impl Core {
 /// Puts the moves of one thread into the queue and takes its messages out of
 /// the folder. All in one transaction, and only after it is the thread on the
 /// receipt; if any step fails, the whole thread stays where it is.
+///
+/// `true`: at least one message is where it belongs already and stays.
 fn queue_thread_move(
     store: &mail_store::Store,
     account_id: &str,
     thread_id: &str,
     receipt: &mut MoveReceipt,
-) -> Result<()> {
+) -> Result<bool> {
     let messages = store
         .messages_in_thread(&receipt.from_folder_id, thread_id)
         .map_err(store_error)?;
@@ -390,8 +412,10 @@ fn queue_thread_move(
         // was one). The receipt counts it out; if it was the only one, the
         // caller gets an error.
         tracing::warn!(%thread_id, folder_id = %receipt.from_folder_id, "no such thread to move");
-        return Ok(());
+        return Ok(false);
     }
+    let mut staying = 0;
+    let mut years = Vec::new();
     let mut message_ids = Vec::with_capacity(messages.len());
     let mut without_id = 0;
     // Rolls back when dropped, so on every `?` below.
@@ -399,30 +423,51 @@ fn queue_thread_move(
         .connection()
         .unchecked_transaction()
         .map_err(store_error)?;
+    let count = messages.len();
     for message in messages {
+        let year = filing_year(store, &receipt.to_folder_id, message.sent_at)?;
+        let target = match year {
+            Some(year) => known_year_folder(store, account_id, year)?,
+            None => Some(receipt.to_folder_id.clone()),
+        };
+        if target.as_deref() == Some(receipt.from_folder_id.as_str()) {
+            staying += 1;
+            continue;
+        }
         let action = mail_sync::PendingOperation::Move {
             local_id: message.id.clone(),
             to_folder_id: receipt.to_folder_id.clone(),
+            year,
         };
         store
             .create_job(account_id, "verschieben", &job_text(&action)?)
             .map_err(store_error)?;
         match message.message_id {
-            Some(message_id) if !message_id.is_empty() => message_ids.push(message_id),
+            Some(message_id) if !message_id.is_empty() => {
+                years.extend(year.map(|year| MessageYear {
+                    id: message_id.clone(),
+                    year,
+                }));
+                message_ids.push(message_id);
+            }
             _ => without_id += 1,
         }
         store.forget_message(&message.id).map_err(store_error)?;
     }
     transaction.commit().map_err(store_error)?;
+    if staying == count {
+        return Ok(true);
+    }
 
     receipt.threads += 1;
     receipt.message_ids.extend(message_ids);
     receipt.without_id += without_id;
-    Ok(())
+    receipt.years.extend(years);
+    Ok(staying > 0)
 }
 
 /// Runs a `MoveBack` job. If nothing is found, that is a
-/// success: already back, or another device was faster.
+/// success: already back, or another device was faster. `false` then.
 pub(crate) async fn move_back(
     backend: &dyn mail_proto::AccountBackend,
     message_id: &str,
@@ -431,15 +476,17 @@ pub(crate) async fn move_back(
     unread: bool,
     keyword_removed: Option<&str>,
     keyword_set: Option<&str>,
-) -> Result<()> {
+) -> Result<bool> {
     let (_, from) = parse(from_folder_id)?;
     let (_, to) = parse(to_folder_id)?;
 
+    let mut found = false;
     for location in backend
         .find_by_message_id(&from, message_id)
         .await?
         .locations()
     {
+        found = true;
         let mut gone = Vec::new();
         if unread {
             gone.push(mail_proto::Flag::Seen);
@@ -454,6 +501,9 @@ pub(crate) async fn move_back(
         // It stays in its folder (a new wake time undone): the flags are the
         // whole job, so an error counts and the job runs again.
         if from == to {
+            if gone.is_empty() && back.is_empty() {
+                continue;
+            }
             backend.set_flags(&from, &location.id, &back, &gone).await?;
             continue;
         }
@@ -468,7 +518,7 @@ pub(crate) async fn move_back(
         }
         backend.move_message(&from, &location.id, &to).await?;
     }
-    Ok(())
+    Ok(found)
 }
 
 #[cfg(test)]

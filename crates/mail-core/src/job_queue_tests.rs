@@ -624,6 +624,7 @@ async fn dead_jobs_of_an_earlier_version_are_reported_once_and_removed() {
             let action = mail_sync::PendingOperation::Move {
                 local_id: format!("{SPAM}/{number}"),
                 to_folder_id: "k1/t".into(),
+                year: None,
             };
             store
                 .create_job(

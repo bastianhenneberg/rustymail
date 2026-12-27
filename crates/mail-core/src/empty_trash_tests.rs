@@ -337,6 +337,7 @@ async fn what_was_taken_out_here_survives() {
         phone.queue(
             "verschieben",
             &PendingOperation::Move {
+                year: None,
                 local_id: format!("{TRASH}/{id}"),
                 to_folder_id: INBOX.into(),
             },
@@ -357,6 +358,7 @@ async fn while_an_undone_deletion_is_waiting_nothing_is_deleted() {
     phone.queue(
         "zurueckholen",
         &PendingOperation::MoveBack {
+            year: None,
             message_id: "m1@x".into(),
             from_folder_id: TRASH.into(),
             to_folder_id: INBOX.into(),

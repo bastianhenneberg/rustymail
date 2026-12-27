@@ -130,6 +130,7 @@ impl Core {
             snoozed: true,
             failure: None,
             previous_snoozes: Vec::new(),
+            years: Vec::new(),
         };
 
         {
@@ -279,6 +280,7 @@ impl Core {
                         unread,
                         remove_keyword: Some(entry.keyword.clone()).filter(|word| !word.is_empty()),
                         set_keyword: None,
+                        year: None,
                     };
                     store
                         .create_job(&account_id, "zurueckholen", &job_text(&action)?)
@@ -390,6 +392,7 @@ fn queue_thread_snooze(
             let move_job = mail_sync::PendingOperation::Move {
                 local_id: message.id.clone(),
                 to_folder_id: receipt.to_folder_id.clone(),
+                year: None,
             };
             store
                 .create_job(account_id, "verschieben", &job_text(&move_job)?)

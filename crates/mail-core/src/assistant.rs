@@ -1228,9 +1228,18 @@ impl Core {
                     });
                 }
                 let names: Vec<String> = choices.iter().map(|(_, name)| name.clone()).collect();
+                // The same clock as when archiving (`year_folder.rs`).
+                let year = match mail.messages.last() {
+                    Some(newest) => self
+                        .store()
+                        .map_err(mail_error)?
+                        .local_year(newest.date_ms)
+                        .map_err(|error| mail_error(crate::drag::store_error(error)))?,
+                    None => None,
+                };
                 let action = Action::Folder {
-                    archive: mail.messages.last().and_then(|newest| {
-                        YearArchive::find(&archives(&folders), &names, newest.date_ms)
+                    archive: year.and_then(|year| {
+                        YearArchive::find(&archives(&folders), &names, year.into())
                     }),
                     folder: names,
                 };

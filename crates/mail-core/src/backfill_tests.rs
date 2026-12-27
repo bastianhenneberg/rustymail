@@ -604,6 +604,7 @@ async fn filed_away_does_not_come_back() {
     let action = mail_sync::PendingOperation::Move {
         local_id: format!("{INBOX}/200"),
         to_folder_id: "k1/Archive".into(),
+        year: None,
     };
     {
         let store = setup.core.store().expect("store");

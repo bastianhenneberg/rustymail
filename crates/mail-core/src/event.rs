@@ -6,6 +6,7 @@
 //! and one that is asked three times a second.
 
 use crate::info::{Health, ThreadSummary};
+use crate::year_folder::MessageYear;
 
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
@@ -68,6 +69,11 @@ pub enum Event {
     Failure {
         text: String,
     },
+    /// There is a folder the UI has not seen, e.g. the first one of a new year
+    /// in the archive (`year_folder.rs`). `folders` has it.
+    FoldersChanged {
+        account_id: String,
+    },
     /// The server refuses to move or delete these messages. They are back in
     /// their folder; `text` says so. "Erneut versuchen" is `retry_move`.
     MoveRefused {
@@ -85,6 +91,9 @@ pub struct RefusedMoves {
     pub local_ids: Vec<String>,
     /// Which epoch of the folder the ids belong to (IMAP only).
     pub uidvalidity: Option<u32>,
+    /// Into which year of the archive they were to go.
+    #[cfg_attr(feature = "ffi", uniffi(default = []))]
+    pub years: Vec<MessageYear>,
 }
 
 /// A new message, as far as a notification needs it.

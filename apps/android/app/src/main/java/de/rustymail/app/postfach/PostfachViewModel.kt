@@ -361,14 +361,11 @@ class PostfachViewModel(
             }
 
             is Event.AccountHealth -> {
-                zustandFluss.update { jetzt ->
-                    jetzt.copy(
-                        konten =
-                            jetzt.konten.map {
-                                if (it.id == ereignis.accountId) it.copy(health = ereignis.health) else it
-                            },
-                    )
-                }
+                zustandFluss.update { it.withHealth(ereignis) }
+            }
+
+            is Event.FoldersChanged -> {
+                versuchen { zustandFluss.rereadFolders(quelle.kern(), ereignis.accountId, texts, folderForRole) }
             }
 
             is Event.Failure -> {
@@ -398,12 +395,16 @@ class PostfachViewModel(
     }
 }
 
+private fun PostfachZustand.withHealth(event: Event.AccountHealth) =
+    copy(konten = konten.map { if (it.id == event.accountId) it.copy(health = event.health) else it })
+
 private suspend fun MutableStateFlow<PostfachZustand>.rereadFolders(
     core: CoreInterface,
     accountId: String,
     texts: Texts,
     folderForRole: (List<FolderInfo>, FolderRole) -> FolderInfo?,
 ) {
+    if (value.kontoId != accountId) return
     val folders = core.benannteOrdner(accountId, texts::folderName)
     update {
         // Another account chosen meanwhile: these folders are not its own.
