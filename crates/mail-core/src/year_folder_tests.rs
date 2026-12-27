@@ -517,3 +517,47 @@ async fn a_second_try_after_a_refusal_keeps_the_year() {
     device.core.retry_move(refused).await.expect("again");
     assert_eq!(device.at_server(), places(&[("new2024", "a.1@x")]));
 }
+
+/// Known by its name only, with year folders of the user's own below.
+#[tokio::test]
+async fn an_archive_without_a_role_at_the_server() {
+    let archive = folder("a", "Archiv", None, None);
+    let mails = [
+        ("i", "a.1@x", DECEMBER),
+        ("i", "b.1@x", JANUARY),
+        ("y24", "c.1@x", DECEMBER),
+    ];
+    let device = Device::with(archive, &mails).await;
+    device.archive("i", &["a.1@x"]).await.expect("archive");
+    device.offline(true);
+    device.archive("i", &["b.1@x"]).await.expect("queued");
+    device.offline(false);
+    device.core.folders("k".into()).await.expect("folders");
+    device.core.sync("k/i".into()).await.expect("sync");
+    assert_eq!(
+        device.at_server(),
+        places(&[("new2025", "b.1@x"), ("y24", "a.1@x"), ("y24", "c.1@x")])
+    );
+    assert_eq!(device.created(), 1);
+}
+
+/// A store from before #12026 has folders, and no roles for them.
+#[tokio::test]
+async fn a_store_from_before_learns_the_archive_by_itself() {
+    let device = Device::new(&[("i", "a.1@x", DECEMBER), ("i", "b.1@x", DECEMBER)]).await;
+    let forget = || {
+        let mut store = device.core.store().expect("store");
+        store.save_folder_roles("k", &[]).expect("write");
+    };
+    forget();
+    device.archive("i", &["a.1@x"]).await.expect("archive");
+    assert_eq!(
+        device.at_server(),
+        places(&[("i", "b.1@x"), ("new2024", "a.1@x")])
+    );
+    // Without a network it is as it was before: refused, nothing is lost.
+    forget();
+    device.offline(true);
+    assert!(device.archive("i", &["b.1@x"]).await.is_err());
+    assert_eq!(device.here("i"), 1);
+}
