@@ -35,7 +35,8 @@ use crate::tls::{self, Trust};
 use crate::{
     AccountBackend, AccountMetadata, Address, AuthMethod, Backfill, Changes, Flag, Folder, Headers,
     IdList, Location, Lookup, Notice, Notifier, OutgoingServer, Page, ProtocolError, RawLookup,
-    Result, ServerAccess, ServerHit, ServerSearch, SyncState, TlsMode, TokenSource, missing_ids,
+    Result, ServerAccess, ServerHit, ServerSearch, SyncState, TlsMode, TokenSource, TrashDeletion,
+    missing_ids,
 };
 
 mod metadata;
@@ -1840,6 +1841,53 @@ impl AccountBackend for ImapBackend {
         })
     }
 
+    /// Only the given UIDs: what fell into the trash after the person was
+    /// asked stays. The search afterwards tells what is really gone; an
+    /// EXPUNGE answers OK even if the server kept something.
+    async fn delete_from_trash(
+        &self,
+        path: &str,
+        uidvalidity: Option<u32>,
+        ids: &[String],
+    ) -> Result<Option<TrashDeletion>> {
+        let mut uids = ids
+            .iter()
+            .map(|id| to_uid(id))
+            .collect::<Result<Vec<u32>>>()?;
+        uids.sort_unstable();
+        uids.dedup();
+        with_session!(self, RetryPolicy::Retry, |session| {
+            let mailbox = session.select(path).await.map_err(convert_error)?;
+            if mailbox.uid_validity != uidvalidity {
+                return Ok(None);
+            }
+            let capabilities = session.capabilities().await.map_err(convert_error)?;
+            let uidplus = capabilities.has_str("UIDPLUS");
+            let mut left: HashSet<u32> = HashSet::new();
+            for set in uid_sets(&uids) {
+                if uidplus {
+                    mark_and_expunge(session, &set).await?;
+                } else {
+                    expunge_without_uidplus(session, &set, &uids).await?;
+                }
+                left.extend(find_uids(session, &format!("UID {set}")).await?);
+                // A lost connection looks like an empty answer.
+                if session.get_ref().closed {
+                    return Err(connection_lost());
+                }
+            }
+            Ok(Some(TrashDeletion {
+                gone: uids
+                    .iter()
+                    .filter(|uid| !left.contains(uid))
+                    .map(u32::to_string)
+                    .collect(),
+                refused: (!left.is_empty())
+                    .then(|| mail_texts::proto_trash_kept_by_server().to_owned()),
+            }))
+        })
+    }
+
     async fn create_drafts_folder(&self) -> Result<String> {
         with_session!(self, RetryPolicy::Retry, |session| {
             // "Drafts", not "Entwürfe": every program recognises that name
@@ -2071,6 +2119,50 @@ async fn gmail_delete_via_trash(
         .collect::<Vec<_>>()
         .join(",");
     mark_and_expunge(session, &set).await
+}
+
+/// Removes `set` with the bare EXPUNGE, which takes everything marked
+/// `\Deleted` along. What another program marked and is not in `ours` loses
+/// the mark for that moment and gets it back. If the connection dies in
+/// between, a mark is missing afterwards, never a message.
+async fn expunge_without_uidplus(
+    session: &mut ServerSession,
+    set: &str,
+    ours: &[u32],
+) -> Result<()> {
+    let mut foreign = find_uids(session, "DELETED").await?;
+    if session.get_ref().closed {
+        return Err(connection_lost());
+    }
+    foreign.retain(|uid| !ours.contains(uid));
+    foreign.sort_unstable();
+    let foreign = uid_sets(&foreign);
+    for part in &foreign {
+        store_flags(session, part, "-FLAGS.SILENT (\\Deleted)").await?;
+    }
+    store_flags(session, set, "+FLAGS.SILENT (\\Deleted)").await?;
+    {
+        let stream = session.expunge().await.map_err(convert_error)?;
+        let mut stream = std::pin::pin!(stream);
+        while let Some(response) = stream.next().await {
+            response.map_err(convert_error)?;
+        }
+    }
+    for part in &foreign {
+        store_flags(session, part, "+FLAGS.SILENT (\\Deleted)").await?;
+    }
+    Ok(())
+}
+
+async fn store_flags(session: &mut ServerSession, set: &str, change: &str) -> Result<()> {
+    let mut stream = session
+        .uid_store(set, change)
+        .await
+        .map_err(convert_error)?;
+    while let Some(response) = stream.next().await {
+        response.map_err(convert_error)?;
+    }
+    Ok(())
 }
 
 /// Set `\Deleted` and remove exactly these UIDs (UID EXPUNGE, UIDPLUS —

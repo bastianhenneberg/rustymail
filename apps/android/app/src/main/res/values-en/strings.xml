@@ -90,6 +90,7 @@
     <string name="day_other_year_pattern">EEEE, d MMMM yyyy</string>
     <string name="day_this_year_pattern">EEEE, d MMMM</string>
     <string name="delete">Delete</string>
+    <string name="delete_permanently">Delete permanently</string>
     <string name="deleted">deleted</string>
     <string name="did_the_mail_go_out">Did the mail go out?</string>
     <string name="discard">Discard</string>
@@ -109,6 +110,12 @@
     <string name="edit_account">Edit account</string>
     <string name="edit_link">Edit link</string>
     <string name="email_address">Email address</string>
+    <string name="empty_trash">Empty trash</string>
+    <plurals name="empty_trash_question">
+        <item quantity="one">Delete 1 email permanently?</item>
+        <item quantity="other">Delete %1$d emails permanently?</item>
+    </plurals>
+    <string name="empty_trash_warning">This cannot be undone.</string>
     <string name="expand">Expand</string>
     <string name="fetch_models">Fetch models</string>
     <string name="fetch_older">Fetch older from the server</string>
@@ -412,6 +419,13 @@
         <item quantity="one">Too many requests to the model. Please try again in about %1$d second.</item>
         <item quantity="other">Too many requests to the model. Please try again in about %1$d seconds.</item>
     </plurals>
+    <string name="trash_already_empty">The trash is already empty.</string>
+    <string name="trash_counting">Counting the emails in the trash…</string>
+    <string name="trash_emptied">Trash emptied.</string>
+    <string name="trash_emptying">Emptying the trash…</string>
+    <string name="trash_emptying_progress">Emptying the trash… %1$d of %2$d</string>
+    <string name="trash_not_emptied">Trash not emptied, nothing was deleted. %1$s</string>
+    <string name="trash_not_fully_emptied">Trash not fully emptied: %1$d of %2$d emails are still there. %3$s</string>
     <string name="treat_as_sent">Treat as sent</string>
     <string name="treated_as_sent">Treated as sent.</string>
     <string name="underlined">Underlined</string>

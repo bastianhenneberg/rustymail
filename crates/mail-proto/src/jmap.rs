@@ -30,7 +30,7 @@ use crate::timestamp;
 use crate::{
     AccountBackend, Address, Backfill, Changes, Flag, Folder, Headers, IdList, Location, Lookup,
     Notice, Notifier, Page, ProtocolError, PushSubscriptions, PushTarget, RawLookup, Result,
-    ServerHit, ServerSearch, SyncState, missing_ids,
+    ServerHit, ServerSearch, SyncState, TrashDeletion, missing_ids,
 };
 
 /// What is needed from the session document.
@@ -49,6 +49,8 @@ struct ServerSession {
     /// `applicationServerKey` (RFC 9749): the key the server signs its
     /// pushes with.
     vapid_key: Option<String>,
+    /// `maxObjectsInSet` (RFC 8620 §2): so many changes per `/set` call.
+    max_objects_in_set: usize,
 }
 
 /// What a row of the thread list needs from an Email.
@@ -87,6 +89,10 @@ const NEW: &str = "neu"; // i18n: keep — JMAP creation id, sent to the server
 /// This often `ids` starts over when the mail it pages on from is just
 /// disappearing.
 const IDS_ATTEMPTS: usize = 5;
+
+/// This often `delete_from_trash` asks again when the mailbox is changing at
+/// the same moment.
+const TRASH_ATTEMPTS: usize = 5;
 
 const READ_CAPABILITIES: &[&str] = &["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"];
 const SEND_CAPABILITIES: &[&str] = &[
@@ -326,6 +332,13 @@ impl JmapBackend {
                     .and_then(Value::as_str)
                     .map(str::to_owned);
 
+                let max_objects_in_set = document
+                    .pointer("/capabilities/urn:ietf:params:jmap:core/maxObjectsInSet")
+                    .and_then(Value::as_u64)
+                    .map_or(PER_REQUEST, |most| {
+                        most.clamp(1, PER_REQUEST as u64) as usize
+                    });
+
                 Ok(ServerSession {
                     api_url,
                     download_template,
@@ -334,6 +347,7 @@ impl JmapBackend {
                     can_send,
                     event_source_template,
                     vapid_key,
+                    max_objects_in_set,
                 })
             })
             .await
@@ -597,6 +611,91 @@ impl JmapBackend {
             ));
         }
         Ok(raw)
+    }
+
+    /// One `Email/set` for `AccountBackend::delete_from_trash`.
+    ///
+    /// `destroy` removes an Email from ALL its mailboxes. So it is asked first
+    /// where each one lies, and `ifInState` makes the server refuse if that
+    /// has changed since: a mail that somebody is just taking out of the trash
+    /// must not be destroyed.
+    async fn delete_part_from_trash(
+        &self,
+        path: &str,
+        ids: &[String],
+        deletion: &mut TrashDeletion,
+    ) -> Result<()> {
+        let account = self.account_id().await?;
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            let response = self
+                .call(
+                    "Email/get",
+                    json!({
+                        "accountId": account,
+                        "ids": ids,
+                        "properties": ["id", "mailboxIds"]
+                    }),
+                )
+                .await?;
+            let mut destroy: Vec<String> = Vec::new();
+            let mut update = serde_json::Map::new();
+            for entry in all_answered(&response, ids.len())? {
+                let Some(id) = entry.get("id").and_then(Value::as_str) else {
+                    continue;
+                };
+                if !is_in(&entry, path) {
+                    continue;
+                }
+                let elsewhere = entry
+                    .get("mailboxIds")
+                    .and_then(Value::as_object)
+                    .is_some_and(|mailboxes| mailboxes.len() > 1);
+                if elsewhere {
+                    let trash = format!("mailboxIds/{}", json_pointer(path));
+                    update.insert(id.to_owned(), json!({ trash: null }));
+                } else {
+                    destroy.push(id.to_owned());
+                }
+            }
+            if destroy.is_empty() && update.is_empty() {
+                deletion.gone.extend_from_slice(ids);
+                return Ok(());
+            }
+            let state = response.get("state").and_then(Value::as_str);
+            let mut arguments =
+                json!({ "accountId": account, "destroy": destroy, "update": update });
+            if let Some(state) = state {
+                arguments["ifInState"] = json!(state);
+            }
+            let response = match self.call("Email/set", arguments).await {
+                Err(ProtocolError::Unexpected(text))
+                    if text.ends_with("stateMismatch") && attempt < TRASH_ATTEMPTS =>
+                {
+                    continue;
+                }
+                response => response?,
+            };
+            let mut kept: HashSet<String> = HashSet::new();
+            for field in ["notDestroyed", "notUpdated"] {
+                let refused = response.get(field).and_then(Value::as_object);
+                for (id, error) in refused.into_iter().flatten() {
+                    let kind = error
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .unwrap_or(mail_texts::proto_unknown());
+                    // Already gone counts as gone.
+                    if kind != "notFound" {
+                        deletion.refused = Some(mail_texts::proto_not_deleted(id, kind));
+                        kept.insert(id.clone());
+                    }
+                }
+            }
+            let gone = ids.iter().filter(|id| !kept.contains(*id)).cloned();
+            deletion.gone.extend(gone);
+            return Ok(());
+        }
     }
 
     /// The id of the folder with a role (`drafts`, `sent` …).
@@ -1441,6 +1540,21 @@ impl AccountBackend for JmapBackend {
         }
     }
 
+    async fn delete_from_trash(
+        &self,
+        path: &str,
+        _uidvalidity: Option<u32>,
+        ids: &[String],
+    ) -> Result<Option<TrashDeletion>> {
+        let at_most = self.session().await?.max_objects_in_set;
+        let mut deletion = TrashDeletion::default();
+        for part in ids.chunks(at_most) {
+            self.delete_part_from_trash(path, part, &mut deletion)
+                .await?;
+        }
+        Ok(Some(deletion))
+    }
+
     async fn create_drafts_folder(&self) -> Result<String> {
         let account = self.account_id().await?;
         let response = self
@@ -2175,6 +2289,126 @@ mod tests {
             state: Some(state.into()),
             ..SyncState::default()
         }
+    }
+
+    /// Emails by id with their mailboxes; `Email/get` and `Email/set` work on
+    /// them. The state is the number of changes so far.
+    type Mailboxes = Arc<Mutex<(u32, HashMap<String, Vec<String>>)>>;
+
+    fn trash_script(mails: Mailboxes, moves_in_between: Option<&'static str>) -> Script {
+        let pending = Mutex::new(moves_in_between);
+        Arc::new(move |method, arguments| {
+            let mut mails = mails.lock().unwrap();
+            if method == "Email/get" {
+                let asked: Vec<&str> = arguments["ids"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect();
+                let list: Vec<Value> = asked
+                    .iter()
+                    .filter_map(|id| {
+                        let boxes: serde_json::Map<_, _> = mails
+                            .1
+                            .get(*id)?
+                            .iter()
+                            .map(|mailbox| (mailbox.clone(), json!(true)))
+                            .collect();
+                        Some(json!({ "id": id, "mailboxIds": boxes }))
+                    })
+                    .collect();
+                let not_found: Vec<&&str> = asked
+                    .iter()
+                    .filter(|id| !mails.1.contains_key(**id))
+                    .collect();
+                let answer = json!({
+                    "state": mails.0.to_string(), "list": list, "notFound": not_found
+                });
+                // Another device is faster, right after the answer.
+                if let Some(id) = pending.lock().unwrap().take() {
+                    mails.1.insert(id.to_owned(), vec!["inbox".to_owned()]);
+                    mails.0 += 1;
+                }
+                return answer;
+            }
+            assert_eq!(method, "Email/set");
+            if arguments["ifInState"] != json!(mails.0.to_string()) {
+                return json!({ "type": "stateMismatch" });
+            }
+            let mut refused = serde_json::Map::new();
+            for id in arguments["destroy"].as_array().unwrap() {
+                let id = id.as_str().unwrap();
+                if id == "locked" {
+                    refused.insert(id.to_owned(), json!({ "type": "forbidden" }));
+                } else {
+                    mails.1.remove(id);
+                }
+            }
+            for (id, patch) in arguments["update"].as_object().unwrap() {
+                assert_eq!(patch, &json!({ "mailboxIds/trash": null }));
+                mails
+                    .1
+                    .get_mut(id)
+                    .unwrap()
+                    .retain(|mailbox| mailbox != "trash");
+            }
+            mails.0 += 1;
+            json!({ "notDestroyed": refused })
+        })
+    }
+
+    fn mailboxes(mails: &[(&str, &[&str])]) -> Mailboxes {
+        let mails = mails
+            .iter()
+            .map(|(id, boxes)| {
+                let boxes = boxes.iter().map(|mailbox| (*mailbox).to_owned()).collect();
+                ((*id).to_owned(), boxes)
+            })
+            .collect();
+        Arc::new(Mutex::new((1, mails)))
+    }
+
+    async fn empty(script: Script, ids: &[&str]) -> TrashDeletion {
+        let (base_url, _) = fake_server(script).await;
+        let ids: Vec<String> = ids.iter().map(|id| (*id).to_owned()).collect();
+        JmapBackend::new(base_url, "a".into(), "b".into())
+            .delete_from_trash("trash", None, &ids)
+            .await
+            .expect("delete")
+            .expect("JMAP has no epochs")
+    }
+
+    /// `destroy` would take the mail out of the project folder as well.
+    #[tokio::test]
+    async fn a_mail_that_also_lies_elsewhere_only_leaves_the_trash() {
+        let mails = mailboxes(&[
+            ("only", &["trash"]),
+            ("both", &["trash", "project"]),
+            ("locked", &["trash"]),
+            ("restored", &["inbox"]),
+        ]);
+        let deletion = empty(
+            trash_script(mails.clone(), None),
+            &["only", "both", "locked", "restored", "vanished"],
+        )
+        .await;
+        assert_eq!(deletion.gone, ["only", "both", "restored", "vanished"]);
+        assert!(deletion.refused.expect("reason").contains("forbidden"));
+        let mails = mails.lock().unwrap();
+        assert!(!mails.1.contains_key("only"));
+        assert_eq!(mails.1["both"], ["project"]);
+        assert_eq!(mails.1["restored"], ["inbox"]);
+    }
+
+    #[tokio::test]
+    async fn a_mail_taken_out_at_the_same_moment_is_not_destroyed() {
+        let mails = mailboxes(&[("a", &["trash"]), ("b", &["trash"])]);
+        let deletion = empty(trash_script(mails.clone(), Some("b")), &["a", "b"]).await;
+        assert_eq!(deletion.gone, ["a", "b"]);
+        let mails = mails.lock().unwrap();
+        assert!(!mails.1.contains_key("a"));
+        assert_eq!(mails.1["b"], ["inbox"]);
     }
 
     #[tokio::test]

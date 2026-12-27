@@ -172,6 +172,8 @@ enum T {
     static var day: String { NSLocalizedString("day", comment: "") }
     /// Löschen
     static var delete: String { NSLocalizedString("delete", comment: "") }
+    /// Endgültig löschen
+    static var deletePermanently: String { NSLocalizedString("delete_permanently", comment: "") }
     /// Ist die Mail angekommen?
     static var didTheMailArrive: String { NSLocalizedString("did_the_mail_arrive", comment: "") }
     /// Verwerfen
@@ -190,6 +192,14 @@ enum T {
     static func draftsDiscarded(_ count: Int) -> String {
         String.localizedStringWithFormat(NSLocalizedString("drafts_discarded", comment: ""), count)
     }
+    /// Papierkorb leeren
+    static var emptyTrash: String { NSLocalizedString("empty_trash", comment: "") }
+    /// 1 Mail endgültig löschen? / {count} Mails endgültig löschen?
+    static func emptyTrashQuestion(_ count: Int) -> String {
+        String.localizedStringWithFormat(NSLocalizedString("empty_trash_question", comment: ""), count)
+    }
+    /// Das lässt sich nicht rückgängig machen.
+    static var emptyTrashWarning: String { NSLocalizedString("empty_trash_warning", comment: "") }
     /// Klappt die Nachricht auf
     static var expandsMessage: String { NSLocalizedString("expands_message", comment: "") }
     /// Modelle abrufen
@@ -838,6 +848,26 @@ enum T {
     static var toneMoreFormal: String { NSLocalizedString("tone_more_formal", comment: "") }
     /// kürzer
     static var toneShorter: String { NSLocalizedString("tone_shorter", comment: "") }
+    /// Der Papierkorb ist schon leer.
+    static var trashAlreadyEmpty: String { NSLocalizedString("trash_already_empty", comment: "") }
+    /// Zähle die Mails im Papierkorb …
+    static var trashCounting: String { NSLocalizedString("trash_counting", comment: "") }
+    /// Papierkorb geleert.
+    static var trashEmptied: String { NSLocalizedString("trash_emptied", comment: "") }
+    /// Papierkorb wird geleert …
+    static var trashEmptying: String { NSLocalizedString("trash_emptying", comment: "") }
+    /// Papierkorb wird geleert … {done} von {total}
+    static func trashEmptyingProgress(_ done: Int, _ total: Int) -> String {
+        String.localizedStringWithFormat(NSLocalizedString("trash_emptying_progress", comment: ""), done, total)
+    }
+    /// Papierkorb nicht geleert, es wurde nichts gelöscht. {reason}
+    static func trashNotEmptied(_ reason: String) -> String {
+        String.localizedStringWithFormat(NSLocalizedString("trash_not_emptied", comment: ""), reason)
+    }
+    /// Papierkorb nicht ganz geleert: {left} von {total} Mails sind noch da. {reason}
+    static func trashNotFullyEmptied(_ left: Int, _ total: Int, _ reason: String) -> String {
+        String.localizedStringWithFormat(NSLocalizedString("trash_not_fully_emptied", comment: ""), left, total, reason)
+    }
     /// Als gesendet behandelt.
     static var treatedAsSent: String { NSLocalizedString("treated_as_sent", comment: "") }
     /// Unterstrichen

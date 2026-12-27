@@ -1611,3 +1611,62 @@ de = "Abgleich fehlgeschlagen"
 en = "Sync failed"
 on = ["desktop"]
 note = "Under the account in the sidebar; the reason is in the tooltip."
+
+# ---------------------------------------------------------------- Emptying the trash (#12027)
+
+[empty_trash]
+de = "Papierkorb leeren"
+en = "Empty trash"
+on = ["desktop", "android", "ios"]
+
+[empty_trash_question]
+de.one = "1 Mail endgültig löschen?"
+de.other = "{count:n} Mails endgültig löschen?"
+en.one = "Delete 1 email permanently?"
+en.other = "Delete {count:n} emails permanently?"
+on = ["desktop", "android", "ios"]
+
+[empty_trash_warning]
+de = "Das lässt sich nicht rückgängig machen."
+en = "This cannot be undone."
+on = ["desktop", "android", "ios"]
+
+[delete_permanently]
+de = "Endgültig löschen"
+en = "Delete permanently"
+on = ["desktop", "android", "ios"]
+
+[trash_counting]
+de = "Zähle die Mails im Papierkorb …"
+en = "Counting the emails in the trash…"
+on = ["desktop", "android", "ios"]
+
+[trash_emptying]
+de = "Papierkorb wird geleert …"
+en = "Emptying the trash…"
+on = ["desktop", "android", "ios"]
+
+[trash_emptying_progress]
+de = "Papierkorb wird geleert … {done:n} von {total:n}"
+en = "Emptying the trash… {done:n} of {total:n}"
+on = ["desktop", "android", "ios"]
+
+[trash_emptied]
+de = "Papierkorb geleert."
+en = "Trash emptied."
+on = ["desktop", "android", "ios"]
+
+[trash_already_empty]
+de = "Der Papierkorb ist schon leer."
+en = "The trash is already empty."
+on = ["desktop", "android", "ios"]
+
+[trash_not_fully_emptied]
+de = "Papierkorb nicht ganz geleert: {left:n} von {total:n} Mails sind noch da. {reason}"
+en = "Trash not fully emptied: {left:n} of {total:n} emails are still there. {reason}"
+on = ["desktop", "android", "ios"]
+
+[trash_not_emptied]
+de = "Papierkorb nicht geleert, es wurde nichts gelöscht. {reason}"
+en = "Trash not emptied, nothing was deleted. {reason}"
+on = ["desktop", "android", "ios"]
