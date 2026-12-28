@@ -74,9 +74,12 @@ struct TimelineCircle: View {
     }
 }
 
-/// “Montag, 21. Dezember” on the line, with a dot where the line passes.
+/// “Montag, 21. Dezember · 14:32” on the line, with a dot where the line passes.
+/// The time is that of the open message right below, if there is one.
 struct DayRow: View {
     let ms: Int64
+    /// Whether the time stands beside the date.
+    let withTime: Bool
     let above: Bool
     let below: Bool
     @Environment(\.farben) private var farben
@@ -88,7 +91,7 @@ struct DayRow: View {
                 .frame(width: 8, height: 8)
                 .offset(x: TimelineMetrics.lineX - 4)
                 .accessibilityHidden(true)
-            Text(dayName(ms))
+            Text(withTime ? "\(dayName(ms)) · \(timeOfDay(ms))" : dayName(ms))
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .padding(.leading, TimelineMetrics.content)

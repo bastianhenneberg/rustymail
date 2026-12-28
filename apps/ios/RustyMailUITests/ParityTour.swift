@@ -123,7 +123,9 @@ final class ParityTour: XCTestCase {
     private func once(_ app: XCUIApplication) {
         // 4 — Approve a sender: the images load at once, the bar offers the way back.
         row("Stauden im Winter", app).tap()
-        warten(app.buttons["bilderImmer"], 30, "„Immer von … laden“")
+        warten(app.buttons["bilderLaden"], 30, "Der Hinweis auf gesperrte Bilder")
+        app.buttons["viewOptions"].firstMatch.tap()
+        warten(app.buttons["bilderImmer"], 10, "„Immer von … laden“")
         waitForOriginal(app)
         picture("100-bilder-gesperrt", app)
         app.buttons["bilderImmer"].tap()

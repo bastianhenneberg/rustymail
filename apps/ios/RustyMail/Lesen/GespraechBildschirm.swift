@@ -41,10 +41,12 @@ struct GespraechBildschirm: View {
 
     var body: some View {
         let entries = timeline(modell.nachrichten, modell.stapel, order: umgebung.reading.order)
+        let besideDate = timeBesideDate(entries)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 Text(betreff.isEmpty ? T.subjectMissing : betreff)
-                    .font(.title3.bold())
+                    // Subjects of several lines are common and filled a third of the screen (#12048).
+                    .font(.headline)
                     .foregroundStyle(farben.text)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 4)
@@ -57,7 +59,7 @@ struct GespraechBildschirm: View {
                     let below = entry.id != entries.last?.id
                     switch entry {
                     case let .day(ms):
-                        DayRow(ms: ms, above: above, below: below)
+                        DayRow(ms: ms, withTime: besideDate.contains(entry.id), above: above, below: below)
                     case let .entry(.buendel(anzahl)):
                         Buendelzeile(anzahl: anzahl, above: above, below: below) { umklappen { $0.buendelOffen = true } }
                     case let .entry(.zu(nachricht, bezug)):
@@ -65,7 +67,10 @@ struct GespraechBildschirm: View {
                             umklappen { $0.offen.umschalten(nachricht.id) }
                         }
                     case let .entry(.offen(nachricht, bezug)):
-                        offen(nachricht, bezug: bezug, above: above, below: below)
+                        offen(
+                            nachricht, bezug: bezug, above: above, below: below,
+                            timeAbove: besideDate.contains(nachricht.id)
+                        )
                     }
                 }
             }
@@ -266,7 +271,7 @@ struct GespraechBildschirm: View {
         }
     }
 
-    private func offen(_ nachricht: MessageInfo, bezug: String?, above: Bool, below: Bool) -> some View {
+    private func offen(_ nachricht: MessageInfo, bezug: String?, above: Bool, below: Bool, timeAbove: Bool) -> some View {
         Nachrichtenkarte(
             nachricht: nachricht,
             bezug: bezug,
@@ -283,7 +288,8 @@ struct GespraechBildschirm: View {
             above: above,
             below: below,
             font: umgebung.reading.font,
-            quelle: umgebung.quelle
+            quelle: umgebung.quelle,
+            timeAbove: timeAbove
         )
     }
 

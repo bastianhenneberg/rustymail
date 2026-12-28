@@ -32,6 +32,8 @@ final class NachzugRundgang: XCTestCase {
         original(app)
         XCTAssertTrue(app.buttons["buendel"].label.contains("4 ältere Nachrichten"), app.buttons["buendel"].label)
         XCTAssertTrue(zugeklappt("Du", app).exists, "„Du“ an der eigenen Antwort fehlt")
+        // The answers below each other: the last one's button is the one used here.
+        app.buttons["viewOptions"].firstMatch.tap()
         XCTAssertEqual(app.buttons["verlaufUmklappen"].label, "Verlauf zeigen")
         bild("33-stapel", app)
         app.buttons["verlaufUmklappen"].tap()

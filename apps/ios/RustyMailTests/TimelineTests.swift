@@ -37,6 +37,14 @@ struct TimelineTests {
         #expect(entries.map(\.id) == ["day-\(at(day: 22, hour: 8))", "3", "day-\(at(day: 21, hour: 10))", "2", "1"])
     }
 
+    /// The time stands once: beside the date for the open message right below,
+    /// at the message itself for a second one of the day and for a closed one.
+    @Test func theTimeStandsBesideTheDateForTheOpenMessageBelow() {
+        let all = [mail("1", at(day: 20, hour: 9)), mail("2", at(day: 21, hour: 9)), mail("3", at(day: 21, hour: 10))]
+        let entries = timeline(all, Stapel(offen: ["2", "3"]), order: .oldestFirst, calendar: calendar)
+        #expect(timeBesideDate(entries) == ["day-\(at(day: 21, hour: 9))", "2"])
+    }
+
     /// The bundle is decided in time order, so the same messages are bundled
     /// either way round, and the first message stays visible.
     @Test func theBundleIsTheSameInBothDirections() {
