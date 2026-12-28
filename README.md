@@ -767,6 +767,12 @@ kommt als `Event::FoldersChanged` in die Ordnerliste. Erlaubt der Server keine
 Unterordner, geht die Mail wie früher ins Archiv selbst. Gmails „Alle Nachrichten“
 bekommt keine Jahre. Prüfen: `crates/mail-core/tests/archive_by_year_against_servers.rs`.
 
+**Ordnernamen mit Umlauten** (Bug #2021): IMAP schickt „Müller“ als `M&APw-ller` (modifiziertes
+UTF-7). `mail-proto` dekodiert nur den Anzeigenamen (`Folder::name`) und kodiert ihn beim Anlegen.
+`Folder::path` bleibt roh, denn damit wird der Server angesprochen, und so steht er auch im
+Speicher. Was sich nicht dekodieren lässt, bleibt stehen, wie es kam. JMAP liefert lesbare Namen,
+dort wird nichts dekodiert. Prüfen: `crates/mail-core/tests/folder_names_against_servers.rs`.
+
 **„Verschieben nach“ zeigt denselben Baum wie die Ordnerliste** (#12045): Unterordner
 direkt unter ihrem Elternordner, Geschwister nach Namen, Jahre also aufsteigend, immer
 offen. Desktop und Android rücken ein; ein iOS-Menü kann das nicht und nennt den Weg
