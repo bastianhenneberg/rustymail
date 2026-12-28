@@ -1,8 +1,9 @@
 //! Expanding and collapsing the accounts in the sidebar (#11696).
 //!
 //! Every account collapses through the arrow at its header, no matter which
-//! one is selected; several can be open at once. A click on the header
-//! selects the account and expands it; it only closes through the arrow.
+//! one is selected; several can be open at once. A click on the title does
+//! the same (#12049), and when it expands, it also shows the inbox of the
+//! account. Closing changes nothing else, through either of them.
 //!
 //! The state belongs to the device and the interface and is therefore kept,
 //! like light/dark, in a file next to the database ([`CollapseState::file`]),
@@ -123,7 +124,58 @@ pub(crate) fn to_open(folder: &[FolderInfo], target: Option<&str>) -> Option<Str
         .map(|folder| folder.id.clone())
 }
 
+/// The tooltip of the arrow and the title: what the next click does.
+pub(crate) fn toggle_hint(is_open: bool) -> &'static str {
+    if is_open {
+        mail_texts::collapse()
+    } else {
+        mail_texts::expand()
+    }
+}
+
+/// What a click on the title of an account does.
+#[derive(Debug, PartialEq, Eq)]
+enum TitleClick {
+    /// Only that: whoever closes stays in the folder they are in.
+    Collapse,
+    /// Expand and show the inbox of the account that is already selected.
+    ShowInbox(String),
+    /// Expand and select the account; that opens its inbox. Also for a
+    /// selected one whose folder list never came: this is the new attempt.
+    SelectAccount,
+}
+
+/// `selected_folders`: the folders of the account if it is the selected one.
+fn title_click(is_open: bool, selected_folders: Option<&[FolderInfo]>) -> TitleClick {
+    if is_open {
+        return TitleClick::Collapse;
+    }
+    selected_folders
+        .and_then(|folders| to_open(folders, None))
+        .map_or(TitleClick::SelectAccount, TitleClick::ShowInbox)
+}
+
 impl Mailbox {
+    /// A click on the title of an account in the sidebar.
+    pub(crate) fn title_clicked(
+        &mut self,
+        account_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let selected = self.selected_account.as_ref() == Some(&account_id);
+        let click = title_click(
+            self.sidebar_collapse.is_open(&account_id),
+            selected.then_some(self.folder.as_slice()),
+        );
+        self.collapse_account(&account_id, click != TitleClick::Collapse, window, cx);
+        match click {
+            TitleClick::Collapse => {}
+            TitleClick::ShowInbox(folder_id) => self.choose_folder(folder_id, window, cx),
+            TitleClick::SelectAccount => self.choose_account(account_id, window, cx),
+        }
+    }
+
     /// The folders of an account, as far as known.
     pub(crate) fn folders_of(&self, account_id: &str) -> &[FolderInfo] {
         if self.selected_account.as_deref() == Some(account_id) && !self.folder.is_empty() {
@@ -179,14 +231,10 @@ impl Mailbox {
             )
             .accessibility_label(mail_texts::folders_of(&account.label))
             .aria_expanded(is_open)
-            .tooltip(if is_open {
-                mail_texts::collapse()
-            } else {
-                mail_texts::expand()
-            })
+            .tooltip(toggle_hint(is_open))
             .on_click(cx.listener(move |this, _, window, cx| {
                 // Otherwise the header below would take the same click and
-                // select.
+                // toggle back.
                 cx.stop_propagation();
                 let is_open = !this.sidebar_collapse.is_open(&id);
                 this.collapse_account(&id, is_open, window, cx)
@@ -468,6 +516,31 @@ mod tests {
         ];
         assert_eq!(inbox_unread(&list), 3);
         assert_eq!(inbox_unread(&[]), 0);
+    }
+
+    #[test]
+    fn a_click_on_an_open_title_only_collapses() {
+        let list = [folder("k/INBOX", FolderRole::Inbox, 0)];
+        // Selected or not, folders known or not: no folder is opened.
+        for selected_folders in [Some(&list[..]), Some(&[]), None] {
+            assert_eq!(title_click(true, selected_folders), TitleClick::Collapse);
+        }
+    }
+
+    #[test]
+    fn a_click_on_a_closed_title_leads_to_the_inbox() {
+        let list = [
+            folder("k/Archiv", FolderRole::Archive, 0),
+            folder("k/INBOX", FolderRole::Inbox, 0),
+        ];
+        assert_eq!(
+            title_click(false, Some(&list)),
+            TitleClick::ShowInbox("k/INBOX".into())
+        );
+        // Another account, or one whose folder list never came: selecting it
+        // fetches the list and opens the inbox.
+        assert_eq!(title_click(false, None), TitleClick::SelectAccount);
+        assert_eq!(title_click(false, Some(&[])), TitleClick::SelectAccount);
     }
 
     #[test]
