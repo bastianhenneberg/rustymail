@@ -156,6 +156,7 @@
     <string name="image">Image</string>
     <string name="image_with_name">Image: %1$s</string>
     <string name="images_blocked">Images blocked: they tell the sender when you read.</string>
+    <string name="images_blocked_short">Images blocked</string>
     <string name="images_load_automatically_from">Images from %1$s load automatically.</string>
     <string name="imap_and_smtp">IMAP and SMTP</string>
     <string name="in_reply_to">to %1$s</string>
@@ -333,6 +334,7 @@
     <string name="send_anyway">Send anyway</string>
     <string name="sender_name_optional">Name as sender (optional)</string>
     <string name="sender_not_verified_images_off">Sender not verified, images stay off. The mail names %1$s, but your mail server could not confirm it.</string>
+    <string name="sender_not_verified_short">Sender not verified</string>
     <string name="sending_broke_off_at">Sending broke off during the attempt on %1$s, and the mail is not in “Sent”. Nobody knows whether it arrived.</string>
     <string name="sent_done">Sent.</string>
     <string name="server">Server</string>
@@ -451,6 +453,7 @@
     <string name="update_waiting_for_confirmation">Waiting for you to confirm. RustyMail closes afterwards.</string>
     <string name="username_empty_address">Username (empty: the address)</string>
     <string name="version">Version</string>
+    <string name="view_options">View</string>
     <string name="weekday_day_time_pattern">dd/MM HH:mm</string>
     <string name="weekday_short_friday">Fri</string>
     <string name="weekday_short_monday">Mon</string>

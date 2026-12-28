@@ -3126,6 +3126,21 @@ pub fn until_in(language: Language, when: impl std::fmt::Display) -> String {
     }
 }
 
+/// Anzeige
+///
+/// The button at an open message; it folds out images, signature, history and the plain view.
+pub fn view_options() -> &'static str {
+    view_options_in(crate::language())
+}
+
+/// [`view_options`] in a given language.
+pub fn view_options_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Anzeige",
+        Language::English => "View",
+    }
+}
+
 /// Fr
 pub fn weekday_short_friday() -> &'static str {
     weekday_short_friday_in(crate::language())

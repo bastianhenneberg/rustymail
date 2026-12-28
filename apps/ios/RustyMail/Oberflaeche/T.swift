@@ -296,6 +296,8 @@ enum T {
     }
     /// Bilder gesperrt: Sie verraten dem Absender, wann du liest.
     static var imagesBlocked: String { NSLocalizedString("images_blocked", comment: "") }
+    /// Bilder gesperrt
+    static var imagesBlockedShort: String { NSLocalizedString("images_blocked_short", comment: "") }
     /// Bilder von {sender} laden automatisch.
     static func imagesLoadAutomaticallyFrom(_ sender: String) -> String {
         String.localizedStringWithFormat(NSLocalizedString("images_load_automatically_from", comment: ""), sender)
@@ -662,6 +664,8 @@ enum T {
     static var send: String { NSLocalizedString("send", comment: "") }
     /// Absendername
     static var senderName: String { NSLocalizedString("sender_name", comment: "") }
+    /// Absender nicht bestätigt
+    static var senderNotVerifiedShort: String { NSLocalizedString("sender_not_verified_short", comment: "") }
     /// Absender nicht bestätigt, Bilder bleiben aus. Die Mail nennt {sender}, aber dein Mailserver konnte das nicht bestätigen.
     static func senderUnverifiedImagesOff(_ sender: String) -> String {
         String.localizedStringWithFormat(NSLocalizedString("sender_unverified_images_off", comment: ""), sender)
@@ -886,6 +890,8 @@ enum T {
     static var unreadA11y: String { NSLocalizedString("unread_a11y", comment: "") }
     /// Benutzer (leer: die Adresse)
     static var userEmptyIsAddress: String { NSLocalizedString("user_empty_is_address", comment: "") }
+    /// Anzeige
+    static var viewOptions: String { NSLocalizedString("view_options", comment: "") }
     /// Ansehen
     static var viewSignature: String { NSLocalizedString("view_signature", comment: "") }
     /// {weekday} {date}

@@ -522,6 +522,22 @@ de = "Nicht mehr automatisch laden"
 en = "Stop loading automatically"
 on = ["desktop", "android", "ios"]
 
+[view_options]
+de = "Anzeige"
+en = "View"
+on = ["desktop", "android", "ios"]
+note = "The button at an open message; it folds out images, signature, history and the plain view."
+
+[images_blocked_short]
+de = "Bilder gesperrt"
+en = "Images blocked"
+on = ["android", "ios"]
+
+[sender_not_verified_short]
+de = "Absender nicht bestätigt"
+en = "Sender not verified"
+on = ["android", "ios"]
+
 [images_blocked]
 de = "Bilder gesperrt: Sie verraten dem Absender, wann du liest."
 en = "Images blocked: they tell the sender when you read."
