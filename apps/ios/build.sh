@@ -45,6 +45,9 @@
 #   ./build.sh --testserver emptytrash  "Papierkorb leeren" (#12027). The mail
 #                                  comes from docs/empty_trash_testpost.py,
 #                                  GreenMail is on 18993 (IMAPS) and 18465 (SMTPS).
+#   ./build.sh --testserver reopen  A mail with approved images, opened again and again
+#                                  (#2028). The mail comes from docs/reopen_testpost.py,
+#                                  whose image server runs on this Mac (19028).
 #   ./build.sh ipa                 Geräte-App (arm64, Release) ohne Signatur als
 #                                  build/RustyMail.ipa. Wer sie installiert,
 #                                  signiert mit der eigenen Apple-ID und
@@ -223,7 +226,7 @@ for schritt in "$@"; do
             { zusammenfassung "$ergebnisse/einheit.xcresult"; exit 1; }
         zusammenfassung "$ergebnisse/einheit.xcresult"
         ;;
-    rundgang | freigabe | editor | gesendet | nachzug | sortierung | nachholen | parity | sprache | assistent | accountsync | listposition | emptytrash)
+    rundgang | freigabe | editor | gesendet | nachzug | sortierung | nachholen | parity | sprache | assistent | accountsync | listposition | emptytrash | reopen)
         if [ "$schritt" != freigabe ] && [ "$testserver" != true ]; then
             echo "$schritt nur mit --testserver" >&2
             exit 2
@@ -245,6 +248,7 @@ for schritt in "$@"; do
         accountsync) test_name=AccountSyncTour ;;
         listposition) test_name=ListPositionTour ;;
         emptytrash) test_name=EmptyTrashTour ;;
+        reopen) test_name=${RUSTYMAIL_UITEST:-ReopenTour} ;;
         *) test_name=${RUSTYMAIL_UITEST:-EditorRundgang} ;;
         esac
         buendel="$ergebnisse/$schritt.xcresult"

@@ -186,6 +186,9 @@ apps/ios/build.sh --testserver sortierung  # Filtern und sortieren; vorher
 apps/ios/build.sh --testserver parity     # Zeitleiste, Zahl, Reihenfolge, Bilder, Anhänge,
                                         # Auswahl, Mailschrift, Assistent (schickt nichts);
                                         # vorher docs/parity_testpost.py
+apps/ios/build.sh --testserver reopen     # Mails mit freigegebenen Bildern mehrmals öffnen; vorher
+                                        # docs/reopen_testpost.py deliver, und auf dem Mac
+                                        # docs/reopen_testpost.py serve
 apps/ios/build.sh --testserver nachholen   # Ältere Mails nachholen; vorher
                                         # docs/nachholen_testpost.py, und auf dem Mac
                                         # docs/nachholen_vermittler.py vor GreenMail
@@ -236,8 +239,11 @@ Linux-Rechner per `ssh -R` durchgereicht) und das Passwort des Benutzers
   nur `image/*`, nie an `.invalid`. Ein angetippter Verweis fragt vorher.
   Anders als Android passt WebKit eine Mail mit fester Breite bei
   `width=device-width` nicht ein, auch ohne `initial-scale`: Sie liefe rechts
-  über. `Blattwache` lädt sie deshalb noch einmal mit ihrer eigenen Breite im
-  `viewport` (gemessen 19.12.2026, iOS 27.2). Stirbt
+  über. `Blattwache` setzt deshalb ihre eigene Breite in den `viewport`, sobald
+  das letzte Bild da oder aufgegeben ist — am stehenden Dokument, nicht durch
+  neues Laden: Sonst verschwände die Mail und alle Bilder würden ein zweites
+  Mal geholt (#2028). Dunkel wird eine Mail nur mit eigenen dunklen Farben
+  (`prefers-color-scheme`, `light-dark()`); `color-scheme` allein genügt nicht. Stirbt
   der Zeichenprozess dreimal an einer Mail, erscheint sie schlicht.
 - Ein Gespräch ist ein Stapel wie unter Android (`Stapel.swift`): Neueste und
   ungelesene offen, Bekanntes eine Zeile, viel Bekanntes ein Bündel. Was
