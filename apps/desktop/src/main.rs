@@ -4077,6 +4077,10 @@ impl Mailbox {
 
             let header = h_flex()
                 .id(("konto", index))
+                // For a screen reader the same as the arrow.
+                .role(Role::Button)
+                .aria_label(mail_texts::folders_of(&account.label))
+                .aria_expanded(expanded)
                 .h(px(26.0))
                 .pl_1()
                 .pr_2()
@@ -4091,6 +4095,7 @@ impl Mailbox {
                 .child(collapse_button)
                 .child(
                     div()
+                        .id(("account-title", index))
                         .flex_1()
                         .truncate()
                         .text_xs()
@@ -4100,7 +4105,13 @@ impl Mailbox {
                         } else {
                             theme.muted_foreground
                         })
-                        .child(account.label.clone()),
+                        .child(account.label.clone())
+                        // Here and not at the header: the buttons in it have
+                        // their own.
+                        .tooltip(move |window, cx| {
+                            let text = sidebar_collapse::toggle_hint(expanded);
+                            gpui_kit::component::tooltip::Tooltip::new(text).build(window, cx)
+                        }),
                 )
                 .when(unread > 0, |header| {
                     header.child(
@@ -4124,11 +4135,7 @@ impl Mailbox {
                 })
                 .child(sync_button)
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    if this.settings.is_some() {
-                        this.open_settings(Some(id.clone()), window, cx);
-                    }
-                    this.collapse_account(&id, true, window, cx);
-                    this.choose_account(id.clone(), window, cx)
+                    this.title_clicked(id.clone(), window, cx)
                 }));
 
             let mut group = v_flex()

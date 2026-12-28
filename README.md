@@ -682,9 +682,10 @@ anderen bleiben hell, als helle Fläche unter dem dunklen Kopf: Ihre Farben umzu
 Schrift unlesbar, wo die Mail sie selbst gesetzt hat, und dreht Bilder und
 Markenfarben mit.
 
-**Seitenleiste** (Desktop, `klappen.rs`): Jedes Konto klappt über den Pfeil an
-seinem Kopf auf und zu, gleich welches gewählt ist. Ein Klick auf den Kopf wählt
-das Konto und klappt es auf, zu geht es nur über den Pfeil. Zugeklappt steht am
+**Seitenleiste** (Desktop, `sidebar_collapse.rs`): Jedes Konto klappt über den
+Pfeil an seinem Kopf auf und zu, gleich welches gewählt ist. Ein Klick auf den
+Titel klappt ebenso; beim Aufklappen zeigt er dazu den Posteingang des Kontos
+(der Pfeil nicht), beim Zuklappen bleibt die Ansicht, wie sie ist. Zugeklappt steht am
 Kopf, wie viele Mails im Eingang ungelesen sind. Der Zustand steht je Konto in
 `<Datenverzeichnis>/seitenleiste`. Beim Start holt die App die Ordnerlisten aller
 Konten; abgeglichen wird weiter nur das gewählte, die Zahlen der anderen sind
