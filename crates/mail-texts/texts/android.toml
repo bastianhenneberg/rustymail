@@ -157,9 +157,14 @@ de = "Der Anhang ließ sich auf dem Gerät nicht ablegen."
 en = "The attachment could not be stored on this device."
 
 [sender_not_verified_images_off]
-de = "Absender nicht bestätigt, Bilder bleiben aus. Die Mail nennt {sender}, aber dein Mailserver konnte das nicht bestätigen."
-en = "Sender not verified, images stay off. The mail names {sender}, but your mail server could not confirm it."
-note = "Before: two literals joined with +."
+de = "Vom Mailserver nicht bestätigt: {sender}"
+en = "Not verified by the mail server: {sender}"
+note = "One line above the buttons of the view panel; the address may be cut off at the end."
+
+[always_load]
+de = "Immer laden"
+en = "Always load"
+note = "Small button beside „Bilder laden“: the images of this sender from now on. Read aloud it says always_load_from."
 
 [back]
 de = "Zurück"

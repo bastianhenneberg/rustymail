@@ -15,6 +15,7 @@
     <string name="allow">Erlauben</string>
     <string name="allow_installing">Installieren erlauben</string>
     <string name="allow_installing_explained">Damit RustyMail neue Versionen selbst installieren kann, braucht es einmal deine Erlaubnis. Schalte sie auf der nächsten Seite ein und geh zurück. Das Update lädt dann von selbst.</string>
+    <string name="always_load">Immer laden</string>
     <string name="always_load_from">Immer von %1$s laden</string>
     <plurals name="and_more">
         <item quantity="one">… und %1$d weitere</item>
@@ -333,7 +334,7 @@
     <string name="send">Senden</string>
     <string name="send_anyway">Trotzdem senden</string>
     <string name="sender_name_optional">Name im Absender (freiwillig)</string>
-    <string name="sender_not_verified_images_off">Absender nicht bestätigt, Bilder bleiben aus. Die Mail nennt %1$s, aber dein Mailserver konnte das nicht bestätigen.</string>
+    <string name="sender_not_verified_images_off">Vom Mailserver nicht bestätigt: %1$s</string>
     <string name="sender_not_verified_short">Absender nicht bestätigt</string>
     <string name="sending_broke_off_at">Beim Versuch am %1$s brach das Senden ab, und in „Gesendet“ liegt die Mail nicht. Ob sie angekommen ist, weiss niemand.</string>
     <string name="sent_done">Gesendet.</string>

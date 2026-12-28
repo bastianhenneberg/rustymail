@@ -302,6 +302,13 @@ private fun Postfach(
                     seen: Boolean,
                 ) = postfach.flags.setSeen(threadIds, seen)
 
+                override fun answer(
+                    threadId: String,
+                    kind: ComposeKind,
+                ) = postfach.reply.target(threadId) { kontoId, messageId ->
+                    navigation.oeffnen(Route.Schreiben(Schreibauftrag.Vorlage(kontoId, kind, messageId)))
+                }
+
                 override fun setFlagged(
                     threadIds: List<String>,
                     flagged: Boolean,

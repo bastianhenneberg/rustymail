@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -33,6 +34,8 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import de.rustymail.app.materialDismiss
 import de.rustymail.app.nachricht
 import de.rustymail.core.AttachmentInfo
@@ -41,6 +44,7 @@ import de.rustymail.core.Body
 import de.rustymail.core.ComposeKind
 import de.rustymail.core.MailDocument
 import de.rustymail.core.MessageInfo
+import de.rustymail.core.QuoteFold
 import de.rustymail.core.RemoteContentPermission
 import de.rustymail.core.RemoteContentState
 import de.rustymail.core.TextSection
@@ -494,7 +498,8 @@ class GespraechScreenTest {
         compose.onNodeWithText("Bilder laden").assertExists()
         openPanel()
         compose.onAllNodesWithText("Bilder laden").assertCountEquals(1)
-        compose.onNodeWithText("Immer von shop@beispiel.example laden").performScrollTo().performClick()
+        compose.onNodeWithText("Immer laden").assertExists()
+        compose.onNodeWithContentDescription("Immer von shop@beispiel.example laden").performScrollTo().performClick()
         assertEquals(listOf("shop@beispiel.example" to true), freigegeben)
     }
 
@@ -512,12 +517,36 @@ class GespraechScreenTest {
     @Test
     fun ein_nicht_bestaetigter_absender_wird_genannt_und_bleibt_ohne_bilder() {
         fremdeMail(RemoteContentPermission.UNVERIFIED, erlaubt = false)
-        // The narrow line names it; tapping it shows the reason in full.
+        // The narrow line names it; tapping it opens the panel, which names the address.
         compose.onNodeWithText("Absender nicht bestätigt").performScrollTo().performClick()
-        compose.onNodeWithText("Absender nicht bestätigt, Bilder bleiben aus", substring = true).assertExists()
-        compose.onNodeWithText("Immer von", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Vom Mailserver nicht bestätigt: shop@beispiel.example").assertExists()
+        compose.onNodeWithText("Immer laden").assertDoesNotExist()
         compose.onNodeWithText("Bilder laden").performScrollTo().performClick()
         assertEquals(setOf("n1"), bilder.erlaubt.value)
+    }
+
+    /** #12053: Each choice was a row of its own, 48 dp high; now small buttons, close together. */
+    @Test
+    @Config(qualifiers = "+w411dp-h914dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) // real widths of the texts
+    fun the_open_panel_is_one_line_and_rows_of_small_buttons() {
+        bilder.stand.value =
+            mapOf("n1" to RemoteContentState("n1", "shop@beispiel.example", RemoteContentPermission.ALLOWED))
+        bilder.erlauben("n1")
+        val fold = QuoteFold(null, 0u, "<p>kurz</p>", "Lena Sommer · Werkstatt")
+        zeigen(nachricht("n1", mitHtml("""<img src="https://tracker.example/p.gif">""")).copy(quoteFold = fold))
+        openPanel()
+        val note = compose.onNodeWithText("Bilder von shop@beispiel.example laden automatisch.").getBoundsInRoot()
+        val chips =
+            listOf("Nicht mehr automatisch laden", "Ganze Signatur", "Schlichte Ansicht")
+                .map { compose.onNodeWithText(it).assertIsDisplayed().getBoundsInRoot() }
+        chips.forEach { assertTrue("${it.height}", it.height <= 36.dp) }
+        val rows = chips.map { it.top }.distinct()
+        assertEquals("three buttons in two rows", 2, rows.size)
+        assertTrue("${rows[1] - rows[0]}", rows[1] - rows[0] <= 44.dp)
+        assertTrue("${rows[0] - note.bottom}", rows[0] - note.bottom <= 8.dp)
+        // The second reason would be a second line.
+        compose.onNodeWithText("Signatur wie zuvor", substring = true).assertDoesNotExist()
     }
 
     /** #12048: The mail begins below one short header, whatever there is to choose about it. */

@@ -135,6 +135,9 @@ class PostfachViewModel(
             zaehlen()
         }
 
+    /** Answering from the list. */
+    val reply = ListReply(zustandFluss, quelle, viewModelScope, texts)
+
     /** Filter und Sortierung. */
     val liste = Listenwahl(zustandFluss, quelle, viewModelScope, texts) { versuchen { lokalLesen(vonVorn = true) } }
 

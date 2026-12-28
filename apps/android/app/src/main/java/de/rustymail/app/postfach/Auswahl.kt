@@ -1,12 +1,8 @@
 package de.rustymail.app.postfach
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -24,10 +20,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxDefaults
-import androidx.compose.material3.SwipeToDismissBoxState
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -36,10 +28,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -217,63 +207,3 @@ internal fun Ordnerwahl(
         confirmButton = { TextButton(onClick = schliessen) { Text(stringResource(R.string.cancel)) } },
     )
 }
-
-/** Nach rechts ins Archiv, nach links in den Papierkorb — mit Rückgängig in der Leiste. */
-@Composable
-internal fun Wischbar(
-    threadId: String,
-    aktionen: PostfachAktionen,
-    inhalt: @Composable () -> Unit,
-) {
-    // Nicht rememberSwipeToDismissBoxState: Das ist rememberSaveable, und die Liste hebt
-    // es je Schlüssel auf. Kommt ein Gespräch nach „Rückgängig" zurück, stünde es noch auf
-    // „weggewischt" — und ginge gleich wieder ins Archiv.
-    val schwelle = SwipeToDismissBoxDefaults.positionalThreshold
-    val zustand = remember(threadId) { SwipeToDismissBoxState(SwipeToDismissBoxValue.Settled, schwelle) }
-    SwipeToDismissBox(
-        state = zustand,
-        backgroundContent = {
-            val (farbe, symbol, text, rechts) =
-                when (zustand.dismissDirection) {
-                    SwipeToDismissBoxValue.EndToStart -> {
-                        Hintergrund(
-                            MaterialTheme.colorScheme.errorContainer,
-                            Icons.Filled.Delete,
-                            stringResource(R.string.delete),
-                            true,
-                        )
-                    }
-
-                    else -> {
-                        Hintergrund(
-                            MaterialTheme.colorScheme.tertiaryContainer,
-                            Symbole.Archiv,
-                            stringResource(R.string.archive),
-                            false,
-                        )
-                    }
-                }
-            Row(
-                Modifier.fillMaxSize().background(farbe).padding(horizontal = 24.dp),
-                horizontalArrangement = if (rechts) Arrangement.End else Arrangement.Start,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(symbol, contentDescription = text)
-            }
-        },
-        onDismiss = { richtung ->
-            when (richtung) {
-                SwipeToDismissBoxValue.StartToEnd -> aktionen.wegraeumen(listOf(threadId), Ziel.ARCHIV)
-                SwipeToDismissBoxValue.EndToStart -> aktionen.wegraeumen(listOf(threadId), Ziel.PAPIERKORB)
-                SwipeToDismissBoxValue.Settled -> Unit
-            }
-        },
-    ) { inhalt() }
-}
-
-private data class Hintergrund(
-    val farbe: androidx.compose.ui.graphics.Color,
-    val symbol: ImageVector,
-    val text: String,
-    val rechts: Boolean,
-)
