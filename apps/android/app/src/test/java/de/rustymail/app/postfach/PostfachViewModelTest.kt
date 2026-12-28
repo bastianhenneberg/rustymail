@@ -13,8 +13,11 @@ import de.rustymail.app.ui.Texts
 import de.rustymail.app.unbenutzterKern
 import de.rustymail.app.zeile
 import de.rustymail.core.Body
+import de.rustymail.core.ComposeKind
 import de.rustymail.core.CoreException
 import de.rustymail.core.CoreInterface
+import de.rustymail.core.Draft
+import de.rustymail.core.DraftContent
 import de.rustymail.core.Event
 import de.rustymail.core.FolderInfo
 import de.rustymail.core.FolderRole
@@ -104,6 +107,24 @@ class PostfachViewModelTest {
             }
 
             override suspend fun drafts(folderId: String) = entwuerfe
+
+            override suspend fun openDraft(
+                folderId: String,
+                key: String,
+            ) = Draft(
+                id = "draft-$key",
+                state = 1,
+                content = DraftContent("k1", ComposeKind.NEW, null, "", "", "", "", "", false, null),
+                attachments = emptyList(),
+                images = emptyList(),
+                losesFormatting = false,
+                sendingUnclearSince = null,
+            )
+
+            override suspend fun discardDraft(draftId: String) {
+                entwuerfe = entwuerfe.filter { "draft-${it.threadId}" != draftId }
+                abgeglichen += "discard $draftId"
+            }
 
             override suspend fun preload(
                 folderId: String,
@@ -459,6 +480,22 @@ class PostfachViewModelTest {
             moveMayRun.complete(Unit)
             testScheduler.advanceUntilIdle()
             assertEquals(listOf("b"), rowsOf(postfach))
+        }
+
+    /** The copy on the server goes at once, as on iOS, not only with the next sync (#12070). */
+    @Test
+    fun a_discarded_draft_leaves_the_server_too() =
+        runTest(haupt.dispatcher) {
+            beimServer = listOf(zeile("x"), zeile("y"))
+            val postfach = postfach()
+            testScheduler.advanceUntilIdle()
+            postfach.ordnerWaehlen("k1/Drafts")
+            testScheduler.advanceUntilIdle()
+            abgeglichen.clear()
+            postfach.umzug.entwuerfeVerwerfen(listOf("x"))
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("y"), rowsOf(postfach))
+            assertEquals(listOf("discard draft-x", "Entwürfe von k1"), abgeglichen)
         }
 
     /** What the core could not move is in the list again. */
