@@ -645,7 +645,9 @@ Signatur, ausgeblendeter Verlauf und schlichte Ansicht liegen in allen drei
 Apps in einem Feld, das der Knopf „Anzeige“ rechts im Kopf der Nachricht
 aufklappt. Zugeklappt kostet es keine Zeile; in der Akzentfarbe steht der
 Knopf, solange etwas gekürzt ist. Nur gesperrte Bilder behalten eine eigene
-schmale Zeile mit „Bilder laden“. Testpost dazu: `docs/reading_header_testpost.py`.
+schmale Zeile mit „Bilder laden“; ein Klick auf die Zeile klappt dasselbe Feld
+auf. Am Desktop trägt der Knopf seinen Namen, denn der Pfeil allein ist dort
+leicht zu übersehen. Testpost dazu: `docs/reading_header_testpost.py`.
 
 **Was ein Bild ist, sagen die ersten Bytes**, nicht der `Content-Type`
 (`mail_proto::image::media_type`): Speicherdienste liefern Logos gern als

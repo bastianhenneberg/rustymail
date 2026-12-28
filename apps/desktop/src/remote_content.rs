@@ -1,5 +1,5 @@
-//! Loading a sender's remote images without asking (#11657): the bar above
-//! the mail and the list in the settings.
+//! Loading a sender's remote images without asking (#11657): what the
+//! view panel offers about them and the list in the settings.
 //!
 //! Whether the permission applies to a message is decided by the core
 //! (`mail_core::remote_content`); it knows whether the sender is genuine. This
@@ -8,12 +8,11 @@
 
 use std::collections::HashMap;
 
-use gpui_kit::component::button::Button;
-use gpui_kit::component::{ActiveTheme, Sizable, h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::component::{Sizable, h_flex, v_flex};
 use gpui_kit::*;
 use mail_core::{MessageInfo, RemoteContentPermission, RemoteContentState};
 
+use crate::view_panel::RemoteImages;
 use crate::{Mailbox, Symbol, from_the_network, quiet, tool};
 
 #[derive(Default)]
@@ -80,7 +79,7 @@ impl Mailbox {
     }
 
     /// The counterpart to `allow_remote_images`: the mail is shown without
-    /// remote images again, and the bar offers them.
+    /// remote images again, and the view panel offers them.
     fn block_remote_images(&mut self, message_id: &str, cx: &mut Context<Self>) {
         self.remote_images.remove(message_id);
         self.images
@@ -94,7 +93,7 @@ impl Mailbox {
 
     /// Allows a sender or takes it back, and catches up the open thread and
     /// the settings.
-    fn change_remote_content(
+    pub(crate) fn change_remote_content(
         &mut self,
         sender: String,
         always: bool,
@@ -146,113 +145,29 @@ impl Mailbox {
         );
     }
 
-    /// For the view panel: images of this sender load without asking, and
-    /// the way to take that back.
-    pub(crate) fn automatic_images_row(
-        &self,
-        position: usize,
-        message: &MessageInfo,
-        cx: &mut Context<Self>,
-    ) -> Option<(String, Button)> {
-        let state = self
-            .remote_content_permissions
-            .for_message(&message.id)
-            .filter(|state| state.permission == RemoteContentPermission::Allowed)?;
-        // Many images are known only to the drawing, and it names no more than
-        // the missing ones: count what has been loaded, too.
-        let loaded = self
-            .images
-            .keys()
-            .any(|(id, source)| *id == message.id && from_the_network(source));
-        if !loaded && self.foreign_image_sources(message).is_empty() {
-            return None;
-        }
-        let sender = state.sender.clone();
-        let button = Button::new(("bilder-nicht-mehr", position)) // i18n: keep — element id
-            .outline()
-            .xsmall()
-            .label(mail_texts::stop_loading_automatically())
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.change_remote_content(sender.clone(), false, window, cx)
-            }));
-        Some((
-            mail_texts::images_load_automatically_from(&state.sender),
-            button,
-        ))
-    }
-
-    /// Above a mail whose remote images are blocked. Inline images do not
-    /// count. The bar spans the full width, like the content bar in
-    /// Thunderbird and Outlook.
-    pub(crate) fn images_bar(
-        &self,
-        position: usize,
-        message: &MessageInfo,
-        cx: &mut Context<Self>,
-    ) -> Option<Div> {
-        let foreign = self.foreign_image_sources(message).len();
+    /// For the view panel (`view_panel.rs`): what there is to choose about the
+    /// remote images of a message. Inline images do not count.
+    pub(crate) fn remote_images_of(&self, message: &MessageInfo) -> Option<RemoteImages> {
         let state = self.remote_content_permissions.for_message(&message.id);
         let permission = state.map_or(RemoteContentPermission::NotAllowed, |state| {
             state.permission
         });
         let sender = state.map(|state| state.sender.clone()).unwrap_or_default();
-        let loaded = self.remote_images.contains(&message.id);
-        if foreign == 0 || loaded {
-            return None;
+        let missing = !self.foreign_image_sources(message).is_empty();
+        if permission == RemoteContentPermission::Allowed {
+            // Many images are known only to the drawing, and it names no more
+            // than the missing ones: count what has been loaded, too.
+            let loaded = self
+                .images
+                .keys()
+                .any(|(id, source)| *id == message.id && from_the_network(source));
+            return (missing || loaded).then_some(RemoteImages::Automatic { sender });
         }
-
-        let text = match permission {
-            RemoteContentPermission::Unverified => {
-                mail_texts::sender_unconfirmed_images_off(&sender)
-            }
-            _ => mail_texts::external_images_not_loaded(foreign as u64),
-        };
-        let theme = cx.theme();
-        let bar = h_flex()
-            .w_full()
-            .flex_wrap()
-            .gap_3()
-            .px_8()
-            .py_2()
-            .items_center()
-            .border_t_1()
-            .border_color(theme.border)
-            .bg(theme.secondary)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(240.0))
-                    .whitespace_normal()
-                    .child(quiet(text, cx)),
-            );
-        let id = message.id.clone();
-        let buttons = h_flex()
-            .flex_wrap()
-            .gap_2()
-            .child(
-                Button::new(("bilder", position))
-                    .outline()
-                    .xsmall()
-                    .label(mail_texts::load_images())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.allow_remote_images(id.clone(), window, cx)
-                    })),
-            )
-            .when(
-                permission == RemoteContentPermission::NotAllowed && !sender.is_empty(),
-                |buttons| {
-                    buttons.child(
-                        Button::new(("bilder-immer", position))
-                            .outline()
-                            .xsmall()
-                            .label(mail_texts::always_load_from(crate::short(&sender)))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.change_remote_content(sender.clone(), true, window, cx)
-                            })),
-                    )
-                },
-            );
-        Some(bar.child(buttons))
+        // A single "load" is not worth a word once it is done.
+        (missing && !self.remote_images.contains(&message.id)).then_some(RemoteImages::Blocked {
+            sender,
+            verified: permission != RemoteContentPermission::Unverified,
+        })
     }
 
     /// The list in the settings under "Lesen". Applies to all accounts on

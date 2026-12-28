@@ -104,7 +104,7 @@ use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::scroll::{ScrollableElement, Scrollbar, ScrollbarMode};
 use gpui_kit::component::select::SelectEvent;
 use gpui_kit::component::{
-    ActiveTheme, Disableable, Icon, Selectable, Sizable, Theme, ThemeMode, h_flex, v_flex,
+    ActiveTheme, Disableable, Icon, Sizable, Theme, ThemeMode, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -5301,28 +5301,8 @@ impl Mailbox {
         let in_original = is_html && self.original_view;
         // What can be changed about the view sits in one panel behind this
         // button; closed it takes no room (#12048).
-        let panel_open = self.view_panel_open.contains(&message.id);
-        let panel_id = message.id.clone();
-        let view_button =
-            self.has_view_options(message).then(|| {
-                tool(
-                    ("ansicht", position),
-                    if panel_open {
-                        Symbol::ChevronUp
-                    } else {
-                        Symbol::ChevronDown
-                    },
-                    mail_texts::view_options(),
-                )
-                .xsmall()
-                .selected(panel_open)
-                .when(self.is_shortened(message), |button| {
-                    button.text_color(theme.primary)
-                })
-                .on_click(cx.listener(move |this, _, _window, cx| {
-                    this.toggle_view_panel(panel_id.clone(), cx)
-                }))
-            });
+        let view_options = self.view_options(message);
+        let view_button = self.view_button(position, message, &view_options, cx);
         // The first message of a day has its time beside the date.
         let time = (!time_above).then(|| {
             div()
@@ -5491,8 +5471,7 @@ impl Mailbox {
             preamble = preamble.child(attachment_row);
         }
 
-        let images_bar = self.images_bar(position, message, cx);
-        let view_panel = panel_open.then(|| self.view_panel(position, message, cx));
+        let view_bar = self.view_bar(position, message, &view_options, cx);
         let mail = match &message.body {
             mail_core::Body::Html { .. } if in_original => v_flex()
                 .w_full()
@@ -5527,11 +5506,10 @@ impl Mailbox {
             .when(!preamble_empty, |card| {
                 card.child(indented().pb_2().child(preamble))
             })
-            .children(images_bar)
-            // Above the mail, like the images bar: there it stands on the
-            // app's background and not on the mail's foreign one, and with
-            // the history expanded "ausblenden" stays within reach.
-            .children(view_panel);
+            // Above the mail: there it stands on the app's background and not
+            // on the mail's foreign one, and with the history expanded
+            // "ausblenden" stays within reach.
+            .children(view_bar);
         let own = message.from_me.then(|| own_reason(cx));
         let line = theme.border;
 
