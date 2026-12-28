@@ -136,6 +136,46 @@ struct WebKitTests {
         }
     }
 
+    /// Fitting a wide mail in happens after its last image. It must not fetch
+    /// them again: Until they came a second time, the mail was gone (#2028).
+    @Test func fittingInFetchesNoImageTwice() async throws {
+        let rules = try #require(await Sperrliste.holen())
+        let root = try #require(fenster())
+        let mail = #"<table width="700"><tr><td><p style="height:900px;margin:0">breit</p></td></tr></table><img src="https://x.example/a.png">"#
+        var asked = 0
+        var web: WKWebView?
+        var height: CGFloat = 0
+        var width: Int?
+        let guardian = Blattwache(html: mail, fremdeErlaubt: true, holen: { _ in
+            asked += 1
+            return nil
+        }, gemessen: { newHeight, newWidth in
+            (height, width) = (newHeight, newWidth)
+            web?.frame.size.height = newHeight
+        }, verweis: { _ in })
+        let sheet = Mailblatt.webAnsicht(wache: guardian, regeln: rules)
+        web = sheet
+        sheet.frame = CGRect(x: 0, y: 0, width: 390, height: 1)
+        root.insertSubview(sheet, at: 0)
+        defer { sheet.removeFromSuperview() }
+        guardian.laden(sheet)
+        for _ in 0..<100 where width == nil || height < 400 { try await Task.sleep(for: .milliseconds(50)) }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect((width ?? 0) >= 700 && height > 450 && height < 560, "\(String(describing: width)), \(height)")
+        #expect(asked == 1)
+        withExtendedLifetime(guardian) {}
+    }
+
+    /// A mail is dark only with dark colours of its own; announcing them is not enough (#2028).
+    @Test func onlyAMailWithItsOwnDarkVersionGoesDark() {
+        for light in ["<p>a</p>", "<style>:root{color-scheme:light dark}</style><p style=\"color:#111\">a</p>"] {
+            #expect(Mailblatt.style(for: light) == .light, "\(light)")
+        }
+        for dark in ["<style>@media (prefers-color-scheme: dark){p{color:#fff}}</style>", "<style>@media(PREFERS-COLOR-SCHEME:dark){}</style>", "<p style=\"color:light-dark(#111,#eee)\">a</p>"] {
+            #expect(Mailblatt.style(for: dark) == .unspecified, "\(dark)")
+        }
+    }
+
     // MARK: Hilfen
 
     /// Eine Mail auf einem echten Blatt, das wächst wie in der App.
