@@ -75,6 +75,15 @@ object Symbole {
         )
     }
 
+    val Spam: ImageVector by lazy {
+        symbol(
+            "Spam",
+            "M15.73,3H8.27L3,8.27v7.46L8.27,21h7.46L21,15.73V8.27L15.73,3z" +
+                "M19,14.9L14.9,19H9.1L5,14.9V9.1L9.1,5h5.8L19,9.1v5.8z" +
+                "M12,15m-1.1,0a1.1,1.1 0,1 1,2.2 0a1.1,1.1 0,1 1,-2.2 0M11,7h2v6h-2z",
+        )
+    }
+
     /** The assistant. */
     val Sparkles: ImageVector by lazy {
         symbol(

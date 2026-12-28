@@ -18,7 +18,6 @@ import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -39,6 +38,7 @@ import de.rustymail.app.konto
 import de.rustymail.app.materialDismiss
 import de.rustymail.app.ordner
 import de.rustymail.app.zeile
+import de.rustymail.core.ComposeKind
 import de.rustymail.core.Event
 import de.rustymail.core.FolderRole
 import de.rustymail.core.ListFilter
@@ -147,6 +147,11 @@ class PostfachScreenTest {
             ) {
                 marked += "flag=$flagged ${threadIds.joinToString()}"
             }
+
+            override fun answer(
+                threadId: String,
+                kind: ComposeKind,
+            ) = Unit
 
             override fun schlummern(
                 threadIds: List<String>,
@@ -389,13 +394,6 @@ class PostfachScreenTest {
         assertEquals(emptyList<String>(), geoeffnet)
         compose.onNodeWithContentDescription("Archivieren").performClick()
         assertEquals(listOf(listOf("a") to Ziel.ARCHIV), weggeraeumt)
-    }
-
-    @Test
-    fun ein_langer_druck_beginnt_die_auswahl() {
-        compose.setContent { PostfachScreen(zustand, aktionen) }
-        compose.onNodeWithText("Alt").performTouchInput { longClick() }
-        assertEquals(listOf("b"), gewechselt)
     }
 
     @Test

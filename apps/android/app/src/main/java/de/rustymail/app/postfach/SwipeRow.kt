@@ -204,47 +204,9 @@ private class SwipeAction(
     val run: () -> Unit,
 )
 
-/** One conversation in the list, with what tapping, holding and swiping it do. */
+/** [content] over the buttons a swipe uncovers. */
 @Composable
-internal fun ListRow(
-    row: ThreadSummary,
-    state: PostfachZustand,
-    actions: PostfachAktionen,
-    open: OpenRow,
-) {
-    val choosing = state.auswahl.isNotEmpty()
-    val draw = @Composable {
-        Zeile(
-            row,
-            entwurf = state.istEntwuerfe,
-            gewaehlt = row.threadId in state.auswahl,
-            oeffnen = {
-                when {
-                    choosing -> actions.auswahlWechseln(row.threadId)
-
-                    // With buttons showing, a tap puts them away and does nothing else.
-                    open.threadId != null -> open.threadId = null
-
-                    else -> actions.oeffnen(row)
-                }
-            },
-            lang = {
-                open.threadId = null
-                actions.auswahlWechseln(row.threadId)
-            },
-        )
-    }
-    // Swiping only outside a selection and not for drafts:
-    // A draft has no archive, and discarding asks first.
-    if (choosing || state.istEntwuerfe) {
-        draw()
-    } else {
-        SwipeRow(row, open, actions) { draw() }
-    }
-}
-
-@Composable
-private fun SwipeRow(
+internal fun SwipeRow(
     row: ThreadSummary,
     open: OpenRow,
     actions: PostfachAktionen,

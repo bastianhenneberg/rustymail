@@ -30,6 +30,7 @@ interface PostfachAktionen :
     UmzugAktionen,
     ListenAktionen,
     FlagActions,
+    ReplyActions,
     TrashActions {
     fun kontoWaehlen(kontoId: String)
 

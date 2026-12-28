@@ -26,7 +26,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -49,31 +52,37 @@ internal fun Zeile(
     zeile: ThreadSummary,
     entwurf: Boolean,
     gewaehlt: Boolean = false,
-    lang: () -> Unit = {},
-    oeffnen: () -> Unit,
+    /** Its menu is open. */
+    held: Boolean = false,
+    touch: RowTouch,
 ) {
     val auswaehlen = stringResource(R.string.select)
+    val more = stringResource(R.string.more)
     val ausgewaehlt = stringResource(R.string.row_selected)
     Row(
         Modifier
             .fillMaxWidth()
             .background(
-                if (gewaehlt) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
-            ).combinedClickable(onClick = oeffnen, onLongClick = lang, onLongClickLabel = auswaehlen)
-            .semantics { if (gewaehlt) contentDescription = ausgewaehlt }
-            .padding(start = 6.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
+                when {
+                    gewaehlt -> MaterialTheme.colorScheme.secondaryContainer
+                    held -> MaterialTheme.colorScheme.surfaceContainerHighest
+                    else -> MaterialTheme.colorScheme.surface
+                },
+            ).combinedClickable(onClick = touch.open, onLongClick = touch.hold, onLongClickLabel = more)
+            .semantics {
+                if (gewaehlt) contentDescription = ausgewaehlt
+                customActions =
+                    listOf(
+                        CustomAccessibilityAction(auswaehlen) {
+                            touch.select()
+                            true
+                        },
+                    )
+            },
         verticalAlignment = Alignment.Top,
     ) {
-        // Mittig neben dem Kreis, der 40 dp hoch ist.
-        Box(Modifier.padding(top = 16.dp).size(8.dp)) {
-            if (zeile.unread) {
-                Box(Modifier.size(8.dp).background(zusatzfarben.ungelesen, CircleShape))
-            }
-        }
-        Spacer(Modifier.width(6.dp))
-        Absenderkreis(zeile.senderAvatar, gewaehlt)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
+        SelectSpot(zeile, gewaehlt, touch)
+        Column(Modifier.weight(1f).padding(start = 6.dp, end = 16.dp, top = 10.dp, bottom = 10.dp)) {
             Kopf(zeile, entwurf)
             Betreff(zeile)
             zeile.snoozedUntil?.let { Weckzeit(it) }
@@ -87,6 +96,38 @@ internal fun Zeile(
                 )
             }
         }
+    }
+}
+
+/**
+ * The dot and the circle: a tap there selects (#12058). Larger than the circle, so that a
+ * finger hits it. A screen reader has "select" as an action of the row instead.
+ */
+@Composable
+private fun SelectSpot(
+    row: ThreadSummary,
+    selected: Boolean,
+    touch: RowTouch,
+) {
+    Row(
+        Modifier
+            .clearAndSetSemantics {}
+            // No ripple: the tick in the circle is the answer.
+            .combinedClickable(
+                interactionSource = null,
+                indication = null,
+                onLongClick = touch.hold,
+                onClick = touch.select,
+            ).padding(start = 6.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+    ) {
+        // Mittig neben dem Kreis, der 40 dp hoch ist.
+        Box(Modifier.padding(top = 16.dp).size(8.dp)) {
+            if (row.unread) {
+                Box(Modifier.size(8.dp).background(zusatzfarben.ungelesen, CircleShape))
+            }
+        }
+        Spacer(Modifier.width(6.dp))
+        Absenderkreis(row.senderAvatar, selected)
     }
 }
 

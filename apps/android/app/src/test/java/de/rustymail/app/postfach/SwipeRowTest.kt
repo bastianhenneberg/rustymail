@@ -19,20 +19,14 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import java.lang.reflect.Proxy
 
 /** Swiping a row of the mail list, on the whole screen (#12053). */
 @RunWith(RobolectricTestRunner::class)
 class SwipeRowTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    /** What the list asked for: the function and what it was given. "mehr" is the list reaching its end. */
     private val done = mutableListOf<String>()
-    private val actions =
-        Proxy.newProxyInstance(javaClass.classLoader, arrayOf(PostfachAktionen::class.java)) { _, method, given ->
-            if (method.name != "mehr") done += (listOf(method.name) + given.orEmpty()).joinToString(" ")
-            null
-        } as PostfachAktionen
+    private val actions = recordedActions(done)
 
     private val state =
         PostfachZustand(

@@ -145,6 +145,13 @@ Markieren. Material 3 hat dafür nichts Fertiges, `SwipeToDismissBox` kennt nur
 - Entwürfe lassen sich nicht wischen (anders als auf iOS): Verwerfen ist
   endgültig und fragt hier vorher.
 
+Lange drücken öffnet das Menü der Zeile (#12058, `postfach/RowMenu.kt`), mit
+den Einträgen und der Reihenfolge des `contextMenu` auf iOS: Antworten, Allen
+antworten, Weiterleiten; gelesen/ungelesen, Markieren; Schlummern, Verschieben
+nach, Archivieren, Als Spam. Ein Tipp auf den Absenderkreis beginnt die
+Auswahl; darin wählen Kreis und Zeile. Entwürfe haben kein Menü, nur die
+Auswahl. Wer einen Eintrag ändert, ändert ihn auf beiden Seiten.
+
 ### Lesen: HTML sofort im Original
 
 Das Gespräch zeigt eine HTML-Mail seit #11621 sofort so, wie der Absender sie

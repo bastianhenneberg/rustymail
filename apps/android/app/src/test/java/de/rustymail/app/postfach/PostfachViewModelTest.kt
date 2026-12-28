@@ -6,11 +6,13 @@ import de.rustymail.app.Hauptthread
 import de.rustymail.app.XmlTexts
 import de.rustymail.app.kern.Ziel
 import de.rustymail.app.konto
+import de.rustymail.app.nachricht
 import de.rustymail.app.ordner
 import de.rustymail.app.quelle
 import de.rustymail.app.ui.Texts
 import de.rustymail.app.unbenutzterKern
 import de.rustymail.app.zeile
+import de.rustymail.core.Body
 import de.rustymail.core.CoreException
 import de.rustymail.core.CoreInterface
 import de.rustymail.core.Event
@@ -141,6 +143,11 @@ class PostfachViewModelTest {
                 zurueck += receipt
             }
 
+            override suspend fun thread(
+                folderId: String,
+                threadId: String,
+            ) = listOf("first", "last").map { nachricht("$folderId/$threadId/$it", Body.Text("")) }
+
             override suspend fun setSeen(
                 folderId: String,
                 threadId: String,
@@ -179,6 +186,18 @@ class PostfachViewModelTest {
                 listOf("k1/INBOX a seen=true", "k1/INBOX a flag=true", "k1/INBOX b flag=true"),
                 marked,
             )
+        }
+
+    /** An answer from the list goes to the last message, as on iOS (#12058). */
+    @Test
+    fun an_answer_from_the_list_refers_to_the_last_message() =
+        runTest(haupt.dispatcher) {
+            val postfach = postfach()
+            testScheduler.advanceUntilIdle()
+            val found = mutableListOf<Pair<String, String>>()
+            postfach.reply.target("a") { account, message -> found += account to message }
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("k1" to "k1/INBOX/a/last"), found)
         }
 
     /** The spam folder is the core's choice, kept in the state for the bar. */
