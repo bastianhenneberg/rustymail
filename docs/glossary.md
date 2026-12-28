@@ -469,6 +469,7 @@ kanal= seit= vorgaenger=`, `bestand= bis= offen= unklar=`), and the Message-ID
 | Anzahl (in der Liste) | CountBadge | |
 | gelesen/markiert setzen (Auswahlleiste) | ListFlags, FlagActions (`setSeen`, `setFlagged`) | |
 | Ordnerbaum (Schublade) | folderTree, TreeRow (level) | subfolders below their parent, from the core’s `parent_id` |
+| Ziel beim Verschieben („Verschieben nach“) | filing place (`filingPlaces`, `FilingPlace`) | a folder mail can be moved to, with what it sits in: desktop and Android indent it, an iOS menu names the whole path |
 | Spam-Ordner | spamFolder | found by the core’s `folder_for_role(…, Spam)`, also by name (`Junk`) |
 
 ## Core (mail-core, R3)

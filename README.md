@@ -767,6 +767,13 @@ kommt als `Event::FoldersChanged` in die Ordnerliste. Erlaubt der Server keine
 Unterordner, geht die Mail wie früher ins Archiv selbst. Gmails „Alle Nachrichten“
 bekommt keine Jahre. Prüfen: `crates/mail-core/tests/archive_by_year_against_servers.rs`.
 
+**„Verschieben nach“ zeigt denselben Baum wie die Ordnerliste** (#12045): Unterordner
+direkt unter ihrem Elternordner, Geschwister nach Namen, Jahre also aufsteigend, immer
+offen. Desktop und Android rücken ein; ein iOS-Menü kann das nicht und nennt den Weg
+(„Archiv / 2024“). Der Ordner, in dem die Mail liegt, ist kein Ziel. Liegen welche unter ihm,
+bleibt er auf Desktop und Android als graue Überschrift stehen. Die Eltern kommen immer
+aus dem Kern (`FolderInfo::parent_id`).
+
 **Jetzt abgleichen** (#11907). Wer nicht warten will, drückt den Knopf am Konto
 (Desktop: Seitenleiste, dazu F5 und Strg+R für das Konto des offenen Ordners;
 Android und iOS: Ordnerliste). `Core::sync_account`
