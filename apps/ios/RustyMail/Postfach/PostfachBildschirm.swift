@@ -96,8 +96,8 @@ struct PostfachBildschirm: View {
                             }
                         }
                         Menu(T.moveTo, systemImage: "folder") {
-                            ForEach(verschiebeziele, id: \.id) { ziel in
-                                Button(ziel.label) {
+                            ForEach(moveTargets) { ziel in
+                                Button(ziel.path) {
                                     Task { await modell.verschieben([zeile.threadId], nachOrdnerId: ziel.id) }
                                 }
                             }
@@ -189,7 +189,7 @@ struct PostfachBildschirm: View {
                 if editing {
                     SelectionBar(
                         count: selection.count,
-                        targets: verschiebeziele,
+                        targets: moveTargets,
                         spam: modell.spamFolder,
                         anyUnread: modell.zeilen.contains { selection.contains($0.threadId) && $0.unread },
                         anyUnflagged: modell.zeilen.contains { selection.contains($0.threadId) && !$0.flagged },
@@ -315,9 +315,7 @@ struct PostfachBildschirm: View {
 
     private var leisteOffen: Bool { modell.listeWaehlbar && !modell.listeInVorgabe }
 
-    private var verschiebeziele: [FolderInfo] {
-        modell.ordner.filter { $0.id != modell.ordnerId && $0.role != .drafts }
-    }
+    private var moveTargets: [FilingPlace] { filingPlaces(modell.ordner, from: modell.ordnerId) }
 
     private var kontoHinweis: String? {
         switch modell.gewaehltesKonto?.health {

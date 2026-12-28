@@ -634,6 +634,26 @@ func folderTree(_ sorted: [FolderInfo]) -> [(folder: FolderInfo, level: Int)] {
     return shown
 }
 
+/// A folder mail can be moved to. A menu cannot indent, so `path` says what
+/// it sits in: “Archiv / 2024”, as the assistant names folders.
+struct FilingPlace: Identifiable {
+    let folder: FolderInfo
+    let path: String
+    var id: String { folder.id }
+}
+
+/// Where mail from the folder `from` can be moved to, in the order of the
+/// tree: every folder but `from` itself and the drafts.
+func filingPlaces(_ sorted: [FolderInfo], from: String?) -> [FilingPlace] {
+    var above: [String] = []
+    return folderTree(sorted)
+        .map { folder, level in
+            above = above.prefix(level) + [folder.label]
+            return FilingPlace(folder: folder, path: above.joined(separator: " / "))
+        }
+        .filter { $0.id != from && $0.folder.role != .drafts }
+}
+
 extension Date {
     init(millisekunden: Int64) {
         self.init(timeIntervalSince1970: TimeInterval(millisekunden) / 1000)

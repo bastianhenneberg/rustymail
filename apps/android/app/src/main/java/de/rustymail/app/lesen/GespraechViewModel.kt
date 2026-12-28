@@ -9,12 +9,14 @@ import de.rustymail.app.kern.Ziel
 import de.rustymail.app.kern.quittung
 import de.rustymail.app.kern.snoozeReceipt
 import de.rustymail.app.kern.umziehen
+import de.rustymail.app.postfach.FilingPlace
+import de.rustymail.app.postfach.benannteOrdner
+import de.rustymail.app.postfach.filingPlaces
 import de.rustymail.app.ui.Texts
 import de.rustymail.app.ui.wannLesbar
 import de.rustymail.core.CoreException
 import de.rustymail.core.CoreInterface
 import de.rustymail.core.Event
-import de.rustymail.core.FolderInfo
 import de.rustymail.core.MessageInfo
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,7 +36,7 @@ data class GespraechZustand(
     /** Archiviert oder gelöscht: Die Oberfläche geht zurück. */
     val weg: Boolean = false,
     /** Wohin es verschoben werden kann — erst geholt, wenn jemand fragt. */
-    val ordner: List<FolderInfo> = emptyList(),
+    val filingPlaces: List<FilingPlace> = emptyList(),
     /** Was davon offen steht. */
     val stapel: Stapel = Stapel.anfangs(nachrichten),
     /** Die gekürzten Fassungen, je Nachricht ([Fassungen]). */
@@ -118,13 +120,8 @@ class GespraechViewModel(
     fun ordnerHolen() {
         viewModelScope.launch {
             versuchen {
-                val ordner =
-                    quelle
-                        .kern()
-                        .folders(ort.kontoId)
-                        .filter { it.id != ordnerId }
-                        .map { it.copy(label = texts.folderName(it)) }
-                zustandFluss.update { it.copy(ordner = ordner) }
+                val folders = quelle.kern().benannteOrdner(ort.kontoId, texts::folderName)
+                zustandFluss.update { it.copy(filingPlaces = filingPlaces(folders, from = ordnerId)) }
             }
         }
     }
@@ -135,8 +132,9 @@ class GespraechViewModel(
         known: String? = null,
     ) {
         val name =
-            known ?: zustandFluss.value.ordner
-                .firstOrNull { it.id == nachOrdnerId }
+            known ?: zustandFluss.value.filingPlaces
+                .firstOrNull { it.folder.id == nachOrdnerId }
+                ?.folder
                 ?.label ?: texts.get(R.string.folder_elsewhere)
         umziehen {
             quittung(

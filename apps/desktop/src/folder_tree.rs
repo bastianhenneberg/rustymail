@@ -16,6 +16,18 @@ use mail_core::FolderInfo;
 /// to read as "belongs to", small enough to leave long names their room.
 pub(crate) const INDENT_STEP: f32 = 12.0;
 
+/// System folders in a fixed order, then the own ones by name — the order
+/// among siblings, in the sidebar and in "Verschieben nach".
+pub(crate) fn sorted<'a>(folders: impl IntoIterator<Item = &'a FolderInfo>) -> Vec<&'a FolderInfo> {
+    let mut sorted: Vec<&FolderInfo> = folders.into_iter().collect();
+    sorted.sort_by(|a, b| {
+        crate::folder_rank(&a.role)
+            .cmp(&crate::folder_rank(&b.role))
+            .then_with(|| a.label.to_lowercase().cmp(&b.label.to_lowercase()))
+    });
+    sorted
+}
+
 /// The folders in the order they are shown, each with its level (0 is
 /// directly under the account). `sorted` comes in the order the sidebar
 /// wants among siblings; a folder moves directly below its parent, and its

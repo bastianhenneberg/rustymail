@@ -1,6 +1,7 @@
 package de.rustymail.app.postfach
 
 import de.rustymail.core.FolderInfo
+import de.rustymail.core.FolderRole
 
 /** One folder in the drawer with its level: 0 on the top level, 1 for a subfolder, and so on. */
 data class TreeRow(
@@ -35,4 +36,30 @@ fun folderTree(folders: List<FolderInfo>): List<TreeRow> {
     }
     folders.forEachIndexed { index, folder -> if (!seen[index]) shown += TreeRow(folder, 0) }
     return shown
+}
+
+/** One row of "move to". Not [selectable]: only there to say what the rows below it belong to. */
+data class FilingPlace(
+    val folder: FolderInfo,
+    val level: Int,
+    val selectable: Boolean,
+)
+
+/**
+ * Where mail from the folder [from] can be moved to, as the same tree as the
+ * drawer. [from] itself and drafts are no place to move to; they stay as a
+ * heading if one lies below them, else "2024" would stand there without "Archiv".
+ */
+fun filingPlaces(
+    folders: List<FolderInfo>,
+    from: String?,
+): List<FilingPlace> {
+    val places =
+        folderTree(folders).map { (folder, level) ->
+            FilingPlace(folder, level, selectable = folder.id != from && folder.role != FolderRole.DRAFTS)
+        }
+    return places.filterIndexed { index, place ->
+        place.selectable ||
+            places.drop(index + 1).takeWhile { it.level > place.level }.any { it.selectable }
+    }
 }

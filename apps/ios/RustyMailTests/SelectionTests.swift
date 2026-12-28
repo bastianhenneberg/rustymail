@@ -118,6 +118,20 @@ struct SelectionTests {
         #expect(tree.map(\.level) == [0, 1, 2, 0, 1, 0])
     }
 
+    /// “2024” alone does not say of what (#12045); a menu cannot indent, so it names the path.
+    @Test func moveToNamesWhatAFolderSitsIn() {
+        func folder(_ id: String, _ role: FolderRole, _ parent: String? = nil) -> FolderInfo {
+            FolderInfo(id: id, path: id, label: id, role: role, total: 0, unread: 0, parentId: parent)
+        }
+        let folders = sortiert([
+            folder("2024", .other, "Archiv"), folder("Kunden", .other), folder("Entwürfe", .drafts),
+            folder("Archiv", .archive), folder("2023", .other, "Archiv"), folder("INBOX", .inbox)
+        ])
+        #expect(filingPlaces(folders, from: "INBOX").map(\.path) == ["Archiv", "Archiv / 2023", "Archiv / 2024", "Kunden"])
+        // Out of the archive: no target itself, its years still say where they are.
+        #expect(filingPlaces(folders, from: "Archiv").map(\.path) == ["INBOX", "Archiv / 2023", "Archiv / 2024", "Kunden"])
+    }
+
     @Test func titleSaysHowManyAreChosen() {
         #expect(selectionTitle(0) == "Auswählen")
         #expect(selectionTitle(3) == "3 ausgewählt")

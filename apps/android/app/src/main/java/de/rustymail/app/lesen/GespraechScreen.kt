@@ -235,9 +235,8 @@ private fun Kopfleiste(
             }
         },
     )
-    if (ordnerWahl && zustand.ordner.isNotEmpty()) {
-        // Der eigene Ordner ist schon herausgenommen (GespraechViewModel.ordnerHolen).
-        Ordnerwahl(zustand.ordner, aktuell = null, { ordnerWahl = false }) {
+    if (ordnerWahl && zustand.filingPlaces.isNotEmpty()) {
+        Ordnerwahl(zustand.filingPlaces, { ordnerWahl = false }) {
             aktionen.verschieben(it)
         }
     }

@@ -364,8 +364,8 @@ private fun KontenUndOrdner(
     }
 }
 
-/** One step per folder level in the drawer: Material's 4 dp grid, enough to read as "belongs to". */
-private val INDENT_STEP = 16.dp
+/** One step per folder level in the drawer and in "move to": Material's 4 dp grid, enough to read as "belongs to". */
+internal val INDENT_STEP = 16.dp
 
 @Composable
 private fun Schubladenfuss(

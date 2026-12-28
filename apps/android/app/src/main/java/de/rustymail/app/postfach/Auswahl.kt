@@ -38,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -47,8 +48,6 @@ import de.rustymail.app.R
 import de.rustymail.app.kern.Ziel
 import de.rustymail.app.ui.SchlummerMenue
 import de.rustymail.app.ui.Symbole
-import de.rustymail.core.FolderInfo
-import de.rustymail.core.FolderRole
 
 /** Statt der Kopfleiste, solange Gespräche gewählt sind: was mit allen geschehen soll. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -99,7 +98,8 @@ internal fun Auswahlleiste(
         },
     )
     if (ordnerWahl) {
-        Ordnerwahl(zustand.ordner, zustand.ordnerId, { ordnerWahl = false }) { aktionen.verschieben(gewaehlt, it) }
+        val places = filingPlaces(zustand.ordner, from = zustand.ordnerId)
+        Ordnerwahl(places, { ordnerWahl = false }) { aktionen.verschieben(gewaehlt, it) }
     }
     if (verwerfen) {
         DiscardDraftsDialog(gewaehlt.size, close = { verwerfen = false }) { aktionen.entwuerfeVerwerfen(gewaehlt) }
@@ -184,11 +184,10 @@ private fun Mehrmenue(
     }
 }
 
-/** Wohin verschieben: jeder Ordner des Kontos ausser dem gezeigten und den Entwürfen. */
+/** Where to move to: the places as a tree, indented as in the drawer. */
 @Composable
 internal fun Ordnerwahl(
-    ordner: List<FolderInfo>,
-    aktuell: String?,
+    places: List<FilingPlace>,
     schliessen: () -> Unit,
     waehlen: (String) -> Unit,
 ) {
@@ -197,16 +196,18 @@ internal fun Ordnerwahl(
         title = { Text(stringResource(R.string.move_to)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                ordner.filter { it.id != aktuell && it.role != FolderRole.DRAFTS }.forEach { ziel ->
+                places.forEach { (folder, level, selectable) ->
                     Text(
-                        ziel.label,
+                        folder.label,
                         style = MaterialTheme.typography.bodyLarge,
+                        color = if (selectable) Color.Unspecified else MaterialTheme.colorScheme.outline,
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .combinedClickable(onClick = {
+                                .padding(start = INDENT_STEP * level)
+                                .combinedClickable(enabled = selectable, onClick = {
                                     schliessen()
-                                    waehlen(ziel.id)
+                                    waehlen(folder.id)
                                 })
                                 .padding(vertical = 12.dp),
                     )

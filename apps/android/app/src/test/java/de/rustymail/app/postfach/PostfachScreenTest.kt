@@ -12,9 +12,11 @@ import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -226,6 +228,31 @@ class PostfachScreenTest {
         assertTrue(kasse.top > verein.top && kasse.top < privat.top)
         assertTrue(kasse.left > verein.left)
         assertEquals(verein.left, privat.left)
+    }
+
+    /** "2024" stood there alone, and nobody knew of what (#12045). */
+    @Test
+    fun move_to_shows_the_years_indented_below_the_archive() {
+        val folders =
+            listOf(
+                ordner("Archiv", FolderRole.ARCHIVE),
+                ordner("Kunden", FolderRole.OTHER),
+                ordner("Archiv/2024", FolderRole.OTHER).copy(label = "2024", parentId = "k1/Archiv"),
+            )
+        val stand = zustand.copy(ordner = folders, ordnerId = "k1/Archiv", auswahl = setOf("a"))
+        compose.setContent { PostfachScreen(stand, aktionen) }
+        compose.onNodeWithContentDescription("Mehr").performClick()
+        compose.onNodeWithText("Verschieben …").performClick()
+        // The closed drawer has the same names; meant are those of the dialog.
+        val place = { text: String -> compose.onNode(hasText(text) and hasAnyAncestor(isDialog())) }
+        // The archive itself is where the mail lies: a heading, no target.
+        place("Archiv").assertIsNotEnabled()
+        val row = { text: String -> place(text).fetchSemanticsNode().boundsInRoot }
+        assertTrue(row("2024").top > row("Archiv").top && row("2024").top < row("Kunden").top)
+        assertTrue(row("2024").left > row("Archiv").left)
+        assertEquals(row("Archiv").left, row("Kunden").left)
+        place("2024").performClick()
+        assertEquals(listOf(listOf("a") to "k1/Archiv/2024"), verschoben)
     }
 
     @Test

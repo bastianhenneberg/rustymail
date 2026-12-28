@@ -4156,12 +4156,7 @@ impl Mailbox {
                 if let Some(text) = self.folder_placeholder(&account.id) {
                     group = group.child(div().px_2().py_1().child(quiet(text, cx)));
                 }
-                let mut strip: Vec<&FolderInfo> = self.folders_of(&account.id).iter().collect();
-                strip.sort_by(|a, b| {
-                    folder_rank(&a.role)
-                        .cmp(&folder_rank(&b.role))
-                        .then_with(|| a.label.to_lowercase().cmp(&b.label.to_lowercase()))
-                });
+                let strip = folder_tree::sorted(self.folders_of(&account.id));
                 // Under the account one small step to the right, and one
                 // more per level of subfolders (#11775, `folder_tree.rs`).
                 for (folder, level) in folder_tree::tree(&strip) {
