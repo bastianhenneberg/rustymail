@@ -2,7 +2,8 @@
 //! newest at the bottom, joined by a line that runs through the sender
 //! circles. Whoever wants turns that around (#11775, [`TimeOrder`]): the
 //! newest on top. When the day changes, a row with the date stands on the
-//! line; the messages then only carry the time of day.
+//! line; the messages then only carry the time of day, the first open one
+//! of a day has it in that row.
 //!
 //! This is WHAT is shown in which order and what is open — as pure
 //! functions, so that it stays testable without a window. `main.rs` draws
@@ -295,10 +296,32 @@ pub(crate) fn rail(item: Div, middle: f32, top: bool, bottom: bool, color: impl 
         .child(item)
 }
 
+/// The time that the day row at `index` carries beside the date: that of the
+/// open message right below it, whose header then leaves it out (#12048). A
+/// closed message is one row and keeps its time there.
+pub(crate) fn time_in_day_row(
+    messages: &[MessageInfo],
+    items: &[Item],
+    index: usize,
+    open: &HashSet<String>,
+) -> Option<i64> {
+    match items.get(index + 1) {
+        Some(Item::Card(position)) => messages
+            .get(*position)
+            .filter(|message| open.contains(&message.id))
+            .map(|message| message.sent_at),
+        _ => None,
+    }
+}
+
 /// The row of a new day: a dot on the line, next to it the date in the
-/// column where the names are.
-pub(crate) fn day_row(milliseconds: i64, cx: &App) -> Div {
+/// column where the names are, and the `time` of the message below.
+pub(crate) fn day_row(milliseconds: i64, time: Option<i64>, cx: &App) -> Div {
     let theme = cx.theme();
+    let mut label = day_name(milliseconds);
+    if let Some(time) = time {
+        label = format!("{label} · {}", time_of_day(time));
+    }
     h_flex()
         .h(px(DAY_ROW))
         .items_center()
@@ -322,7 +345,7 @@ pub(crate) fn day_row(milliseconds: i64, cx: &App) -> Div {
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.muted_foreground)
-                .child(day_name(milliseconds)),
+                .child(label),
         )
 }
 
@@ -391,6 +414,27 @@ mod tests {
                 Item::Card(2),
             ]
         );
+    }
+
+    /// The day row carries the time of the open message right below it, and
+    /// of no other: a closed row and a second message of the day keep theirs.
+    #[test]
+    fn the_time_stands_beside_the_date_only_for_the_open_message_below() {
+        let thread_with = [
+            message("1", on(20, 12), false),
+            message("2", on(21, 12), false),
+            message("3", on(21, 13), false),
+        ];
+        let items = items(&thread_with, None, TimeOrder::OldestFirst);
+        let open = amount(&["2", "3"]);
+        let times: Vec<_> = (0..items.len())
+            .map(|index| time_in_day_row(&thread_with, &items, index, &open))
+            .collect();
+        // Day, "1" closed, day, "2", "3".
+        assert_eq!(times[0], None);
+        assert_eq!(times[2], Some(on(21, 12)));
+        // The cards themselves are asked by nobody; the last has nothing below.
+        assert_eq!(times[4], None);
     }
 
     /// The bundle swallows the days inside it too. After it there is always
