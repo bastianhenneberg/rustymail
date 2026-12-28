@@ -1,5 +1,6 @@
 package de.rustymail.app.lesen
 
+import android.graphics.Rect
 import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
@@ -10,6 +11,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assert
@@ -20,6 +22,7 @@ import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -401,6 +404,11 @@ class GespraechScreenTest {
             ?.toString(Charsets.UTF_8)
             .orEmpty()
 
+    /** Unfolds what the header's button hides. */
+    private fun openPanel() {
+        compose.onNodeWithContentDescription("Anzeige").performScrollTo().performClick()
+    }
+
     private fun zeigen(vararg nachrichten: MessageInfo) {
         val zustand = GespraechZustand(nachrichten = nachrichten.toList(), laedt = false)
         compose.setContent { GespraechScreen("Betreff", zustand, aktionen, bilder) }
@@ -414,12 +422,14 @@ class GespraechScreenTest {
         compose.onNodeWithText("Liebe Leserin").assertDoesNotExist()
         compose.onNodeWithText("Schlicht").assertExists()
         // Nur die HTML-Mail lässt sich umschalten.
-        compose.onAllNodesWithText("Schlichte Ansicht").assertCountEquals(1)
+        compose.onAllNodesWithContentDescription("Anzeige").assertCountEquals(1)
     }
 
     @Test
     fun die_schlichte_ansicht_bleibt_als_umschalter() {
         zeigen(nachricht("n1", mitHtml("<h1>Werkstattbrief</h1>")))
+        compose.onNodeWithText("Schlichte Ansicht").assertDoesNotExist()
+        openPanel()
         compose.onNodeWithText("Schlichte Ansicht").performClick()
         compose.onNodeWithText("Liebe Leserin").assertExists()
         assertEquals(0, blaetter().size)
@@ -482,6 +492,8 @@ class GespraechScreenTest {
     fun neben_bilder_laden_steht_immer_von_diesem_absender() {
         fremdeMail(RemoteContentPermission.NOT_ALLOWED, erlaubt = false)
         compose.onNodeWithText("Bilder laden").assertExists()
+        openPanel()
+        compose.onAllNodesWithText("Bilder laden").assertCountEquals(1)
         compose.onNodeWithText("Immer von shop@beispiel.example laden").performScrollTo().performClick()
         assertEquals(listOf("shop@beispiel.example" to true), freigegeben)
     }
@@ -490,6 +502,9 @@ class GespraechScreenTest {
     fun die_freigabe_laesst_sich_an_der_mail_zuruecknehmen() {
         fremdeMail(RemoteContentPermission.ALLOWED, erlaubt = true)
         compose.onNodeWithText("Bilder laden").assertDoesNotExist()
+        // It says nothing on its own, it is a choice in the panel.
+        compose.onNodeWithText("Nicht mehr automatisch laden").assertDoesNotExist()
+        openPanel()
         compose.onNodeWithText("Nicht mehr automatisch laden").performScrollTo().performClick()
         assertEquals(listOf("shop@beispiel.example" to false), freigegeben)
     }
@@ -497,10 +512,34 @@ class GespraechScreenTest {
     @Test
     fun ein_nicht_bestaetigter_absender_wird_genannt_und_bleibt_ohne_bilder() {
         fremdeMail(RemoteContentPermission.UNVERIFIED, erlaubt = false)
+        // The narrow line names it; tapping it shows the reason in full.
+        compose.onNodeWithText("Absender nicht bestätigt").performScrollTo().performClick()
         compose.onNodeWithText("Absender nicht bestätigt, Bilder bleiben aus", substring = true).assertExists()
         compose.onNodeWithText("Immer von", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Bilder laden").performScrollTo().performClick()
         assertEquals(setOf("n1"), bilder.erlaubt.value)
+    }
+
+    /** #12048: The mail begins below one short header, whatever there is to choose about it. */
+    @Test
+    @Config(qualifiers = "+w411dp-h914dp")
+    fun images_and_folds_take_no_room_above_the_mail() {
+        fremdeMail(RemoteContentPermission.ALLOWED, erlaubt = true)
+        val recipients = compose.onNodeWithText("an abgleich@localhost").fetchSemanticsNode().boundsInRoot
+
+        // Within the Compose root, like the header: the window adds the status bar.
+        fun sheet(): Int {
+            val sheet = blaetter().single()
+            val root = generateSequence(sheet.parent) { it.parent }.first { it is ComposeView } as ComposeView
+            return Rect().also { root.offsetDescendantRectToMyCoords(sheet, it) }.top
+        }
+        val before = sheet()
+        val gap = (before - recipients.bottom) / compose.density.density
+        assertTrue("$gap dp between header and mail", gap in 0f..HEADER_PADDING)
+        openPanel()
+        assertTrue("the panel takes its room when open", sheet() > before)
+        openPanel()
+        assertEquals(before, sheet())
     }
 
     /** Jedes Blatt fragt für seine eigene Nachricht: Gleiche `cid:` in zwei Mails sind zwei Bilder. */
@@ -537,3 +576,6 @@ class GespraechScreenTest {
         compose.onNodeWithText("Liebe Leserin").assertExists()
     }
 }
+
+/** Below the last line of the header, in dp. */
+private const val HEADER_PADDING = 10f

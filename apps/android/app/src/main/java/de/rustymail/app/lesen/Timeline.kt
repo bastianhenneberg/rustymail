@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import de.rustymail.app.R
 import de.rustymail.app.ui.Absenderkreis
 import de.rustymail.app.ui.Texts
+import de.rustymail.app.ui.clockTime
 import de.rustymail.app.ui.dateFormat
 import de.rustymail.app.ui.texts
 import de.rustymail.core.Address
@@ -35,7 +36,7 @@ import java.time.LocalDate
  * The conversation as a timeline (#11776, after the desktop's #11760): a line
  * runs through the sender circles from the first message to the last. Where
  * the day changes, a row with the date sits on the line, and the messages
- * below it carry only the time.
+ * below it carry only the time; the first one has it in that row (#12048).
  */
 
 /** The sender circle in the conversation; a little smaller than in the list. */
@@ -86,12 +87,17 @@ internal fun dayName(
         else -> texts.dateFormat(R.string.day_other_year_pattern).format(date)
     }
 
-/** A day row: a dot on the line, the date beside it. A heading for screen readers. */
+/**
+ * A day row: a dot on the line, the date beside it, and the [time] of the open
+ * message right below, which then needs no line for it (#12048). A heading for
+ * screen readers.
+ */
 @Composable
 internal fun DayRow(
     day: Eintrag.Day,
     first: Boolean,
     last: Boolean,
+    time: Long? = null,
 ) {
     val line = railColor()
     Row(
@@ -109,6 +115,13 @@ internal fun DayRow(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = CONTENT_START - RAIL_X - DOT / 2),
         )
+        time?.let {
+            Text(
+                " · " + clockTime(texts(), it),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -174,6 +187,8 @@ internal data class RailPlace(
     val first: Boolean,
     val last: Boolean,
     val avatar: SenderAvatar? = null,
+    /** The day row right above carries the time already. */
+    val timeAbove: Boolean = false,
 )
 
 /** The sender's circle on the line. Own messages wear a ring in the colour of „Du“. */

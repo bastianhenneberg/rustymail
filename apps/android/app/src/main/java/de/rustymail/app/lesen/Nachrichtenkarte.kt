@@ -18,7 +18,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,7 +44,7 @@ import de.rustymail.core.MessageInfo
  * Eine offene Nachricht: der Kopf mit Abstand, darunter die Mail randlos — wie
  * auf dem Desktop. HTML erscheint sofort im Original; „Schlichte Ansicht"
  * zeigt stattdessen das flache Dokument des Kerns. Beide zeigen die gefaltete
- * Fassung, und die [Faltleiste] sagt, was fehlt.
+ * Fassung. Was fehlt und was sich umstellen lässt, steht im [ViewPanel].
  */
 @Composable
 internal fun Nachricht(
@@ -57,22 +56,26 @@ internal fun Nachricht(
     val (umklappen, bilder, verweis) = tools
     val nachricht = eintrag.nachricht
     var schlicht by rememberSaveable { mutableStateOf(false) }
+    var panelOpen by rememberSaveable { mutableStateOf(false) }
     val koerper = sichtbar(nachricht, zustand)
     val html = (koerper as? Body.Html)?.html?.takeIf { it.isNotBlank() }
+    // The plain view only names images, it loads none.
+    val images = remoteImages(html.takeUnless { schlicht }, nachricht.id, bilder)
+    val options = ViewOptions(nachricht, zustand.stapel, images, schlicht.takeIf { html != null })
     // Eine einzelne Nachricht zuzuklappen liesse nichts zu lesen übrig.
     val zuklappen = { umklappen { it.nachrichtUmklappen(nachricht.id) } }.takeIf { zustand.nachrichten.size > 1 }
     Column(Modifier.fillMaxWidth().background(ownBackground(nachricht))) {
         Nachrichtenkopf(eintrag, zuklappen, place) {
-            if (html != null) {
-                TextButton(onClick = { schlicht = !schlicht }) {
-                    Text(stringResource(if (schlicht) R.string.original_view else R.string.plain_view))
-                }
-            }
+            if (options.any) ViewButton(panelOpen, options.shortened) { panelOpen = !panelOpen }
         }
         if (nachricht.attachments.isNotEmpty()) Attachments(nachricht.attachments, tools.attachments, tools.busy)
         // Über der Mail: Auf dem Grund der App statt auf dem fremden der Mail,
         // und bei langem Verlauf bleibt „Verlauf ausblenden“ in Reichweite.
-        Faltleiste(nachricht, zustand.stapel, umklappen)
+        if (panelOpen && options.any) {
+            ViewPanel(options, ViewActions(umklappen, bilder) { schlicht = !schlicht })
+        } else if (images?.allowed == false) {
+            BlockedImages(images, load = { bilder.erlauben(nachricht.id) }, open = { panelOpen = true })
+        }
         if (html == null || schlicht) {
             Box(Modifier.padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 16.dp)) {
                 Koerperansicht(koerper, verweis)
@@ -89,13 +92,13 @@ internal fun Nachricht(
     }
 }
 
-/** Absender, Empfänger, Datum mit [umschalter] daneben. Antippen klappt zu. */
+/** Absender und Empfänger, rechts daneben der [knopf]. Antippen klappt zu. */
 @Composable
 private fun Nachrichtenkopf(
     eintrag: Eintrag.Offen,
     zuklappen: (() -> Unit)?,
     place: RailPlace,
-    umschalter: @Composable () -> Unit,
+    knopf: @Composable () -> Unit,
 ) {
     val nachricht = eintrag.nachricht
     val antippbar =
@@ -110,27 +113,38 @@ private fun Nachrichtenkopf(
     ) {
         Verlaufskreis(nachricht, place.avatar)
         Column(Modifier.padding(start = CONTENT_START - 16.dp - AVATAR).weight(1f)) {
-            Kopfzeilen(eintrag, umschalter)
+            Kopfzeilen(eintrag, place.timeAbove)
         }
+        knopf()
     }
 }
 
 @Composable
 private fun Kopfzeilen(
     eintrag: Eintrag.Offen,
-    umschalter: @Composable () -> Unit,
+    timeAbove: Boolean,
 ) {
     val nachricht = eintrag.nachricht
     val gedaempft = MaterialTheme.colorScheme.onSurfaceVariant
     Column {
-        Absender(nachricht, Modifier.padding(end = 12.dp)) {
-            Text(
-                name(nachricht.from),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Absender(nachricht, Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    name(nachricht.from),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            // Only the first message of a day has its time beside the date.
+            if (!timeAbove) {
+                Text(
+                    clockTime(texts(), nachricht.sentAt),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = gedaempft,
+                )
+            }
         }
         eintrag.bezug?.let { Bezug(bezugstext(texts(), it)) }
         val an = (nachricht.to + nachricht.cc).joinToString(", ") { name(it) }
@@ -142,15 +156,6 @@ private fun Kopfzeilen(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                clockTime(texts(), nachricht.sentAt),
-                style = MaterialTheme.typography.bodySmall,
-                color = gedaempft,
-                modifier = Modifier.weight(1f),
-            )
-            umschalter()
         }
     }
 }
