@@ -4,7 +4,8 @@ import SwiftUI
 /// Die Gesprächsliste eines Ordners. Wischen nach rechts archiviert, nach
 /// links löscht (in „Entwürfe“: verwirft); beides mit Rückgängig in der
 /// Leiste. Langer Druck: Antworten, Weiterleiten, gelesen/ungelesen,
-/// Markieren, Schlummern und Verschieben. „Auswählen“ nimmt mehrere auf einmal.
+/// Markieren, Schlummern und Verschieben. „Auswählen“ oder ein Tipp auf den
+/// Absenderkreis nimmt mehrere auf einmal.
 struct PostfachBildschirm: View {
     @Environment(AppModell.self) private var app
     let umgebung: Umgebung
@@ -12,8 +13,7 @@ struct PostfachBildschirm: View {
     @State private var ordnerOffen = false
     @State private var schlummerTagFuer: [String]?
     @State private var erschienen = false
-    @State private var editMode: EditMode = .inactive
-    @State private var selection: Set<String> = []
+    @State private var selection = RowSelection()
     @State private var anchor = ListAnchor()
 
     @Environment(\.farben) private var farben
@@ -28,7 +28,7 @@ struct PostfachBildschirm: View {
     }
 
     var body: some View {
-        List(selection: $selection) {
+        List {
             if let hinweis = kontoHinweis {
                 Section {
                     Label(hinweis, systemImage: "exclamationmark.triangle")
@@ -37,27 +37,25 @@ struct PostfachBildschirm: View {
                 }
             }
             ForEach(modell.zeilen, id: \.threadId) { zeile in
-                Group {
-                    // While choosing, the row is no button: a button takes the tap
-                    // the list needs to choose it.
-                    if editing {
-                        Zeile(zeile: zeile, entwurf: modell.istEntwuerfe)
-                    } else {
-                        Button {
-                            oeffnen(zeile)
-                        } label: {
-                            Zeile(zeile: zeile, entwurf: modell.istEntwuerfe)
-                        }
-                        .buttonStyle(.plain)
+                Button {
+                    if editing { toggle(zeile) } else { oeffnen(zeile) }
+                } label: {
+                    Zeile(zeile: zeile, entwurf: modell.istEntwuerfe, chosen: chosen(zeile))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(chosen(zeile) ? .isSelected : [])
+                .overlay(alignment: .topLeading) {
+                    // While choosing, the whole row does what the circle does.
+                    if !editing, !modell.istEntwuerfe {
+                        CircleButton(name: beteiligteLesbar(zeile, entwurf: false)) { toggle(zeile) }
                     }
                 }
-                .tag(zeile.threadId)
                 // Der Punkt steht links im Rand, der Kreis dort, wo sonst der Text begänne.
                 .listRowInsets(EdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 16))
-                .durchsichtigeZeile(farben.grund)
+                .listenzeile(farben, chosen: chosen(zeile))
                 .listRowSeparatorTint(farben.linie)
                 .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                    if !modell.istEntwuerfe {
+                    if !modell.istEntwuerfe, !editing {
                         Button(T.archive, systemImage: "archivebox") {
                             Task { await modell.wegraeumen([zeile.threadId], nach: .archiv) }
                         }
@@ -66,7 +64,9 @@ struct PostfachBildschirm: View {
                     }
                 }
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                    if modell.istEntwuerfe {
+                    if editing {
+                        // No swiping while choosing.
+                    } else if modell.istEntwuerfe {
                         Button(T.discard, systemImage: "trash", role: .destructive) {
                             Task { await modell.entwuerfeVerwerfen([zeile.threadId]) }
                         }
@@ -117,7 +117,6 @@ struct PostfachBildschirm: View {
         }
         .listStyle(.plain)
         .background(ListAnchorProbe(anchor: anchor))
-        .environment(\.editMode, $editMode)
         // Eine andere Wahl beginnt oben, wie weit auch gerollt war.
         .id(modell.gezeigterStand)
         .schemagrund(farben.grund)
@@ -142,7 +141,7 @@ struct PostfachBildschirm: View {
             }
         }
         .refreshable { await modell.aktualisieren() }
-        .navigationTitle(editing ? selectionTitle(selection.count) : (modell.gewaehlterOrdner?.label ?? T.mailboxTitle))
+        .navigationTitle(editing ? selectionTitle(selection.ids.count) : (modell.gewaehlterOrdner?.label ?? T.mailboxTitle))
         // Der grosse Titel läge unter der Filterleiste.
         .navigationBarTitleDisplayMode(leisteOffen || modell.trashBarVisible || editing ? .inline : .automatic)
         .toolbar {
@@ -153,7 +152,7 @@ struct PostfachBildschirm: View {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if editing {
                     Button(allSelected ? T.selectNone : T.selectAll) {
-                        selection = allSelected ? [] : Set(modell.zeilen.map(\.threadId))
+                        selection.ids = allSelected ? [] : Set(modell.zeilen.map(\.threadId))
                     }
                     .accessibilityIdentifier("alleWaehlen")
                     Button(T.done) { endSelecting() }
@@ -170,7 +169,7 @@ struct PostfachBildschirm: View {
                     if !modell.istEntwuerfe, !modell.zeilen.isEmpty {
                         Button(T.select, systemImage: "checkmark.circle") {
                             holdPlace()
-                            withAnimation { editMode = .active }
+                            withAnimation { selection.active = true }
                         }
                         .accessibilityIdentifier("auswaehlen")
                     }
@@ -188,13 +187,13 @@ struct PostfachBildschirm: View {
             ToolbarItemGroup(placement: .bottomBar) {
                 if editing {
                     SelectionBar(
-                        count: selection.count,
+                        count: selection.ids.count,
                         targets: moveTargets,
                         spam: modell.spamFolder,
-                        anyUnread: modell.zeilen.contains { selection.contains($0.threadId) && $0.unread },
-                        anyUnflagged: modell.zeilen.contains { selection.contains($0.threadId) && !$0.flagged },
+                        anyUnread: modell.zeilen.contains { selection.ids.contains($0.threadId) && $0.unread },
+                        anyUnflagged: modell.zeilen.contains { selection.ids.contains($0.threadId) && !$0.flagged },
                         act: actOnSelection,
-                        pickDay: { schlummerTagFuer = Array(selection) }
+                        pickDay: { schlummerTagFuer = Array(selection.ids) }
                     )
                 } else {
                     Button(T.compose, systemImage: "square.and.pencil") {
@@ -255,9 +254,11 @@ struct PostfachBildschirm: View {
         }
     }
 
-    private var editing: Bool { editMode.isEditing }
+    private var editing: Bool { selection.active }
 
-    private var allSelected: Bool { !modell.zeilen.isEmpty && selection.count == modell.zeilen.count }
+    private func chosen(_ zeile: ThreadSummary) -> Bool { selection.ids.contains(zeile.threadId) }
+
+    private var allSelected: Bool { !modell.zeilen.isEmpty && selection.ids.count == modell.zeilen.count }
 
     /// Choosing builds every row anew; the list stays where it is.
     private func holdPlace() {
@@ -267,13 +268,18 @@ struct PostfachBildschirm: View {
 
     private func endSelecting() {
         holdPlace()
-        withAnimation { editMode = .inactive }
-        selection = []
+        withAnimation { selection = RowSelection() }
+    }
+
+    /// A tap on the circle, or on any part of the row while choosing.
+    private func toggle(_ zeile: ThreadSummary) {
+        holdPlace()
+        withAnimation { selection.toggle(zeile.threadId) }
     }
 
     /// One action on all chosen conversations; afterwards the list is out of selecting.
     private func actOnSelection(_ action: SelectionAction) {
-        let ids = modell.zeilen.map(\.threadId).filter(selection.contains)
+        let ids = modell.zeilen.map(\.threadId).filter(selection.ids.contains)
         endSelecting()
         Task {
             switch action {

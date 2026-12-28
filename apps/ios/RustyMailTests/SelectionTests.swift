@@ -132,6 +132,22 @@ struct SelectionTests {
         #expect(filingPlaces(folders, from: "Archiv").map(\.path) == ["INBOX", "Archiv / 2023", "Archiv / 2024", "Kunden"])
     }
 
+    /// A tap on a circle begins choosing, taking the last one back ends it (#12058).
+    @Test func choosingBeginsAndEndsWithTheRows() {
+        var selection = RowSelection()
+        selection.toggle("1")
+        #expect(selection == RowSelection(active: true, ids: ["1"]))
+        selection.toggle("2")
+        selection.toggle("1")
+        #expect(selection == RowSelection(active: true, ids: ["2"]))
+        selection.toggle("2")
+        #expect(selection == RowSelection())
+        // “Auswählen” begins without a row.
+        selection.active = true
+        selection.toggle("3")
+        #expect(selection == RowSelection(active: true, ids: ["3"]))
+    }
+
     @Test func titleSaysHowManyAreChosen() {
         #expect(selectionTitle(0) == "Auswählen")
         #expect(selectionTitle(3) == "3 ausgewählt")

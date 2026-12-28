@@ -39,6 +39,8 @@ struct Farben: Equatable, Sendable {
     let formzeile: Color?
     /// Abgesetztes im Text, etwa die Hinweise über einer Mail.
     let flaeche: Color
+    /// A chosen row of the list.
+    let gewaehlt: Color
     let linie: Color?
     /// Der Knopf, um den es auf dem Bildschirm geht.
     let hauptknopf: Color?
@@ -68,6 +70,7 @@ struct Farben: Equatable, Sendable {
         formgrund: nil,
         formzeile: nil,
         flaeche: Color(uiColor: .secondarySystemBackground),
+        gewaehlt: Color(uiColor: .secondarySystemBackground),
         linie: nil,
         hauptknopf: nil,
         aufHauptknopf: .white,
@@ -94,6 +97,7 @@ struct Farben: Equatable, Sendable {
         formgrund: jeNach(hell: Bienenstock.flaeche, dunkel: Bienenstock.grund),
         formzeile: jeNach(hell: Bienenstock.grund, dunkel: Bienenstock.flaeche),
         flaeche: Bienenstock.flaeche,
+        gewaehlt: Bienenstock.auswahl,
         linie: Bienenstock.linie,
         hauptknopf: Bienenstock.honig,
         aufHauptknopf: Bienenstock.aufHonig,
@@ -147,6 +151,15 @@ extension View {
     /// ein anderer Bildschirm die Liste verdeckt.
     func durchsichtigeZeile(_ grund: Color?) -> some View {
         listRowBackground(grund == nil ? nil : Color.clear)
+    }
+
+    /// Like `durchsichtigeZeile`; a chosen row stands out from the others.
+    func listenzeile(_ farben: Farben, chosen: Bool) -> some View {
+        // Always the same kind of view: the list does not take over another one
+        // for a row on screen, and branches would build the row anew at every tap.
+        let ground: Zeilengrund? = chosen ? Zeilengrund(farbe: UIColor(farben.gewaehlt))
+            : farben.grund.map { _ in Zeilengrund(farbe: .clear) }
+        return listRowBackground(ground)
     }
 
     /// Der Grund der Zeilen eines Formulars; ohne Angabe bleibt der von iOS.

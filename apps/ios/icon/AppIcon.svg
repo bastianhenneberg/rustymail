@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The same envelope as the Android icon
+     (apps/android/app/src/main/res/drawable/ic_launcher_*.xml): 108×108 there,
+     of which 18–90 is seen. Here that part without rounded corners, because iOS
+     cuts them itself. After a change: apps/ios/icon/render.sh -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="18 18 72 72">
+  <rect x="18" y="18" width="72" height="72" fill="#7A3E1D"/>
+  <g fill="none" stroke="#F6E7DA" stroke-width="5" stroke-linejoin="round">
+    <path d="M34,40h40v28h-40z"/>
+    <path d="M35,41l19,15l19,-15" stroke-linecap="round"/>
+  </g>
+</svg>

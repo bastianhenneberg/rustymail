@@ -6,6 +6,8 @@ struct Zeile: View {
     let zeile: ThreadSummary
     /// Ein Entwurf ohne Empfänger heisst „Entwurf“, nicht „(unbekannt)“.
     let entwurf: Bool
+    /// Part of the selection: a check mark in the circle.
+    var chosen = false
     @Environment(\.farben) private var farben
 
     var body: some View {
@@ -16,7 +18,7 @@ struct Zeile: View {
                 // Mittig neben dem Kreis.
                 .frame(height: Absenderkreis.breite)
                 .accessibilityHidden(true)
-            Absenderkreis(bild: zeile.senderAvatar)
+            Absenderkreis(bild: zeile.senderAvatar, chosen: chosen)
                 .padding(.leading, 6)
                 .padding(.trailing, 12)
             VStack(alignment: .leading, spacing: 2) {
@@ -61,6 +63,9 @@ struct Zeile: View {
             }
         }
         .padding(.vertical, 4)
+        // From the circle on. By itself it begins at the first text, and that is
+        // no longer the initials once the circle shows a check mark.
+        .alignmentGuide(.listRowSeparatorLeading) { _ in 14 }
         .schemaschrift(farben)
         // Die ganze Zeile nimmt den Tipp an, nicht nur ihr Text: Der Knopf
         // darum hat den Stil `.plain`, und der reagiert sonst nur dort, wo
@@ -68,6 +73,28 @@ struct Zeile: View {
         // Tipp (#1875).
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Lies invisibly over the unread dot and the circle of a row and takes the
+/// tap there: it chooses the conversation instead of opening it.
+struct CircleButton: View {
+    /// Whose conversation, for VoiceOver: “Auswählen” alone is the same on every row.
+    let name: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Color.clear
+                // Dot, gap and circle (8 + 6 + 40), and half the gap to the text;
+                // the row has 4 above the circle.
+                .frame(width: 60, height: Absenderkreis.breite + 8)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(T.select)
+        .accessibilityValue(name)
+        .accessibilityIdentifier("kreis")
     }
 }
 

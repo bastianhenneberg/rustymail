@@ -9,10 +9,19 @@ struct Absenderkreis: View {
     let bild: SenderAvatar?
     /// Smaller in the timeline of a conversation than in the list.
     var diameter: CGFloat = Self.breite
+    /// Chosen in the list: a check mark instead of the initials.
+    var chosen = false
+    @Environment(\.farben) private var farben
 
     var body: some View {
         ZStack {
-            if let bild {
+            if chosen {
+                Circle().fill(.tint)
+                // The ground of the list: legible on blue as on honey, light and dark.
+                Image(systemName: "checkmark")
+                    .font(.system(size: diameter * 0.45, weight: .semibold))
+                    .foregroundStyle(farben.grund ?? Color(uiColor: .systemBackground))
+            } else if let bild {
                 Circle().fill(Color(rgb: bild.color))
                 // Feste Grösse: Der Kreis wächst nicht mit der Schrift des Systems.
                 Text(bild.initials)
