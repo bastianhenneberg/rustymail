@@ -640,6 +640,17 @@ Lesen frisch aus der gespeicherten Rohfassung, damit ein besserer Bereiniger
 auch alte Mails erreicht. Die schlichte Ansicht aus dem flachen Dokument
 bleibt als Umschalter.
 
+**Über der Mail steht so wenig wie möglich (#12048).** Bilder, gekürzte
+Signatur, ausgeblendeter Verlauf und schlichte Ansicht liegen in allen drei
+Apps in einem Feld, das der Knopf „Anzeige“ rechts im Kopf der Nachricht
+aufklappt. Zugeklappt kostet es keine Zeile; in der Akzentfarbe steht der
+Knopf, solange etwas gekürzt ist. Nur gesperrte Bilder behalten eine eigene
+schmale Zeile mit „Bilder laden“. Testpost dazu: `docs/reading_header_testpost.py`.
+
+**Was ein Bild ist, sagen die ersten Bytes**, nicht der `Content-Type`
+(`mail_proto::image::media_type`): Speicherdienste liefern Logos gern als
+`binary/octet-stream` aus, und jeder Browser zeigt sie trotzdem.
+
 **Fremde Bilder immer laden (#11657).** Ein fremdes Bild ist eine
 Lesebestätigung, deshalb lädt es erst nach „Bilder laden“. „Immer von
 <Absender> laden“ merkt sich die Adresse (klein geschrieben, nicht die Domain)
@@ -823,7 +834,8 @@ neueste, so wie der Kern sie liefert (`Kern::gespraech`, samt den eigenen Antwor
 „Gesendet“). Offen sind beim Öffnen die neueste und die ungelesenen; die Ansicht rollt
 zur ersten ungelesenen, sonst zur neuesten. Am Desktop (`apps/desktop/src/verlauf.rs`)
 läuft eine Linie durch die Absenderkreise, bei jedem neuen Tag steht eine Zeile („Heute“,
-„Gestern“, „Montag, 21. Dezember“), die Nachrichten tragen nur die Uhrzeit. Eigene sind
+„Gestern“, „Montag, 21. Dezember“), die Nachrichten tragen nur die Uhrzeit; bei der
+ersten offenen eines Tages steht sie neben dem Datum (#12048). Eigene sind
 leicht getönt und haben einen Ring um den Kreis. Ältere gelesene in der Mitte fasst
 „N ältere Nachrichten“ zusammen. Die Zahl an der Zeile der Mailliste
 (`ThreadZeile::anzahl`) zählt dieselben Nachrichten wie die Ansicht, also mit den eigenen

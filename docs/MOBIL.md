@@ -159,7 +159,7 @@ Seit #11646 ist das Gespräch ein Stapel wie auf dem Desktop (`Stapel.kt`):
 offen sind die neueste und alle ungelesenen Nachrichten, Bekanntes ist eine
 Zeile, ältere gelesene stehen als „N weitere Nachrichten“. Was an Verlauf und
 wiederholter Signatur wegfällt, entscheidet allein der Kern (`faden.rs`); die
-App zeigt dessen Fassung und in der `Faltleiste`, was fehlt. Solange das
+App zeigt dessen Fassung und im `ViewPanel`, was fehlt. Solange das
 Gespräch offen ist, zieht es nach (`Lesestand`). „Gesendet“ holt der
 `Gesendetabruf` einmal je Konto nach dem ersten Abgleich und nach jeder
 Rückkehr aus der Schreibmaske.
@@ -241,7 +241,7 @@ Linux-Rechner per `ssh -R` durchgereicht) und das Passwort des Benutzers
   der Zeichenprozess dreimal an einer Mail, erscheint sie schlicht.
 - Ein Gespräch ist ein Stapel wie unter Android (`Stapel.swift`): Neueste und
   ungelesene offen, Bekanntes eine Zeile, viel Bekanntes ein Bündel. Was
-  wegfallen darf (`Faltung`), rechnet der Kern, die `Faltleiste` sagt, was
+  wegfallen darf (`Faltung`), rechnet der Kern, das `ViewPanel` sagt, was
   fehlt. Solange es offen ist, zieht es nach (`GespraechModell.hoeren`).
   „Gesendet“ holt der `Gesendetabruf` einmal je Konto nach dem ersten Abgleich
   und nach jeder Rückkehr aus der Schreibmaske.

@@ -470,6 +470,8 @@ kanal= seit= vorgaenger=`, `bestand= bis= offen= unklar=`), and the Message-ID
 | gelesen/markiert setzen (Auswahlleiste) | ListFlags, FlagActions (`setSeen`, `setFlagged`) | |
 | Ordnerbaum (Schublade) | folderTree, TreeRow (level) | subfolders below their parent, from the core’s `parent_id` |
 | Ziel beim Verschieben („Verschieben nach“) | filing place (`filingPlaces`, `FilingPlace`) | a folder mail can be moved to, with what it sits in: desktop and Android indent it, an iOS menu names the whole path |
+| Anzeige-Feld an einer offenen Nachricht | view panel (`ViewPanel`, `view_panel.rs`), opened by the view button | images, signature, history and plain view in one place; takes no room while closed (#12048) |
+| Zeile „Bilder gesperrt“ | `BlockedImages` | the only part of it that shows without being opened |
 | Spam-Ordner | spamFolder | found by the core’s `folder_for_role(…, Spam)`, also by name (`Junk`) |
 
 ## Core (mail-core, R3)
