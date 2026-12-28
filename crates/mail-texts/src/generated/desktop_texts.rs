@@ -1417,21 +1417,6 @@ pub fn encryption_for_reading_in(language: Language) -> &'static str {
     }
 }
 
-/// 1 externes Bild nicht geladen — Laden verrät dem Absender, dass und wann du gelesen hast. / {count} externe Bilder nicht geladen — Laden verrät dem Absender, dass und wann du gelesen hast.
-pub fn external_images_not_loaded(count: u64) -> String {
-    external_images_not_loaded_in(crate::language(), count)
-}
-
-/// [`external_images_not_loaded`] in a given language.
-pub fn external_images_not_loaded_in(language: Language, count: u64) -> String {
-    match (language, count == 1) {
-        (Language::German, true) => "1 externes Bild nicht geladen — Laden verrät dem Absender, dass und wann du gelesen hast.".to_owned(),
-        (Language::German, false) => format!("{count} externe Bilder nicht geladen — Laden verrät dem Absender, dass und wann du gelesen hast.", count = count),
-        (Language::English, true) => "1 external image not loaded — loading tells the sender that and when you read it.".to_owned(),
-        (Language::English, false) => format!("{count} external images not loaded — loading tells the sender that and when you read it.", count = count),
-    }
-}
-
 /// Ältere werden geholt …
 pub fn fetching_older_short() -> &'static str {
     fetching_older_short_in(crate::language())

@@ -1107,6 +1107,32 @@ pub fn history_shown_in(language: Language) -> &'static str {
     }
 }
 
+/// Bilder gesperrt: Sie verraten dem Absender, wann du liest.
+pub fn images_blocked() -> &'static str {
+    images_blocked_in(crate::language())
+}
+
+/// [`images_blocked`] in a given language.
+pub fn images_blocked_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Bilder gesperrt: Sie verraten dem Absender, wann du liest.",
+        Language::English => "Images blocked: they tell the sender when you read.",
+    }
+}
+
+/// Bilder gesperrt
+pub fn images_blocked_short() -> &'static str {
+    images_blocked_short_in(crate::language())
+}
+
+/// [`images_blocked_short`] in a given language.
+pub fn images_blocked_short_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Bilder gesperrt",
+        Language::English => "Images blocked",
+    }
+}
+
 /// Bilder von {sender} laden automatisch.
 pub fn images_load_automatically_from(sender: impl std::fmt::Display) -> String {
     images_load_automatically_from_in(crate::language(), sender)
@@ -2241,6 +2267,19 @@ pub fn send_anyway_in(language: Language) -> &'static str {
     match language {
         Language::German => "Trotzdem senden",
         Language::English => "Send anyway",
+    }
+}
+
+/// Absender nicht bestätigt
+pub fn sender_not_verified_short() -> &'static str {
+    sender_not_verified_short_in(crate::language())
+}
+
+/// [`sender_not_verified_short`] in a given language.
+pub fn sender_not_verified_short_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Absender nicht bestätigt",
+        Language::English => "Sender not verified",
     }
 }
 

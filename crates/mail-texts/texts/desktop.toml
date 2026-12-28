@@ -827,12 +827,6 @@ en = "Fetching older …"
 de = "Absender nicht bestätigt, Bilder bleiben aus — die Mail nennt {sender}, aber dein Mailserver konnte das nicht bestätigen."
 en = "Sender not confirmed, images stay off — the mail names {sender}, but your mail server could not confirm that."
 
-[external_images_not_loaded]
-de.one = "1 externes Bild nicht geladen — Laden verrät dem Absender, dass und wann du gelesen hast."
-de.other = "{count:n} externe Bilder nicht geladen — Laden verrät dem Absender, dass und wann du gelesen hast."
-en.one = "1 external image not loaded — loading tells the sender that and when you read it."
-en.other = "{count:n} external images not loaded — loading tells the sender that and when you read it."
-
 [no_approved_sender_yet]
 de = "Noch kein Absender. In einer Mail mit externen Bildern: „Immer von … laden“."
 en = "No sender yet. In a mail with external images: “Always load from …”."
