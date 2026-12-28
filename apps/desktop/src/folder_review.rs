@@ -17,7 +17,7 @@
 use std::sync::Arc;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_kit::component::menu::DropdownMenu;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
@@ -28,6 +28,7 @@ use crate::assistant::{Display, account_of, error_display};
 use crate::assistant_panel::{assistant_panel, assistant_sparkles, assistant_surface, mark};
 use crate::assistant_settings::origin;
 use crate::color_scheme::accent_text;
+use crate::context_menu::FilingPlace;
 use crate::drag::Part;
 use crate::{HEADER_HEIGHT, Mailbox, Symbol, quiet, tool};
 
@@ -247,8 +248,8 @@ fn meets_all(error: &AssistantError) -> bool {
 /// The list as long as it is there: in memory only, like every suggestion.
 pub(crate) struct FolderReview {
     rows: Rows,
-    /// Where "Anderer Ordner" can lead: (id, display name).
-    places: Vec<(String, String)>,
+    /// Where "Anderer Ordner" can lead.
+    places: Vec<FilingPlace>,
     origin: String,
     /// In place of the reading view; otherwise the bar below the list.
     shown: bool,
@@ -883,28 +884,19 @@ impl Mailbox {
                     .label(mail_texts::other_folder())
                     .disabled(places.is_empty())
                     .dropdown_menu(move |mut menu, _window, _cx| {
-                        for (id, name) in &places {
+                        for place in &places {
                             let mailbox = mailbox.clone();
                             let to = FolderSuggestion {
-                                folder_id: id.clone(),
-                                name: name.clone(),
+                                folder_id: place.id.clone(),
+                                name: place.name.clone(),
                             };
-                            menu = menu.item(
-                                PopupMenuItem::new(name.clone())
-                                    .icon(Symbol::Folder)
-                                    .on_click(move |_, window, cx| {
-                                        mailbox
-                                            .update(cx, |this, cx| {
-                                                this.folder_review_accept(
-                                                    position,
-                                                    to.clone(),
-                                                    window,
-                                                    cx,
-                                                )
-                                            })
-                                            .ok();
-                                    }),
-                            );
+                            menu = menu.item(place.item().on_click(move |_, window, cx| {
+                                mailbox
+                                    .update(cx, |this, cx| {
+                                        this.folder_review_accept(position, to.clone(), window, cx)
+                                    })
+                                    .ok();
+                            }));
                         }
                         menu.scrollable(true).max_h(px(420.0))
                     }),
@@ -1158,7 +1150,7 @@ mod tests {
                 let before = &source[..at];
                 let item = before
                     .rfind("Button::new(")
-                    .max(before.rfind("PopupMenuItem::new("))
+                    .max(before.rfind("place.item()"))
                     .expect("button");
                 assert!(before[item..].contains(".on_click("), "{handler}");
             }

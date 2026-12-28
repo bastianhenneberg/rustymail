@@ -14,6 +14,7 @@
 //! these actions.
 
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::{Icon, Sizable, h_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use mail_core::{ComposeKind, FolderInfo, FolderRole};
@@ -70,8 +71,38 @@ pub(crate) struct State {
     /// The target is rows of "Entwürfe". They are drafts, not threads: all
     /// one can do with them from the list is delete them.
     pub(crate) drafts: bool,
-    /// Where "Verschieben nach" can lead: (id, display name).
-    pub(crate) filing_places: Vec<(String, String)>,
+    /// Where "Verschieben nach" can lead.
+    pub(crate) filing_places: Vec<FilingPlace>,
+}
+
+/// One row of "Verschieben nach".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FilingPlace {
+    pub(crate) id: String,
+    /// The display name — it appears in the confirmation.
+    pub(crate) name: String,
+    pub(crate) level: usize,
+    /// `false`: only there to say what the rows below it belong to.
+    pub(crate) selectable: bool,
+}
+
+impl FilingPlace {
+    /// The row, indented as in the sidebar; the caller says what a click does.
+    pub(crate) fn item(&self) -> PopupMenuItem {
+        let (name, level) = (SharedString::from(self.name.clone()), self.level);
+        PopupMenuItem::element({
+            let name = name.clone();
+            move |_, _| {
+                h_flex()
+                    .gap_2()
+                    .pl(px(crate::folder_tree::INDENT_STEP * level as f32))
+                    .child(Icon::from(Symbol::Folder).small())
+                    .child(name.clone())
+            }
+        })
+        .accessibility_label(name)
+        .disabled(!self.selectable)
+    }
 }
 
 /// The folder for the role — unless it is the one the target comes from.
@@ -83,13 +114,31 @@ fn elsewhere(folder: &[FolderInfo], role: FolderRole, from: &str) -> Option<Stri
 
 /// The folders of an account a thread from `from` can be moved to: the same
 /// account, not `from` itself and not "Schlummern" (that one needs a time).
-fn filing_places(folder: &[FolderInfo], from: &str) -> Vec<(String, String)> {
-    folder
+/// Order and levels are the sidebar's. `from` stays as a heading if a place
+/// lies below it, else "2024" would stand there without "Archiv" (#12045).
+fn filing_places(folder: &[FolderInfo], from: &str) -> Vec<FilingPlace> {
+    let listed = folder
         .iter()
         .filter(|folder| folder.role != FolderRole::Snoozed)
-        .filter(|folder| crate::drag::may_file(from, &folder.id))
-        .map(|folder| (folder.id.clone(), crate::folder_display_name(folder)))
-        .collect()
+        .filter(|folder| folder.id == from || crate::drag::may_file(from, &folder.id));
+    let mut places: Vec<_> = crate::folder_tree::tree(&crate::folder_tree::sorted(listed))
+        .into_iter()
+        .map(|(folder, level)| FilingPlace {
+            id: folder.id.clone(),
+            name: crate::folder_display_name(folder),
+            level,
+            selectable: folder.id != from,
+        })
+        .collect();
+    // Only `from` is not selectable, so whatever follows deeper is a place.
+    if let Some(own) = places.iter().position(|place| !place.selectable)
+        && places
+            .get(own + 1)
+            .is_none_or(|next| next.level <= places[own].level)
+    {
+        places.remove(own);
+    }
+    places
 }
 
 impl Mailbox {
@@ -248,16 +297,18 @@ pub(crate) fn move_entries(
     mut menu: PopupMenu,
     mailbox: &WeakEntity<Mailbox>,
     target: &Target,
-    places: &[(String, String)],
+    places: &[FilingPlace],
 ) -> PopupMenu {
-    for (id, name) in places {
-        let (target, id, name) = (target.clone(), id.clone(), name.clone());
-        menu = menu.item(entry(
-            name.clone(),
-            Symbol::Folder,
-            mailbox,
-            move |this, window, cx| this.file(target.clone(), id.clone(), name.clone(), window, cx),
-        ));
+    for place in places {
+        let (mailbox, target) = (mailbox.clone(), target.clone());
+        let (id, name) = (place.id.clone(), place.name.clone());
+        menu = menu.item(place.item().on_click(move |_, window, cx| {
+            mailbox
+                .update(cx, |this, cx| {
+                    this.file(target.clone(), id.clone(), name.clone(), window, cx)
+                })
+                .ok();
+        }));
     }
     menu.scrollable(true).max_h(px(420.0))
 }
@@ -528,8 +579,52 @@ mod tests {
         ];
         let places: Vec<_> = filing_places(&list, "k/INBOX")
             .into_iter()
-            .map(|(id, _)| id)
+            .map(|place| place.id)
             .collect();
         assert_eq!(places, ids(&["k/Projekte"]));
+    }
+
+    /// "2024" alone does not say of what (#12045): the years stand below the
+    /// archive, also when the mail lies in the archive itself.
+    #[test]
+    fn filing_places_are_the_tree_of_the_sidebar() {
+        let year = |name: &str| FolderInfo {
+            label: name.into(),
+            parent_id: Some("k/Archiv".into()),
+            ..folder(&format!("k/Archiv/{name}"), FolderRole::Other)
+        };
+        let list = [
+            year("2024"),
+            folder("k/Kunden", FolderRole::Other),
+            folder("k/Archiv", FolderRole::Archive),
+            year("2023"),
+            folder("k/INBOX", FolderRole::Inbox),
+        ];
+        let rows = |from: &str| -> Vec<(String, usize, bool)> {
+            filing_places(&list, from)
+                .into_iter()
+                .map(|place| (place.id, place.level, place.selectable))
+                .collect()
+        };
+        let row = |id: &str, level, selectable| (id.to_owned(), level, selectable);
+        assert_eq!(
+            rows("k/INBOX"),
+            [
+                row("k/Archiv", 0, true),
+                row("k/Archiv/2023", 1, true),
+                row("k/Archiv/2024", 1, true),
+                row("k/Kunden", 0, true),
+            ]
+        );
+        assert_eq!(
+            rows("k/Archiv"),
+            [
+                row("k/INBOX", 0, true),
+                row("k/Archiv", 0, false),
+                row("k/Archiv/2023", 1, true),
+                row("k/Archiv/2024", 1, true),
+                row("k/Kunden", 0, true),
+            ]
+        );
     }
 }
