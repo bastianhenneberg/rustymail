@@ -44,6 +44,10 @@ serde-Namen), ändert sich nur mit einem Migrationsweg.
 
 ## Beim Arbeiten
 
+- **iPhone und Android können dasselbe, jede App bleibt nativ** (Bastian, 28.12.2026):
+  gleiche Funktionen, Aktionen, Gesten und Menüeinträge, im Gewand der jeweiligen
+  Plattform. Wer eine Funktion auf einer Seite baut oder ändert, zieht die andere mit
+  oder nennt die Abweichung mit Grund.
 - `cargo test` läuft ohne NDK, Xcode oder JVM. Das ist Absicht: Jede Änderung,
   die den Kern von einer Plattform-Toolchain abhängig macht, nimmt diese
   Eigenschaft weg.
