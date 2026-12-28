@@ -98,7 +98,7 @@ internal fun Auswahlleiste(
 
 /** Asks before drafts go: discarded drafts are gone, on the server too. */
 @Composable
-private fun DiscardDraftsDialog(
+internal fun DiscardDraftsDialog(
     count: Int,
     close: () -> Unit,
     discard: () -> Unit,

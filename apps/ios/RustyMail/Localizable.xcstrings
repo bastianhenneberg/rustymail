@@ -1485,6 +1485,24 @@
         }
       }
     },
+    "discarded_drafts_are_gone" : {
+      "comment" : "Below the question draft_discard_question, asked from the mail list.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verworfene Entwürfe sind weg, auch beim Server."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Discarded drafts are gone, on the server too."
+          }
+        }
+      }
+    },
     "done" : {
       "comment" : "Closes a sheet or ends selecting.",
       "extractionState" : "manual",

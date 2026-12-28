@@ -474,7 +474,7 @@ kanal= seit= vorgaenger=`, `bestand= bis= offen= unklar=`), and the Message-ID
 | Anzeige-Feld an einer offenen Nachricht | view panel (`ViewPanel`, `view_panel.rs`), opened by the view button | images, signature, history and plain view in one place; takes no room while closed (#12048) |
 | Zeile/Feld zwischen Kopf und Mail (Desktop) | `view_bar`, its buttons `Choice` | closed: one line if images are blocked, otherwise nothing; open: the view panel (#12048) |
 | Knopf im Anzeige-Feld | PanelChip | Android: small buttons side by side, above them one line (`panelNote`) (#12053) |
-| Wischen in der Mailliste | swipe (`SwipeRow`); the row with its buttons showing is the `OpenRow` | Android, as iOS’ `swipeActions`: short opens the buttons, far runs the outer one (`SwipeEnd`) (#12053) |
+| Wischen in der Mailliste | swipe (`SwipeRow`); the row with its buttons showing is the `OpenRow` | Android, as iOS’ `swipeActions`: short opens the buttons, far runs the outer one (`SwipeEnd`) (#12053); what a row offers are its `SwipeSides`, an action that `asks` leaves the row where it is (#12070) |
 | Menü einer Mailzeile | `RowMenu`, its state `RowMenuStep` | holding a row on Android, as iOS’ `contextMenu`; `RowTouch` is what tap, circle and holding do (#12058) |
 | Zeile „Bilder gesperrt“ | `BlockedImages` | the only part of it that shows without being opened |
 | Spam-Ordner | spamFolder | found by the core’s `folder_for_role(…, Spam)`, also by name (`Junk`) |

@@ -2,16 +2,19 @@ import SwiftUI
 @preconcurrency import RustyMailKern
 
 /// Die Gesprächsliste eines Ordners. Wischen nach rechts archiviert, nach
-/// links löscht (in „Entwürfe“: verwirft); beides mit Rückgängig in der
-/// Leiste. Langer Druck: Antworten, Weiterleiten, gelesen/ungelesen,
-/// Markieren, Schlummern und Verschieben. „Auswählen“ oder ein Tipp auf den
-/// Absenderkreis nimmt mehrere auf einmal.
+/// links löscht; beides mit Rückgängig in der Leiste. In „Entwürfe“ verwirft
+/// Wischen nach links, erst nach einer Rückfrage. Langer Druck: Antworten,
+/// Weiterleiten, gelesen/ungelesen, Markieren, Schlummern, Verschieben,
+/// Archivieren und Löschen. „Auswählen“ oder ein Tipp auf den Absenderkreis
+/// nimmt mehrere auf einmal.
 struct PostfachBildschirm: View {
     @Environment(AppModell.self) private var app
     let umgebung: Umgebung
     @State private var modell: PostfachModell
     @State private var ordnerOffen = false
     @State private var schlummerTagFuer: [String]?
+    /// The draft the question is about, by the key of its row (#12070).
+    @State private var draftToDiscard: String?
     @State private var erschienen = false
     @State private var selection = RowSelection()
     @State private var anchor = ListAnchor()
@@ -67,9 +70,9 @@ struct PostfachBildschirm: View {
                     if editing {
                         // No swiping while choosing.
                     } else if modell.istEntwuerfe {
-                        Button(T.discard, systemImage: "trash", role: .destructive) {
-                            Task { await modell.entwuerfeVerwerfen([zeile.threadId]) }
-                        }
+                        // Not `.destructive`: That takes the row away before the question is answered.
+                        Button(T.discard, systemImage: "trash") { draftToDiscard = zeile.threadId }
+                            .tint(.red)
                     } else {
                         Button(T.delete, systemImage: "trash", role: .destructive) {
                             Task { await modell.wegraeumen([zeile.threadId], nach: .papierkorb) }
@@ -109,6 +112,9 @@ struct PostfachBildschirm: View {
                             Button(T.markSpam, systemImage: "xmark.bin") {
                                 Task { await modell.verschieben([zeile.threadId], nachOrdnerId: spam.id) }
                             }
+                        }
+                        Button(T.delete, systemImage: "trash", role: .destructive) {
+                            Task { await modell.wegraeumen([zeile.threadId], nach: .papierkorb) }
                         }
                     }
                 }
@@ -204,6 +210,18 @@ struct PostfachBildschirm: View {
                     .accessibilityIdentifier("schreiben")
                 }
             }
+        }
+        .alert(
+            T.draftDiscardQuestion,
+            isPresented: Binding(get: { draftToDiscard != nil }, set: { if !$0 { draftToDiscard = nil } }),
+            presenting: draftToDiscard
+        ) { key in
+            Button(T.discard, role: .destructive) {
+                Task { await modell.entwuerfeVerwerfen([key]) }
+            }
+            Button(T.cancel, role: .cancel) {}
+        } message: { _ in
+            Text(T.discardedDraftsAreGone)
         }
         .sheet(isPresented: $ordnerOffen) {
             OrdnerBlatt(modell: modell) { app.oeffnen(.einrichten) }

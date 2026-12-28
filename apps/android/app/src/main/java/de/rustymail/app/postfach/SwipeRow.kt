@@ -69,7 +69,8 @@ import kotlin.math.sign
 /*
  * Swiping a row of the mail list, as on iOS (#12053): a short swipe opens two
  * buttons and leaves them open, a long one runs the outer button at once.
- * To the right: archive, seen/unread. To the left: delete, flag.
+ * To the right: archive, seen/unread. To the left: delete, flag. A draft only
+ * goes to the left, and discarding it asks first (#12070).
  */
 
 /** Which row shows its buttons: one at a time. */
@@ -108,7 +109,7 @@ internal fun swipeEnd(
 
 /** In pixels. */
 internal data class SwipeMeasures(
-    /** Both buttons side by side. */
+    /** All buttons of the side next to each other. */
     val open: Float,
     /** From here on the outer button runs by itself: half the row, and clearly beyond the open buttons. */
     val far: Float,
@@ -116,8 +117,11 @@ internal data class SwipeMeasures(
     val fling: Float,
 )
 
-internal fun Density.swipeMeasures(width: Int): SwipeMeasures {
-    val open = (BUTTON * 2).toPx()
+internal fun Density.swipeMeasures(
+    width: Int,
+    buttons: Int,
+): SwipeMeasures {
+    val open = (BUTTON * buttons).toPx()
     return SwipeMeasures(open, maxOf(width / 2f, open + BEYOND.toPx()), FLING.toPx())
 }
 
@@ -145,9 +149,15 @@ private class SwipeState {
         side = sign(target)
     }
 
-    fun drag(delta: Float) {
-        val range = if (side > 0) 0f..width.toFloat() else -width.toFloat()..(if (side < 0) 0f else width.toFloat())
-        offset = (offset + delta).coerceIn(range)
+    /** [toEnd], [toStart]: whether there are buttons on the way there. */
+    fun drag(
+        delta: Float,
+        toEnd: Boolean,
+        toStart: Boolean,
+    ) {
+        val most = if (toEnd && side >= 0) width.toFloat() else 0f
+        val least = if (toStart && side <= 0) -width.toFloat() else 0f
+        offset = (offset + delta).coerceIn(least, most)
     }
 
     fun glide(
@@ -164,12 +174,12 @@ private class SwipeState {
             }
     }
 
-    /** The finger is off: closed, open, or out and [run]. */
+    /** The finger is off: closed, open, or out and [action]. */
     fun settle(
         scope: CoroutineScope,
         velocity: Float,
         measures: SwipeMeasures,
-        run: () -> Unit,
+        action: SwipeAction,
         closed: () -> Unit,
     ) {
         val direction = sign(offset)
@@ -184,9 +194,15 @@ private class SwipeState {
             }
 
             SwipeEnd.RUN -> {
+                if (action.asks) {
+                    closed()
+                    glide(scope, 0f)
+                    action.run()
+                    return
+                }
                 leaving = true
                 glide(scope, direction * width) {
-                    run()
+                    action.run()
                     closed()
                     // Usually the row is gone by now; where it stays, it comes back.
                     leaving = false
@@ -197,22 +213,29 @@ private class SwipeState {
     }
 }
 
-private class SwipeAction(
+internal class SwipeAction(
     val color: SwipeColor,
     val symbol: ImageVector,
     val text: String,
+    /** Asks before anything happens: the row stays where it is. */
+    val asks: Boolean = false,
     val run: () -> Unit,
+)
+
+/** What a row offers on each side, the outer one first; an empty side does not open. */
+internal class SwipeSides(
+    val start: List<SwipeAction>,
+    val end: List<SwipeAction>,
 )
 
 /** [content] over the buttons a swipe uncovers. */
 @Composable
 internal fun SwipeRow(
-    row: ThreadSummary,
+    id: String,
     open: OpenRow,
-    actions: PostfachAktionen,
+    sides: SwipeSides,
     content: @Composable () -> Unit,
 ) {
-    val id = row.threadId
     // Remembered, not saveable: the list keeps saved state per key, and a conversation that
     // "Undo" brings back would still be swiped away, and go to the archive again at once.
     val state = remember(id) { SwipeState() }
@@ -220,10 +243,10 @@ internal fun SwipeRow(
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val towardsEnd by remember(state) { derivedStateOf { sign(state.offset) } }
-    val far by remember(state, density) {
-        derivedStateOf { abs(state.offset) >= density.swipeMeasures(state.width).far }
+    val side = if (towardsEnd > 0) sides.start else sides.end
+    val far by remember(state, density, side.size) {
+        derivedStateOf { abs(state.offset) >= density.swipeMeasures(state.width, side.size).far }
     }
-    val side = if (towardsEnd > 0) startActions(row, actions) else endActions(row, actions)
     LaunchedEffect(state) {
         snapshotFlow { open.threadId }.collect {
             if (it != id && !state.leaving && state.offset != 0f) state.glide(scope, 0f)
@@ -237,7 +260,7 @@ internal fun SwipeRow(
             .draggable(
                 rememberDraggableState { delta ->
                     val before = far
-                    state.drag(delta)
+                    state.drag(delta, toEnd = sides.start.isNotEmpty(), toStart = sides.end.isNotEmpty())
                     if (far && !before) haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
                 },
                 Orientation.Horizontal,
@@ -247,7 +270,7 @@ internal fun SwipeRow(
                     open.threadId = id
                 },
                 onDragStopped = { velocity ->
-                    state.settle(scope, velocity, density.swipeMeasures(state.width), side.first().run) {
+                    state.settle(scope, velocity, density.swipeMeasures(state.width, side.size), side.first()) {
                         open.threadId = null
                     }
                 },
@@ -312,6 +335,30 @@ private fun Buttons(
         }
     }
 }
+
+/** A conversation: archive and seen/unread, delete and flag. */
+@Composable
+internal fun conversationSides(
+    row: ThreadSummary,
+    actions: PostfachAktionen,
+) = SwipeSides(startActions(row, actions), endActions(row, actions))
+
+/** A draft has no archive and no flags; [ask] puts the question. */
+@Composable
+internal fun draftSides(ask: () -> Unit) =
+    SwipeSides(
+        start = emptyList(),
+        end =
+            listOf(
+                SwipeAction(
+                    zusatzfarben.swipe.delete,
+                    Icons.Filled.Delete,
+                    stringResource(R.string.discard),
+                    asks = true,
+                    run = ask,
+                ),
+            ),
+    )
 
 @Composable
 private fun startActions(

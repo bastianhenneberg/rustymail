@@ -160,6 +160,20 @@ struct GespraechModellTests {
         #expect(await attrappe.aufrufe.contains("gelesenSetzen:true"))
     }
 
+    /// The menu takes “Als Spam” from these folders: not for a mail that is spam already (#12070).
+    @Test func theSpamFolderIsNoTargetForItsOwnMail() async {
+        await attrappe.aendern {
+            $0.nachrichtenJeGespraech["t"] = [nachricht("n1")]
+            $0.ordnerJeKonto["k"] = [ordner("k/INBOX", .inbox, "INBOX"), ordner("k/Junk", .spam, "Junk")]
+        }
+        for (folder, spam) in [("k/INBOX", "k/Junk"), ("k/Junk", nil)] {
+            let modell = GespraechModell(quelle: FesteQuelle(attrappe: attrappe), ordnerId: folder, threadId: "t")
+            await modell.laden()
+            #expect(!modell.ordner.isEmpty)
+            #expect(folderForRole(folders: modell.ordner, role: .spam)?.id == spam)
+        }
+    }
+
     @Test func gelesenesBleibtUnberuehrt() async {
         await attrappe.aendern { $0.nachrichtenJeGespraech["t"] = [nachricht("n1")] }
         let modell = GespraechModell(quelle: FesteQuelle(attrappe: attrappe), ordnerId: "k/INBOX", threadId: "t")

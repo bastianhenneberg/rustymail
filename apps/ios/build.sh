@@ -56,6 +56,11 @@
 #                                  (#12060). The mail comes from
 #                                  docs/attachment_place_testpost.py <address>,
 #                                  RUSTYMAIL_TEST_PASSWORT is that address.
+#   ./build.sh --testserver rowactions  Swiping a draft asks first, "Löschen" in the
+#                                  menu, no "Als Spam" in the spam folder (#12070).
+#                                  The mail comes from docs/row_actions_testpost.py
+#                                  <address>, RUSTYMAIL_TEST_PASSWORT is that address;
+#                                  GreenMail is on 20993 (IMAPS) and 20465 (SMTPS).
 #   ./build.sh ipa                 Geräte-App (arm64, Release) ohne Signatur als
 #                                  build/RustyMail.ipa. Wer sie installiert,
 #                                  signiert mit der eigenen Apple-ID und
@@ -234,7 +239,7 @@ for schritt in "$@"; do
             { zusammenfassung "$ergebnisse/einheit.xcresult"; exit 1; }
         zusammenfassung "$ergebnisse/einheit.xcresult"
         ;;
-    rundgang | freigabe | editor | gesendet | nachzug | sortierung | nachholen | parity | sprache | assistent | accountsync | listposition | emptytrash | selection | reopen | attachmentplace)
+    rundgang | freigabe | editor | gesendet | nachzug | sortierung | nachholen | parity | sprache | assistent | accountsync | listposition | emptytrash | selection | reopen | attachmentplace | rowactions)
         if [ "$schritt" != freigabe ] && [ "$testserver" != true ]; then
             echo "$schritt nur mit --testserver" >&2
             exit 2
@@ -258,6 +263,7 @@ for schritt in "$@"; do
         emptytrash) test_name=EmptyTrashTour ;;
         selection) test_name=SelectionTour ;;
         attachmentplace) test_name=AttachmentPlaceTour ;;
+        rowactions) test_name=RowActionsTour ;;
         reopen) test_name=${RUSTYMAIL_UITEST:-ReopenTour} ;;
         *) test_name=${RUSTYMAIL_UITEST:-EditorRundgang} ;;
         esac

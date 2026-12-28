@@ -580,6 +580,12 @@ de = "Entwurf verwerfen?"
 en = "Discard draft?"
 on = ["android", "ios"]
 
+[discarded_drafts_are_gone]
+de = "Verworfene Entwürfe sind weg, auch beim Server."
+en = "Discarded drafts are gone, on the server too."
+on = ["android", "ios"]
+note = "Below the question draft_discard_question, asked from the mail list."
+
 [draft_discarded]
 de = "Entwurf verworfen."
 en = "Draft discarded."

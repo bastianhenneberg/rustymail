@@ -186,6 +186,8 @@ enum T {
     static var discard: String { NSLocalizedString("discard", comment: "") }
     /// Verworfen.
     static var discarded: String { NSLocalizedString("discarded", comment: "") }
+    /// Verworfene Entwürfe sind weg, auch beim Server.
+    static var discardedDraftsAreGone: String { NSLocalizedString("discarded_drafts_are_gone", comment: "") }
     /// Fertig
     static var done: String { NSLocalizedString("done", comment: "") }
     /// Entwurf
