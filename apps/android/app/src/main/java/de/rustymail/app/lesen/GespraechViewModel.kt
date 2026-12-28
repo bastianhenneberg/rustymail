@@ -17,6 +17,8 @@ import de.rustymail.app.ui.wannLesbar
 import de.rustymail.core.CoreException
 import de.rustymail.core.CoreInterface
 import de.rustymail.core.Event
+import de.rustymail.core.FolderInfo
+import de.rustymail.core.FolderRole
 import de.rustymail.core.MessageInfo
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,8 +37,10 @@ data class GespraechZustand(
     val meldung: String? = null,
     /** Archiviert oder gelöscht: Die Oberfläche geht zurück. */
     val weg: Boolean = false,
-    /** Wohin es verschoben werden kann — erst geholt, wenn jemand fragt. */
+    /** Wohin es verschoben werden kann. */
     val filingPlaces: List<FilingPlace> = emptyList(),
+    /** Where „Als Spam“ moves to; `null` without such a folder and when the conversation is in it. */
+    val spamFolder: FolderInfo? = null,
     /** Was davon offen steht. */
     val stapel: Stapel = Stapel.anfangs(nachrichten),
     /** Die gekürzten Fassungen, je Nachricht ([Fassungen]). */
@@ -60,6 +64,7 @@ data class Gespraechsort(
  * Solange es offen ist, zieht es nach: Was ein Abgleich bringt, kommt
  * zugeklappt dazu, vor allem die eigenen Antworten aus „Gesendet“.
  */
+@Suppress("LongParameterList") // Tests replace what needs the core's native library.
 class GespraechViewModel(
     private val quelle: KernQuelle,
     private val ort: Gespraechsort,
@@ -68,6 +73,8 @@ class GespraechViewModel(
     private val melden: (Quittung) -> Unit = {},
     falter: Falter = KernFalter(),
     private val texts: Texts,
+    /** The core's `folderForRole`; tests run without the core. */
+    private val folderForRole: (List<FolderInfo>, FolderRole) -> FolderInfo? = { _, _ -> null },
 ) : ViewModel() {
     private val ordnerId = ort.ordnerId
     private val threadId = ort.threadId
@@ -83,7 +90,14 @@ class GespraechViewModel(
     init {
         // Zuerst zuhören: Was während des Ladens kommt, zieht danach nach.
         viewModelScope.launch { lesestand.zuhoeren(ereignisse) }
-        viewModelScope.launch { versuchen { lesestand.laden() } }
+        viewModelScope.launch {
+            versuchen { lesestand.laden() }
+            try {
+                readFolders()
+            } catch (_: CoreException) {
+                // The menu offers less; „Verschieben“ asks again and says why.
+            }
+        }
     }
 
     fun markieren() {
@@ -118,11 +132,16 @@ class GespraechViewModel(
 
     /** Die Ordner für „Verschieben nach", mit den Namen wie in der Schublade. */
     fun ordnerHolen() {
-        viewModelScope.launch {
-            versuchen {
-                val folders = quelle.kern().benannteOrdner(ort.kontoId, texts::folderName)
-                zustandFluss.update { it.copy(filingPlaces = filingPlaces(folders, from = ordnerId)) }
-            }
+        viewModelScope.launch { versuchen { readFolders() } }
+    }
+
+    private suspend fun readFolders() {
+        val folders = quelle.kern().benannteOrdner(ort.kontoId, texts::folderName)
+        zustandFluss.update {
+            it.copy(
+                filingPlaces = filingPlaces(folders, from = ordnerId),
+                spamFolder = folderForRole(folders, FolderRole.SPAM)?.takeIf { spam -> spam.id != ordnerId },
+            )
         }
     }
 

@@ -45,10 +45,12 @@ import androidx.compose.ui.unit.height
 import de.rustymail.app.kern.AttachmentPlace
 import de.rustymail.app.materialDismiss
 import de.rustymail.app.nachricht
+import de.rustymail.app.ordner
 import de.rustymail.core.AttachmentInfo
 import de.rustymail.core.Block
 import de.rustymail.core.Body
 import de.rustymail.core.ComposeKind
+import de.rustymail.core.FolderRole
 import de.rustymail.core.MailDocument
 import de.rustymail.core.MessageInfo
 import de.rustymail.core.QuoteFold
@@ -144,7 +146,9 @@ class GespraechScreenTest {
 
             override fun shareAttachment(anhang: AttachmentInfo) = Unit
 
-            override fun verschieben(nachOrdnerId: String) = Unit
+            override fun verschieben(nachOrdnerId: String) {
+                asked += "move to $nachOrdnerId"
+            }
 
             override fun meldungGezeigt() {
                 gezeigt++
@@ -228,6 +232,21 @@ class GespraechScreenTest {
         compose.onNodeWithContentDescription("Mehr").performClick()
         compose.onNodeWithText("Zusammenfassen").performClick()
         assertEquals(1, summarized)
+    }
+
+    /** As on iOS and in the menu of the list; the state has no such folder in the spam folder itself (#12070). */
+    @Test
+    fun the_menu_moves_to_spam_where_there_is_somewhere_to_move() {
+        val state = GespraechZustand(nachrichten = listOf(nachricht("n1", Body.Text("Guten Tag"))), laedt = false)
+        var shown by mutableStateOf(state.copy(spamFolder = ordner("Junk", FolderRole.SPAM)))
+        compose.setContent { GespraechScreen("Betreff", shown, aktionen, bilder) }
+        compose.onNodeWithContentDescription("Mehr").performClick()
+        compose.onNodeWithText("Als Spam").performClick()
+        assertEquals(listOf("move to k1/Junk"), asked)
+        shown = state
+        compose.onNodeWithContentDescription("Mehr").performClick()
+        compose.onNodeWithText("Als ungelesen markieren").assertIsDisplayed()
+        compose.onNodeWithText("Als Spam").assertDoesNotExist()
     }
 
     /** Asking and moving are two taps; the folder card alone moves nothing. */

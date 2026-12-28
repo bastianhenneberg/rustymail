@@ -164,6 +164,9 @@ Absenderkreis beginnt die Auswahl; darin wählen Kreis und Zeile. Entwürfe habe
 kein Menü, nur die Auswahl. Wer einen Eintrag ändert, ändert ihn auf beiden
 Seiten.
 
+„Als Spam“ steht auf beiden auch im Menü „Mehr“ des geöffneten Gesprächs, ebenso
+nicht im Spam-Ordner (#12070).
+
 ### Lesen: HTML sofort im Original
 
 Das Gespräch zeigt eine HTML-Mail seit #11621 sofort so, wie der Absender sie

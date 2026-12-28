@@ -5,11 +5,13 @@ package de.rustymail.app.lesen
 import de.rustymail.app.Hauptthread
 import de.rustymail.app.XmlTexts
 import de.rustymail.app.nachricht
+import de.rustymail.app.ordner
 import de.rustymail.app.quelle
 import de.rustymail.app.unbenutzterKern
 import de.rustymail.core.Body
 import de.rustymail.core.CoreInterface
 import de.rustymail.core.Event
+import de.rustymail.core.FolderRole
 import de.rustymail.core.MessageInfo
 import de.rustymail.core.RemoteContentPermission.ALLOWED
 import de.rustymail.core.RemoteContentPermission.NOT_ALLOWED
@@ -19,6 +21,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 
@@ -48,6 +51,9 @@ class GespraechViewModelTest {
                 return bestand
             }
 
+            override suspend fun folders(accountId: String) =
+                listOf(ordner("INBOX", FolderRole.INBOX), ordner("Junk", FolderRole.SPAM))
+
             override suspend fun remoteContentState(localIds: List<String>) =
                 localIds.map { RemoteContentState(it, "lena@localhost", if (it == "1") ALLOWED else NOT_ALLOWED) }
 
@@ -72,14 +78,30 @@ class GespraechViewModelTest {
             }
         }
 
-    private fun gespraech() =
+    private fun gespraech(folderId: String = "k1/INBOX") =
         GespraechViewModel(
             quelle(kern),
-            Gespraechsort("k1/INBOX", "t1"),
+            Gespraechsort(folderId, "t1"),
             ereignisse,
             falter = { emptyMap() },
             texts = XmlTexts.GERMAN,
+            folderForRole = { all, role -> all.firstOrNull { it.role == role } },
         )
+
+    /** Known without anybody asking to move, and not for a mail that is spam already (#12070). */
+    @Test
+    fun the_spam_folder_is_there_except_in_itself() =
+        runTest(haupt.dispatcher) {
+            val inInbox = gespraech()
+            val inSpam = gespraech("k1/Junk")
+            testScheduler.advanceUntilIdle()
+            assertEquals(
+                "k1/Junk",
+                inInbox.zustand.value.spamFolder
+                    ?.id,
+            )
+            assertNull(inSpam.zustand.value.spamFolder)
+        }
 
     private fun fertig(
         ordnerId: String,
