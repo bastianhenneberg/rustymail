@@ -23,6 +23,8 @@ final class GespraechModell {
     private(set) var weg = false
     /// Wohin es verschoben werden kann.
     private(set) var ordner: [FolderInfo] = []
+    /// The same folders as the menu “Verschieben nach” shows them.
+    private(set) var filingPlaces: [FilingPlace] = []
 
     let ordnerId: String
     let threadId: String
@@ -175,11 +177,13 @@ final class GespraechModell {
     /// Die Ordner für „Verschieben nach“, mit den Namen wie in der Ordnerwahl.
     private func ordnerHolen() async {
         guard let alle = try? await quelle.kern().ordner(kontoId: kontoId) else { return }
-        ordner = sortiert(alle.filter { $0.id != ordnerId && $0.role != .drafts }).map { eintrag in
+        let named = sortiert(alle).map { eintrag in
             var neu = eintrag
             neu.label = anzeigename(eintrag)
             return neu
         }
+        filingPlaces = RustyMail.filingPlaces(named, from: ordnerId)
+        ordner = filingPlaces.map(\.folder)
     }
 
     private func umziehen(_ umzug: (any KernDienst, String, String) async throws -> Quittung) async {

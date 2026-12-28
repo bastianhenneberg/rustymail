@@ -132,8 +132,8 @@ struct GespraechBildschirm: View {
                         }
                     }
                     Menu(T.moveTo, systemImage: "folder") {
-                        ForEach(modell.ordner, id: \.id) { ziel in
-                            Button(ziel.label) {
+                        ForEach(modell.filingPlaces) { ziel in
+                            Button(ziel.path) {
                                 Task { await modell.verschieben(nachOrdnerId: ziel.id) }
                             }
                         }
