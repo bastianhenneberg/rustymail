@@ -25,9 +25,8 @@ import java.io.ByteArrayInputStream
 
 /**
  * Die WebView: ohne Skript, ohne Datei- und Inhaltszugriff, ohne eigenes
- * Netz. Was sie anfragt, beantwortet [Wand]. Das Blatt bleibt hell, ausser
- * die Mail bringt selbst eine dunkle Fassung mit (`prefers-color-scheme`) —
- * wie auf dem Desktop.
+ * Netz. Was sie anfragt, beantwortet [Wand]. [dunkel] nur für eine Mail mit
+ * eigener dunkler Fassung ([Abschottung.hasDarkVersion]); jede andere bleibt hell.
  *
  * Gibt der Rahmen keine Höhe vor (in der Leseansicht), ist das Blatt so hoch
  * wie die Mail: Gerollt wird das Gespräch, nicht das Blatt.
@@ -129,6 +128,8 @@ internal class Wand(
     private val anfrage: (String) -> Abschottung.Antwort,
     /** Die Mail steht. */
     private val fertig: () -> Unit = {},
+    /** There is something to see; images may still be missing. */
+    private val visible: () -> Unit = {},
     /** Der Zeichenprozess ist gestorben: Dieses Blatt zeichnet nie wieder. */
     private val abgestuerzt: () -> Unit = {},
     private val verweis: (String) -> Unit,
@@ -176,6 +177,11 @@ internal class Wand(
         view: WebView?,
         url: String?,
     ) = fertig()
+
+    override fun onPageCommitVisible(
+        view: WebView?,
+        url: String?,
+    ) = visible()
 
     /** Stirbt der Zeichenprozess, bleibt die App; die Leseansicht baut ein neues Blatt. */
     override fun onRenderProcessGone(

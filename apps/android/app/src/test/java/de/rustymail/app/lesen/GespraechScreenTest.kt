@@ -2,11 +2,16 @@ package de.rustymail.app.lesen
 
 import android.graphics.Rect
 import android.net.Uri
+import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,6 +31,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -450,6 +456,63 @@ class GespraechScreenTest {
         compose.onNodeWithText("Schlicht").assertExists()
         // Nur die HTML-Mail lässt sich umschalten.
         compose.onAllNodesWithContentDescription("Anzeige").assertCountEquals(1)
+    }
+
+    /** Without a sign an unfinished sheet looks like an empty mail. It goes before the last image has come. */
+    @Test
+    fun a_sheet_shows_a_progress_sign_until_there_is_something_to_see() {
+        zeigen(nachricht("n1", mitHtml("<p>a</p>")))
+        compose.onNodeWithTag("originalLoading").assertExists()
+        val sheet = blaetter().single()
+        val guardian = sheet.wand()
+        compose.runOnIdle { guardian.onPageCommitVisible(sheet, Abschottung.BASIS) }
+        compose.onNodeWithTag("originalLoading").assertDoesNotExist()
+    }
+
+    /** What the WebView answers `prefers-color-scheme` with: the theme of its context. */
+    private fun WebView.isDark() =
+        compose.runOnIdle {
+            val value = TypedValue()
+            assertTrue(context.theme.resolveAttribute(android.R.attr.isLightTheme, value, true))
+            value.data == 0
+        }
+
+    private val announced = "<style>:root{color-scheme:light dark}</style><p style=\"color:#111\">a</p>"
+    private val ownDark = "<style>@media (prefers-color-scheme:dark){p{color:#fff}}</style><p>b</p>"
+
+    /** The sheets of both mails, the one that only announces dark first. */
+    private fun sheetsAreDark(colors: ColorScheme): List<Boolean> {
+        val state =
+            GespraechZustand(
+                nachrichten = listOf(nachricht("n1", mitHtml(announced)), nachricht("n2", mitHtml(ownDark))),
+                laedt = false,
+            )
+        compose.setContent { MaterialTheme(colors) { GespraechScreen("Betreff", state, aktionen, bilder) } }
+        return blaetter().map { it.isDark() }
+    }
+
+    /** Dark text on black, if the mail only announces `color-scheme` (#2031). */
+    @Test
+    fun in_dark_mode_only_a_mail_with_its_own_dark_version_is_dark() {
+        assertEquals(listOf(false, true), sheetsAreDark(darkColorScheme()))
+    }
+
+    @Test
+    fun in_light_mode_every_mail_is_light() {
+        assertEquals(listOf(false, false), sheetsAreDark(lightColorScheme()))
+    }
+
+    /** The WebView takes its theme once; unfolding the history can bring the dark version along. */
+    @Test
+    fun a_sheet_follows_when_its_mail_gains_a_dark_version() {
+        var html by mutableStateOf(announced)
+        compose.setContent {
+            MaterialTheme(darkColorScheme()) { Originalblatt(html, "n1", bilder, versagt = {}, verweis = {}) }
+        }
+        assertEquals(listOf(false), blaetter().map { it.isDark() })
+        html = ownDark
+        assertEquals(listOf(true), blaetter().map { it.isDark() })
+        assertTrue(blaetter().single().quelltext().contains("<p>b</p>"))
     }
 
     @Test

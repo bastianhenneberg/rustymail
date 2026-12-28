@@ -159,4 +159,24 @@ class AbschottungTest {
         val eigener = dokument.indexOf("pre{white-space:pre-wrap}")
         assertTrue(dokument, eigener in 0 until dokument.indexOf("pre{white-space:pre}"))
     }
+
+    /** Announcing dark is not enough: The WebView would draw black under the mail's dark text (#2031). As on iOS. */
+    @Test
+    fun only_a_mail_with_its_own_dark_version_goes_dark() {
+        val light =
+            listOf(
+                "<p>a</p>",
+                """<style>:root{color-scheme:light dark}</style><p style="color:#111">a</p>""",
+                """<meta name="color-scheme" content="light dark"><p>a</p>""",
+                "<style>@media (prefers-color-scheme: light){p{color:#111}}</style>",
+            )
+        for (html in light) assertFalse(html, Abschottung.hasDarkVersion(html))
+        val dark =
+            listOf(
+                "<style>@media (prefers-color-scheme: dark){p{color:#fff}}</style>",
+                "<style>@media(PREFERS-COLOR-SCHEME:dark){}</style>",
+                """<p style="color:light-dark(#111,#eee)">a</p>""",
+            )
+        for (html in dark) assertTrue(html, Abschottung.hasDarkVersion(html))
+    }
 }

@@ -55,11 +55,21 @@ object Abschottung {
      */
     private const val GRUNDSTIL = "pre{white-space:pre-wrap}body{overflow-wrap:break-word}"
 
+    /** A dark version of the mail's own: colours for the dark, not only the word `color-scheme`. */
+    private val DARK_VERSION = Regex("""prefers-color-scheme\s*:\s*dark|light-dark\(""", RegexOption.IGNORE_CASE)
+
     /** Was die App bei einem angetippten Link überhaupt öffnet — wie unter iOS. */
     private val OEFFENBAR = setOf("http", "https", "mailto")
 
     /** Ob das HTML Bilder oder Hintergründe von fremden Servern lädt. */
     fun hatFremdes(html: String): Boolean = FREMD.containsMatchIn(html)
+
+    /**
+     * Whether the mail brings its own dark version — the same rule as on iOS.
+     * `color-scheme` alone only announces one: The WebView then draws a black
+     * page under the dark text the mail names itself (#2031).
+     */
+    fun hasDarkVersion(html: String): Boolean = DARK_VERSION.containsMatchIn(html)
 
     /**
      * Ob ein angetippter Link die App verlassen darf: nur Web und Mail.
