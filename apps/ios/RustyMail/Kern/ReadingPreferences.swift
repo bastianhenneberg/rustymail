@@ -26,31 +26,57 @@ enum GenericFamily: String, CaseIterable, Sendable {
     }
 }
 
-/// How mails read on this device: which way the conversation runs and the
-/// font for mails without one. Like the appearance, each a small file next to
+/// Where an open mail lists its attachments, as on Android (#12060). The raw
+/// value is the word in the file.
+enum AttachmentPlace: String, CaseIterable, Sendable {
+    /// The default, as before.
+    case above
+    case below
+
+    var name: String {
+        switch self {
+        case .above: T.attachmentsAbove
+        case .below: T.attachmentsBelow
+        }
+    }
+}
+
+/// How mails read on this device: which way the conversation runs, where the
+/// attachments stand and the font for mails without one. Like the appearance, each a small file next to
 /// `darstellung` — it belongs to the device, not the account, and needs
-/// neither core nor migration. Without a file: oldest first, sans serif.
+/// neither core nor migration. Without a file: oldest first,
+/// attachments above the mail, sans serif.
 @MainActor
 @Observable
 final class ReadingPreferences {
     private(set) var order: TimeOrder
+    private(set) var attachments: AttachmentPlace
     private(set) var font: GenericFamily
     private let orderFile: URL
+    private let attachmentsFile: URL
     private let fontFile: URL
 
     /// `folder` is where `darstellung` lies.
     init(folder: URL) {
         let orderFile = folder.appending(path: "conversation_order")
+        let attachmentsFile = folder.appending(path: "attachment_place")
         let fontFile = folder.appending(path: "mailschrift")
         self.orderFile = orderFile
+        self.attachmentsFile = attachmentsFile
         self.fontFile = fontFile
         order = Self.firstLine(orderFile).flatMap(TimeOrder.init(rawValue:)) ?? .oldestFirst
+        attachments = Self.firstLine(attachmentsFile).flatMap(AttachmentPlace.init(rawValue:)) ?? .above
         font = Self.firstLine(fontFile).flatMap(GenericFamily.init(rawValue:)) ?? .sansSerif
     }
 
     func set(_ new: TimeOrder) {
         order = new
         Self.write(new.rawValue, orderFile)
+    }
+
+    func set(_ new: AttachmentPlace) {
+        attachments = new
+        Self.write(new.rawValue, attachmentsFile)
     }
 
     func set(_ new: GenericFamily) {

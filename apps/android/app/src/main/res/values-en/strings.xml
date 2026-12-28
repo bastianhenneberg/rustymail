@@ -50,6 +50,9 @@
     <string name="attach_signature">Add signature</string>
     <string name="attachment">Attachment</string>
     <string name="attachment_not_stored">The attachment could not be stored on this device.</string>
+    <string name="attachments_above">Above the mail</string>
+    <string name="attachments_below">Below the mail</string>
+    <string name="attachments_place">Attachments</string>
     <string name="back">Back</string>
     <string name="back_to_newest_first">Newest first again</string>
     <string name="bcc">Bcc</string>

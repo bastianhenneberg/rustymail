@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import de.rustymail.app.R
+import de.rustymail.app.kern.AttachmentPlace
 import de.rustymail.app.ui.Absenderkreis
 import de.rustymail.app.ui.Texts
 import de.rustymail.app.ui.clockTime
@@ -151,7 +152,15 @@ internal data class MessageTools(
     val attachments: AttachmentActions,
     /** The attachment being fetched for another app. */
     val busy: String? = null,
+    val place: AttachmentPlace = AttachmentPlace.ABOVE,
 )
+
+internal fun messageTools(
+    actions: GespraechAktionen,
+    images: Bilderquelle,
+    look: ReadingLook,
+    link: (String) -> Unit,
+) = MessageTools(actions::umklappen, images, link, actions, look.attachmentBusy, look.attachmentPlace)
 
 /** How the conversation is shown: the order (per device), the senders' circles, the assistant's suggestion. */
 data class ReadingLook(
@@ -161,6 +170,8 @@ data class ReadingLook(
     val summary: SummaryState = SummaryState(),
     val suggestions: ConversationSuggestions = ConversationSuggestions(),
     val attachmentBusy: String? = null,
+    /** Per device, like the order. */
+    val attachmentPlace: AttachmentPlace = AttachmentPlace.ABOVE,
 )
 
 /**

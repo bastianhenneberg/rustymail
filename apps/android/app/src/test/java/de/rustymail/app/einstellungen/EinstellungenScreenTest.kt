@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import de.rustymail.app.kern.AttachmentPlace
 import de.rustymail.app.kern.Farbschema
 import de.rustymail.app.kern.MailFont
 import de.rustymail.app.kern.Modus
@@ -53,13 +54,20 @@ class EinstellungenScreenTest {
                 aussehen = aussehen.copy(farbschema = schema)
             }
 
-            override fun readingOrder(order: ReadingOrder) {
-                aussehen = aussehen.copy(readingOrder = order)
-            }
+            override val reading =
+                object : ReadingActions {
+                    override fun order(order: ReadingOrder) {
+                        aussehen = aussehen.copy(readingOrder = order)
+                    }
 
-            override fun mailFont(font: MailFont) {
-                aussehen = aussehen.copy(mailFont = font)
-            }
+                    override fun attachments(place: AttachmentPlace) {
+                        aussehen = aussehen.copy(attachmentPlace = place)
+                    }
+
+                    override fun font(font: MailFont) {
+                        aussehen = aussehen.copy(mailFont = font)
+                    }
+                }
 
             override fun benachrichtigungen(an: Boolean) {
                 gewaehlt += an
@@ -128,6 +136,17 @@ class EinstellungenScreenTest {
         assertEquals(ReadingOrder.NEWEST_FIRST, aussehen.readingOrder)
         compose.onNodeWithText("Neueste Nachricht oben").assertIsSelected()
         compose.onNodeWithText("Älteste Nachricht oben").assertIsNotSelected()
+    }
+
+    /** #12060: above the mail, as before, unless chosen otherwise. */
+    @Test
+    fun the_place_of_the_attachments_can_be_chosen() {
+        zeigen()
+        compose.onNodeWithText("Über der Mail").performScrollTo().assertIsSelected()
+        compose.onNodeWithText("Unter der Mail").performScrollTo().performClick()
+        assertEquals(AttachmentPlace.BELOW, aussehen.attachmentPlace)
+        compose.onNodeWithText("Unter der Mail").assertIsSelected()
+        compose.onNodeWithText("Über der Mail").assertIsNotSelected()
     }
 
     /** As on the desktop: sans-serif unless chosen otherwise. */

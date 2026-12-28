@@ -50,6 +50,9 @@
     <string name="attach_signature">Signatur anhängen</string>
     <string name="attachment">Anhang</string>
     <string name="attachment_not_stored">Der Anhang ließ sich auf dem Gerät nicht ablegen.</string>
+    <string name="attachments_above">Über der Mail</string>
+    <string name="attachments_below">Unter der Mail</string>
+    <string name="attachments_place">Anhänge</string>
     <string name="back">Zurück</string>
     <string name="back_to_newest_first">Wieder neueste zuerst</string>
     <string name="bcc">Blindkopie</string>

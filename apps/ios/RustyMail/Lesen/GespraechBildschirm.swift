@@ -288,6 +288,7 @@ struct GespraechBildschirm: View {
             above: above,
             below: below,
             font: umgebung.reading.font,
+            attachmentPlace: umgebung.reading.attachments,
             quelle: umgebung.quelle,
             timeAbove: timeAbove
         )

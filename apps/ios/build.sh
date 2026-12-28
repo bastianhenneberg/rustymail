@@ -52,6 +52,10 @@
 #   ./build.sh --testserver reopen  A mail with approved images, opened again and again
 #                                  (#2028). The mail comes from docs/reopen_testpost.py,
 #                                  whose image server runs on this Mac (19028).
+#   ./build.sh --testserver attachmentplace  Attachments above or below the mail
+#                                  (#12060). The mail comes from
+#                                  docs/attachment_place_testpost.py <address>,
+#                                  RUSTYMAIL_TEST_PASSWORT is that address.
 #   ./build.sh ipa                 Geräte-App (arm64, Release) ohne Signatur als
 #                                  build/RustyMail.ipa. Wer sie installiert,
 #                                  signiert mit der eigenen Apple-ID und
@@ -230,7 +234,7 @@ for schritt in "$@"; do
             { zusammenfassung "$ergebnisse/einheit.xcresult"; exit 1; }
         zusammenfassung "$ergebnisse/einheit.xcresult"
         ;;
-    rundgang | freigabe | editor | gesendet | nachzug | sortierung | nachholen | parity | sprache | assistent | accountsync | listposition | emptytrash | selection | reopen)
+    rundgang | freigabe | editor | gesendet | nachzug | sortierung | nachholen | parity | sprache | assistent | accountsync | listposition | emptytrash | selection | reopen | attachmentplace)
         if [ "$schritt" != freigabe ] && [ "$testserver" != true ]; then
             echo "$schritt nur mit --testserver" >&2
             exit 2
@@ -253,6 +257,7 @@ for schritt in "$@"; do
         listposition) test_name=ListPositionTour ;;
         emptytrash) test_name=EmptyTrashTour ;;
         selection) test_name=SelectionTour ;;
+        attachmentplace) test_name=AttachmentPlaceTour ;;
         reopen) test_name=${RUSTYMAIL_UITEST:-ReopenTour} ;;
         *) test_name=${RUSTYMAIL_UITEST:-EditorRundgang} ;;
         esac

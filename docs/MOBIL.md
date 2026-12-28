@@ -132,6 +132,14 @@ leer, bis jemand es wechselte.
 - Dauert es länger, lädt sich das gezeigte Konto nach, sobald der Hintergrund
   es erreicht (`leeresNachladen`).
 
+### Anhänge über oder unter der Mail
+
+Einstellungen → Anhänge (Android) bzw. Einstellungen → Lesen → Anhänge (iOS):
+„Über der Mail“ (Vorgabe) oder „Unter der Mail“ (#12060). Es gilt je Gerät, für
+jede Nachricht eines Gesprächs und sofort. Beide Apps schreiben `above` oder
+`below` in die Datei `attachment_place` neben `darstellung`; ein unbekanntes
+Wort zählt als `above`. Der Kern weiß davon nichts, der Desktop hat die Wahl nicht.
+
 ### Wischen in der Mailliste
 
 Wie `swipeActions` auf iOS (#12053, `postfach/SwipeRow.kt`): Kurz wischen öffnet
@@ -208,6 +216,8 @@ apps/ios/build.sh --testserver parity     # Zeitleiste, Zahl, Reihenfolge, Bilde
                                         # vorher docs/parity_testpost.py
 apps/ios/build.sh --testserver selection  # Tipp auf den Kreis, langes Drücken; vorher
                                         # docs/empty_trash_testpost.py laufen lassen
+apps/ios/build.sh --testserver attachmentplace  # Anhänge über oder unter der Mail; vorher
+                                        # docs/attachment_place_testpost.py laufen lassen
 apps/ios/build.sh --testserver reopen     # Mails mit freigegebenen Bildern mehrmals öffnen; vorher
                                         # docs/reopen_testpost.py deliver, und auf dem Mac
                                         # docs/reopen_testpost.py serve
@@ -290,9 +300,9 @@ Linux-Rechner per `ssh -R` durchgereicht) und das Passwort des Benutzers
   (`Timeline.swift`, `TimelineRail.swift`): Tageszeilen, eine Linie durch die
   Kreise, eigene Nachrichten leicht getönt. Es öffnet an der ersten
   ungelesenen (sonst der neuesten) über `ScrollPosition`, einmal je Öffnen.
-  „Älteste zuerst“/„Neueste zuerst“ und die Mailschrift gelten je Gerät und
-  liegen als Dateien neben `darstellung` (`conversation_order`, `mailschrift`,
-  `ReadingPreferences`). Den Kreis je Nachricht liefert `sender_avatar`, den
+  „Älteste zuerst“/„Neueste zuerst“, der Ort der Anhänge und die Mailschrift
+  gelten je Gerät und liegen als Dateien neben `darstellung`
+  (`conversation_order`, `attachment_place`, `mailschrift`, `ReadingPreferences`). Den Kreis je Nachricht liefert `sender_avatar`, den
   Spam-Ordner für „Als Spam“ `folder_for_role` — in Swift nachgebaut wird
   beides nicht.
 - Der Assistent (`Assistent/`): Einstellungen → Assistent wählt die Quelle

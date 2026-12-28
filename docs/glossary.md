@@ -465,6 +465,7 @@ kanal= seit= vorgaenger=`, `bestand= bis= offen= unklar=`), and the Message-ID
 | Verlauf (Gespräch als Zeitleiste) | Timeline | |
 | Tageszeile | DayRow | the date between messages of different days |
 | Reihenfolge (älteste/neueste zuerst) | ReadingOrder (OLDEST_FIRST, NEWEST_FIRST) | |
+| Ort der Anhänge (über/unter der Mail) | AttachmentPlace (above, below) | per device, file `attachment_place`; iOS and Android (#12060) |
 | Mailschrift | MailFont | the font for mails that name none |
 | Anzahl (in der Liste) | CountBadge | |
 | gelesen/markiert setzen (Auswahlleiste) | ListFlags, FlagActions (`setSeen`, `setFlagged`) | |

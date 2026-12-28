@@ -31,6 +31,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import de.rustymail.app.R
+import de.rustymail.app.kern.AttachmentPlace
 import de.rustymail.app.kern.Farbschema
 import de.rustymail.app.kern.MailFont
 import de.rustymail.app.kern.Modus
@@ -131,7 +132,16 @@ private fun Aussehenwahl(
             ReadingOrder.NEWEST_FIRST to stringResource(R.string.newest_message_on_top),
         ),
         aussehen.readingOrder,
-        aktionen::readingOrder,
+        aktionen.reading::order,
+    )
+    Ueberschrift(stringResource(R.string.attachments_place))
+    Auswahl(
+        listOf(
+            AttachmentPlace.ABOVE to stringResource(R.string.attachments_above),
+            AttachmentPlace.BELOW to stringResource(R.string.attachments_below),
+        ),
+        aussehen.attachmentPlace,
+        aktionen.reading::attachments,
     )
     Ueberschrift(stringResource(R.string.mail_font))
     Text(
@@ -146,7 +156,7 @@ private fun Aussehenwahl(
             MailFont.SERIF to stringResource(R.string.font_serif),
         ),
         aussehen.mailFont,
-        aktionen::mailFont,
+        aktionen.reading::font,
     )
 }
 

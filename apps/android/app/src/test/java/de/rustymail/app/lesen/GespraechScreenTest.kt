@@ -36,6 +36,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
+import de.rustymail.app.kern.AttachmentPlace
 import de.rustymail.app.materialDismiss
 import de.rustymail.app.nachricht
 import de.rustymail.core.AttachmentInfo
@@ -342,6 +343,28 @@ class GespraechScreenTest {
         compose.onNodeWithText("plan.pdf").performClick()
         assertEquals(listOf("a1"), opened)
         compose.onNodeWithContentDescription("plan.pdf teilen").assertExists()
+    }
+
+    /** #12060: in every message of the conversation, and at once when the choice changes. */
+    @Test
+    @Config(qualifiers = "+w411dp-h2000dp")
+    fun the_attachments_stand_above_or_below_each_mail_as_chosen() {
+        val messages =
+            listOf("n1" to "Erste", "n2" to "Zweite").map { (id, text) ->
+                val file =
+                    AttachmentInfo("a-$id", "$text.pdf", "application/pdf", 2048u, inline = false, contentId = null)
+                nachricht(id, Body.Text(text)).copy(attachments = listOf(file))
+            }
+        var look by mutableStateOf(ReadingLook())
+        compose.setContent {
+            GespraechScreen("Plan", GespraechZustand(nachrichten = messages, laedt = false), aktionen, bilder, look)
+        }
+
+        fun top(text: String) = compose.onNodeWithText(text).getBoundsInRoot().top
+        for (text in listOf("Erste", "Zweite")) assertTrue(text, top("$text.pdf") < top(text))
+        look = look.copy(attachmentPlace = AttachmentPlace.BELOW)
+        for (text in listOf("Erste", "Zweite")) assertTrue(text, top("$text.pdf") > top(text))
+        assertTrue("within its own message", top("Erste.pdf") < top("Zweite"))
     }
 
     @Test

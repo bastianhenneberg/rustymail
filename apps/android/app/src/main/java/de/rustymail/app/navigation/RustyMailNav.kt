@@ -43,6 +43,8 @@ import de.rustymail.app.einstellungen.KontoScreen
 import de.rustymail.app.einstellungen.KontoViewModel
 import de.rustymail.app.einstellungen.Meldestand
 import de.rustymail.app.einstellungen.PushActions
+import de.rustymail.app.einstellungen.ReadingActions
+import de.rustymail.app.kern.AttachmentPlace
 import de.rustymail.app.kern.Farbschema
 import de.rustymail.app.kern.MailFont
 import de.rustymail.app.kern.Modus
@@ -445,6 +447,7 @@ private fun Gespraech(
             }
         }
     val order by graph.readingOrder.order.collectAsStateWithLifecycle()
+    val attachmentPlace by graph.attachmentPlace.place.collectAsStateWithLifecycle()
     val summaryState by summary.state.collectAsStateWithLifecycle()
     val suggestions by graph.suggestions.state.collectAsStateWithLifecycle()
     val attachmentBusy by attachments.busy.collectAsStateWithLifecycle()
@@ -461,6 +464,7 @@ private fun Gespraech(
             summary = summaryState,
             suggestions = suggestions[ort] ?: ConversationSuggestions(),
             attachmentBusy = attachmentBusy,
+            attachmentPlace = attachmentPlace,
         ),
     )
 }
@@ -574,6 +578,7 @@ private fun Einstellungen(
     val farbschema by graph.farbwahl.schema.collectAsStateWithLifecycle()
     val readingOrder by graph.readingOrder.order.collectAsStateWithLifecycle()
     val mailFont by graph.mailFont.font.collectAsStateWithLifecycle()
+    val attachmentPlace by graph.attachmentPlace.place.collectAsStateWithLifecycle()
     val benachrichtigungen by graph.benachrichtigungen.an.collectAsStateWithLifecycle()
     val push by graph.pushes.state.collectAsStateWithLifecycle()
     val erlaubnis = rememberErlaubnis(graph)
@@ -593,9 +598,14 @@ private fun Einstellungen(
 
                 override fun farbschema(schema: Farbschema) = graph.farbwahl.setzen(schema)
 
-                override fun readingOrder(order: ReadingOrder) = graph.readingOrder.set(order)
+                override val reading =
+                    object : ReadingActions {
+                        override fun order(order: ReadingOrder) = graph.readingOrder.set(order)
 
-                override fun mailFont(font: MailFont) = graph.mailFont.set(font)
+                        override fun attachments(place: AttachmentPlace) = graph.attachmentPlace.set(place)
+
+                        override fun font(font: MailFont) = graph.mailFont.set(font)
+                    }
 
                 override fun benachrichtigungen(an: Boolean) {
                     graph.benachrichtigungen.setzen(an)
@@ -622,7 +632,7 @@ private fun Einstellungen(
         }
     EinstellungenScreen(
         stand,
-        Aussehen(modus, farbschema, readingOrder, mailFont),
+        Aussehen(modus, farbschema, readingOrder, mailFont, attachmentPlace),
         Meldestand(benachrichtigungen, erlaubnis.erteilt, push),
         graph.version,
         aktionen,
