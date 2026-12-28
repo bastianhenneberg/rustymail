@@ -43,8 +43,17 @@ struct Mailblatt: UIViewRepresentable {
 
     func makeUIView(context: Context) -> WKWebView {
         let ansicht = Self.webAnsicht(wache: context.coordinator, regeln: regeln)
+        ansicht.overrideUserInterfaceStyle = Self.style(for: blatt.html)
         context.coordinator.laden(ansicht)
         return ansicht
+    }
+
+    /// Light, unless the mail brings its own dark version. `color-scheme` alone
+    /// only announces one: WebKit then draws a black page under the dark text
+    /// the mail names itself, and nothing can be read (#2028).
+    static func style(for html: String) -> UIUserInterfaceStyle {
+        let own = #"prefers-color-scheme\s*:\s*dark|light-dark\("#
+        return html.range(of: own, options: [.regularExpression, .caseInsensitive]) == nil ? .light : .unspecified
     }
 
     /// Nichts nachzuziehen: Ein anderer Inhalt ist ein anderes Blatt (``Blattkennung``).
@@ -101,6 +110,8 @@ final class Blattwache: NSObject, WKURLSchemeHandler, WKNavigationDelegate {
     /// Die Mail liess sich nicht einpassen: Dann zählt auch, was übersteht.
     private var laeuftUeber = false
     private var breitePruefen: Task<Void, Never>?
+    /// The sheet is being fitted in anew; sizes reported meanwhile are of neither version.
+    private var refitting = false
     private var verbreitert = 0
     /// So oft darf eine Mail breiter werden als gedacht, etwa durch späte Bilder.
     private static let verbreiterungen = 3
@@ -147,6 +158,7 @@ final class Blattwache: NSObject, WKURLSchemeHandler, WKNavigationDelegate {
     }
 
     private func messen(_ ansicht: WKWebView) {
+        guard !refitting else { return }
         let rolle = ansicht.scrollView
         // Vergrössert jemand die Mail, wächst nur ihr Bild, nicht das Blatt.
         guard rolle.zoomScale <= rolle.minimumZoomScale * 1.01 else { return }
@@ -166,11 +178,12 @@ final class Blattwache: NSObject, WKURLSchemeHandler, WKNavigationDelegate {
             guard let self, !Task.isCancelled else { return }
             let zuBreit = breite.map { $0 > max(Int(webView.bounds.width) + 1, self.mailbreite ?? 0) }
             if let breite, zuBreit == true, self.verbreitert < Self.verbreiterungen {
-                await self.breiterLaden(webView, breite)
-                return
+                self.laeuftUeber = await self.fitIn(webView, breite)
+                guard !Task.isCancelled else { return }
+            } else {
+                // Ohne Antwort lieber zu hoch als gar nicht zu sehen.
+                self.laeuftUeber = zuBreit != false
             }
-            // Ohne Antwort lieber zu hoch als gar nicht zu sehen.
-            self.laeuftUeber = zuBreit != false
             self.mass.fertig()
             self.messen(webView)
         }
@@ -184,18 +197,55 @@ final class Blattwache: NSObject, WKURLSchemeHandler, WKNavigationDelegate {
         return (wert as? NSNumber).map { min($0.intValue, breitestes) }
     }
 
-    /// Die Mail läuft rechts über: noch einmal, in ihrer eigenen Breite — dann
-    /// verkleinert WebKit sie auf die des Blatts, samt ihrer Höhe.
-    private func breiterLaden(_ ansicht: WKWebView, _ breite: Int) async {
-        verbreitert += 1
-        mailbreite = breite
+    /// Die Mail läuft rechts über: ihr die eigene Breite geben — dann verkleinert
+    /// WebKit sie auf die des Blatts, samt ihrer Höhe. Returns whether it still
+    /// sticks out.
+    ///
+    /// In place, not by loading again: This happens after the last image, up to
+    /// 15 seconds after the mail came into view. Loading again took it off the
+    /// screen until everything had been fetched a second time (#2028).
+    private func fitIn(_ sheet: WKWebView, _ width: Int) async -> Bool {
+        refitting = true
+        defer { refitting = false }
+        var width = width
+        var sticksOut = true
+        while sticksOut, verbreitert < Self.verbreiterungen {
+            verbreitert += 1
+            mailbreite = width
+            guard let needed = await Self.setViewport(sheet, width) else { break }
+            sticksOut = needed > width
+            width = needed
+        }
         mass = Blatthoehe()
-        gemessen(1, breite)
+        gemessen(1, mailbreite)
         // WebKit meldet nie weniger, als das Blatt hoch ist: erst schrumpfen lassen.
-        for _ in 0..<20 where ansicht.bounds.height > 2 {
+        for _ in 0..<50 where !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(10))
+            guard sheet.bounds.height <= 2, let height = await Self.settledHeight(sheet) else { continue }
+            // The size arrives in the app a moment after WebKit has laid it out.
+            if abs(sheet.scrollView.contentSize.height - height * sheet.scrollView.zoomScale) <= 2 { break }
+        }
+        return sticksOut
+    }
+
+    /// Lays the document out in this width and returns the one it needs then.
+    private static func setViewport(_ sheet: WKWebView, _ width: Int) async -> Int? {
+        let set = "document.querySelector('meta[name=viewport]').content = 'width=' + width"
+        _ = try? await sheet.callAsyncJavaScript(set, arguments: ["width": width], contentWorld: .defaultClient)
+        let laidOut = "return Math.abs(document.documentElement.clientWidth - width) <= 1"
+        for _ in 0..<50 where !Task.isCancelled {
+            let done = try? await sheet.callAsyncJavaScript(laidOut, arguments: ["width": width], contentWorld: .defaultClient)
+            if done as? Bool == true { return await mailbreite(sheet) }
             try? await Task.sleep(for: .milliseconds(10))
         }
-        laden(ansicht)
+        return nil
+    }
+
+    /// How high the document is, once WebKit knows that the sheet has shrunk.
+    private static func settledHeight(_ sheet: WKWebView) async -> CGFloat? {
+        let script = "const root = document.documentElement; return root.clientHeight > 20 ? null : root.scrollHeight"
+        let value = try? await sheet.callAsyncJavaScript(script, contentWorld: .defaultClient)
+        return (value as? NSNumber).map { CGFloat($0.doubleValue) }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

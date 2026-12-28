@@ -50,6 +50,11 @@ struct Originalblatt: View {
                 )
                 .frame(height: mass(blatt).hoehe)
                 .id(blatt)
+                // Until WebKit has started there is nothing to see; without a sign
+                // the mail looks empty, in dark mode black (#2028).
+                if gemessen == nil, mass(blatt).hoehe <= 1 {
+                    ProgressView().padding(24).accessibilityIdentifier("originalLoading")
+                }
             }
         }
         .frame(maxWidth: .infinity)
