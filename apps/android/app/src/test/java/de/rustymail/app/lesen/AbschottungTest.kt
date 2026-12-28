@@ -57,6 +57,23 @@ class AbschottungTest {
         assertEquals(listOf("https://tracker.example/pixel.gif"), gefragt)
     }
 
+    /** #12048: Addresses a browser loads and `java.net.URI` refuses. */
+    @Test
+    fun unusual_image_addresses_reach_the_core() {
+        for (address in listOf(
+            "https://cdn.example/logo.png?a=1|2",
+            "https://cdn.example/logo.png?size[w]=100",
+            "https://my_shop.example/logo.png",
+            "http://cdn.example:8080",
+        )) {
+            assertEquals(address, 200, antwort(address, erlaubt = true).status)
+            assertEquals(address, 403, antwort(address, erlaubt = false).status)
+        }
+        for (address in listOf("https://x.example@a.invalid/b", "https://A.INVALID:1/b", "https:///b", "file:///b")) {
+            assertEquals(address, 403, antwort(address, erlaubt = true).status)
+        }
+    }
+
     @Test
     fun inline_bilder_kommen_aus_der_nachricht_auch_ohne_zustimmung() {
         val html = Abschottung.vorbereiten("""<img src="cid:logo@firma.example">""", fremdeErlaubt = false)

@@ -533,10 +533,12 @@ impl<'a> Marker<'a> {
     }
 
     /// Append the tag without dangerous attributes to `clean_name`. If none
-    /// is dropped, it stays unchanged.
+    /// is dropped, it stays unchanged. Image addresses without a scheme get
+    /// theirs, see [`Attribute::is_relative_image`].
     fn compose(&self, text: &str, clean_name: &mut String) {
         let stays: Vec<bool> = self.attribute.iter().map(Attribute::is_harmless).collect();
-        if stays.iter().all(|&granted| granted) {
+        let relative = self.attribute.iter().any(Attribute::is_relative_image);
+        if !relative && stays.iter().all(|&granted| granted) {
             clean_name.push_str(&text[..self.end]);
             return;
         }
@@ -548,13 +550,31 @@ impl<'a> Marker<'a> {
             .filter(|(_, granted)| **granted)
         {
             clean_name.push(' ');
-            clean_name.push_str(&text[attribute.from..attribute.until]);
+            let source = &text[attribute.from..attribute.until];
+            if attribute.is_relative_image() {
+                // The first `//` is that of the value, a name has no `/`.
+                clean_name.push_str(&source.replacen("//", "https://", 1));
+            } else {
+                clean_name.push_str(source);
+            }
         }
         clean_name.push('>');
     }
 }
 
 impl Attribute<'_> {
+    /// `src="//cdn.example/logo.png"` takes the scheme of the page. A mail has
+    /// none, so no app recognised it as a remote image and offered to load it
+    /// (#12048).
+    fn is_relative_image(&self) -> bool {
+        ["src", "background", "poster"]
+            .iter()
+            .any(|name| self.name.eq_ignore_ascii_case(name))
+            && self
+                .value
+                .is_some_and(|value| value.trim_start().starts_with("//"))
+    }
+
     fn is_harmless(&self) -> bool {
         let name = self.name.to_ascii_lowercase();
         // `onclick`, `onerror`, `onload` … — the browser lowercases the name,
@@ -845,6 +865,35 @@ mod tests {
                 }
             }
             other => panic!("wrong body: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_image_address_without_a_scheme_gets_one() {
+        for (raw, clean) in [
+            (
+                r#"<img alt="a//b" src="//cdn.example/a.png">"#,
+                r#"<img alt="a//b" src="https://cdn.example/a.png">"#,
+            ),
+            (
+                "<TD BACKGROUND=//cdn.example/a.png>",
+                "<TD BACKGROUND=https://cdn.example/a.png>",
+            ),
+            (
+                "<img src=' //cdn.example/a//b.png' onload=x()>",
+                "<img src=' https://cdn.example/a//b.png'>",
+            ),
+        ] {
+            assert_eq!(sanitize(raw), clean);
+            assert_eq!(sanitize(clean), clean);
+        }
+        // Everything else stays byte for byte, links included.
+        for raw in [
+            r#"<img src="/a.png">"#,
+            r#"<img  src="https://x.example//a.png">"#,
+            r#"<a href="//x.example">x</a>"#,
+        ] {
+            assert_eq!(sanitize(raw), raw);
         }
     }
 
