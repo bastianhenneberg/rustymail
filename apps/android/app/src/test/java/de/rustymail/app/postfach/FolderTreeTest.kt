@@ -43,4 +43,47 @@ class FolderTreeTest {
             )
         assertEquals(listOf("Waise" to 0, "A" to 0, "B" to 0), tree.map { it.folder.path to it.level })
     }
+
+    private val archive =
+        listOf(
+            ordner("2024", FolderRole.OTHER).copy(parentId = "k1/Archiv"),
+            ordner("Kunden", FolderRole.OTHER),
+            ordner("Entwürfe", FolderRole.DRAFTS),
+            ordner("Archiv", FolderRole.ARCHIVE),
+            ordner("2023", FolderRole.OTHER).copy(parentId = "k1/Archiv"),
+            ordner("INBOX", FolderRole.INBOX),
+        )
+
+    private fun shown(from: String?) =
+        filingPlaces(sortiert(archive), from).map { Triple(it.folder.path, it.level, it.selectable) }
+
+    /** From the list as the server sends it: system folders on top, the years below the archive. */
+    @Test
+    fun the_years_stand_below_the_archive_when_moving() {
+        assertEquals(
+            listOf(
+                Triple("Archiv", 0, true),
+                Triple("2023", 1, true),
+                Triple("2024", 1, true),
+                Triple("Kunden", 0, true),
+            ),
+            shown(from = "k1/INBOX"),
+        )
+    }
+
+    /** Moving out of the archive: it is no target, but still says what the years belong to. */
+    @Test
+    fun the_folder_moved_from_stays_as_heading_of_its_subfolders() {
+        assertEquals(
+            listOf(
+                Triple("INBOX", 0, true),
+                Triple("Archiv", 0, false),
+                Triple("2023", 1, true),
+                Triple("2024", 1, true),
+                Triple("Kunden", 0, true),
+            ),
+            shown(from = "k1/Archiv"),
+        )
+        assertEquals(listOf("INBOX", "Archiv", "2024", "Kunden"), shown(from = "k1/2023").map { it.first })
+    }
 }

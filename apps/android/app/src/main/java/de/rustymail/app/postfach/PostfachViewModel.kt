@@ -422,7 +422,7 @@ private fun PostfachZustand.withFolders(
 )
 
 /** Die Ordner eines Kontos, sortiert und so benannt, wie die Liste sie zeigt. */
-private suspend fun CoreInterface.benannteOrdner(
+internal suspend fun CoreInterface.benannteOrdner(
     kontoId: String,
     anzeigename: (FolderInfo) -> String,
 ) = sortiert(folders(kontoId)).map { it.copy(label = anzeigename(it)) }
