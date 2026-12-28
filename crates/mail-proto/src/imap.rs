@@ -29,6 +29,7 @@ use tokio_util::compat::{Compat, TokioAsyncReadCompatExt};
 
 use crate::attachment;
 use crate::connecting::{CONNECT_TIMEOUT, Restart};
+use crate::mailbox_name;
 use crate::sasl::XOauth2;
 use crate::silence::{SILENCE, SilenceGuard, VERDICT};
 use crate::tls::{self, Trust};
@@ -1113,11 +1114,9 @@ impl AccountBackend for ImapBackend {
                     .map(|(parent, _)| parent.to_owned())
                     .filter(|parent| !parent.is_empty());
                 folders.push(Folder {
-                    name: full_path
-                        .rsplit(delimiter)
-                        .next()
-                        .unwrap_or(&full_path)
-                        .to_owned(),
+                    name: mailbox_name::decode(
+                        full_path.rsplit(delimiter).next().unwrap_or(&full_path),
+                    ),
                     path: full_path,
                     delimiter,
                     parent,
@@ -1979,6 +1978,7 @@ impl AccountBackend for ImapBackend {
     }
 
     async fn create_folder_below(&self, parent: &Folder, name: &str) -> Result<()> {
+        let name = mailbox_name::encode(name);
         let path = format!("{}{}{name}", parent.path, parent.delimiter);
         with_session!(self, RetryPolicy::Retry, |session| {
             session.create(&path).await.map_err(convert_error)?;

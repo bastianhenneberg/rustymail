@@ -544,6 +544,7 @@ German.
 | `Ordnervorschlag` | `FolderSuggestion` | `None` where no folder fits; `name` is the whole path, "Kunden / Müller" |
 | Sorte der Mail (Feld `kategorie`) | `Kind`, `mail_kind` | what the model says the mail is; may settle the suggested folder |
 | Archiv nach Jahren ("Archive / 2026") | `YearArchive` | the date of the mail picks the year, not the model |
+| Ordnername auf der Leitung (`M&APw-ller`) | wire name (`mailbox_name.rs`: `decode`, `encode`) | IMAP's modified UTF-7; `Folder.name` is the readable name, `Folder.path` stays as the server wrote it |
 | Jahresordner ("Archiv / 2024") | year folder | the folder of one year right below the archive; `year_folder.rs` files into it and creates it |
 | ablegen (ins Archiv) | file (`filing_year`, `filed_in`) | into the archive means: into the year folder of the mail's own date |
 | `Protokoll` | `MailProtocol` | not `Protocol`: Swift metatype `.Protocol` |

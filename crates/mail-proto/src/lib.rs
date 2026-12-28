@@ -19,6 +19,7 @@ pub mod image;
 pub mod imap;
 pub mod jmap;
 pub mod logging;
+mod mailbox_name;
 pub mod oauth;
 pub mod reference;
 mod refusal;
@@ -111,8 +112,9 @@ pub struct Folder {
     /// path, for JMAP the mailbox id — hence a string and not a
     /// struct.
     pub path: String,
-    /// The name to display. For IMAP the last path segment, for JMAP the
-    /// name of the mailbox.
+    /// The name to display. For IMAP the last path segment, decoded from
+    /// modified UTF-7 (`Kunden/M&APw-ller` → "Müller"), for JMAP the name of
+    /// the mailbox.
     pub name: String,
     pub delimiter: char,
     /// The path of the folder this one sits in, as the server names it, or
@@ -720,8 +722,8 @@ pub trait AccountBackend: Send + Sync {
 
     /// Creates a folder right below `parent`, one from `folders`. A no from
     /// the server is an error, also if the folder exists already: whoever
-    /// calls this looks at `folders` afterwards. ASCII names only, as with
-    /// `ensure_folder`.
+    /// calls this looks at `folders` afterwards. `name` is the readable one,
+    /// as in `Folder::name`.
     async fn create_folder_below(&self, _parent: &Folder, _name: &str) -> Result<()> {
         Err(ProtocolError::NotImplemented(
             mail_texts::proto_what_create_folder(),
