@@ -284,6 +284,10 @@ Linux-Rechner per `ssh -R` durchgereicht) und das Passwort des Benutzers
   erst beim Antippen; die Kopie liegt mit `completeFileProtection` im
   temporären Ordner. Beim Schreiben hängt die Büroklammer Dateien an den
   Entwurf (`entwurf_anhaengen`).
+- Das App-Symbol ist der Umschlag von Android (`Assets.xcassets/AppIcon`, dazu
+  dunkel und getönt). Gezeichnet ist es in `apps/ios/icon/AppIcon.svg`; nach
+  einer Änderung schreibt `apps/ios/icon/render.sh` die PNGs neu (braucht
+  `rsvg-convert` und ImageMagick) und man checkt sie mit ein.
 - „Auswählen“ in der Liste wählt mehrere Gespräche für Archivieren,
   Verschieben, Löschen, Schlummern, gelesen und markieren (`SelectionBar`).
   Ein Tipp auf den Absenderkreis beginnt damit und wählt gleich diese Mail; ist
