@@ -26,19 +26,34 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import de.rustymail.app.R
+import de.rustymail.app.kern.AttachmentPlace
 import de.rustymail.app.ui.Symbole
 import de.rustymail.app.ui.texts
 import de.rustymail.core.AttachmentInfo
+import de.rustymail.core.MessageInfo
 
-/** The attachments below the header: tap opens, the arrow shares — as in Android's own mail apps. */
+/** The attachments, if [place] is the one chosen in the settings. */
 @Composable
-internal fun Attachments(
+internal fun AttachmentsAt(
+    place: AttachmentPlace,
+    message: MessageInfo,
+    tools: MessageTools,
+    modifier: Modifier = Modifier,
+) {
+    if (tools.place != place || message.attachments.isEmpty()) return
+    Attachments(message.attachments, tools.attachments, tools.busy, modifier)
+}
+
+/** Tap opens, the arrow shares — as in Android's own mail apps. */
+@Composable
+private fun Attachments(
     anhaenge: List<AttachmentInfo>,
     actions: AttachmentActions,
     busy: String?,
+    modifier: Modifier = Modifier,
 ) {
     Column(
-        Modifier.padding(start = CONTENT_START, end = 16.dp, bottom = 8.dp),
+        modifier.padding(start = CONTENT_START, end = 16.dp, bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         anhaenge.forEach { anhang ->

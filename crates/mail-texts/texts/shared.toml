@@ -1141,6 +1141,22 @@ en.one = "… and {count:n} more"
 en.other = "… and {count:n} more"
 on = ["desktop", "android"]
 
+[attachments_place]
+de = "Anhänge"
+en = "Attachments"
+note = "Setting: where an open mail lists its attachments, attachments_above or attachments_below."
+on = ["android", "ios"]
+
+[attachments_above]
+de = "Über der Mail"
+en = "Above the mail"
+on = ["android", "ios"]
+
+[attachments_below]
+de = "Unter der Mail"
+en = "Below the mail"
+on = ["android", "ios"]
+
 [mail_font]
 de = "Schrift in Mails"
 en = "Font in mails"

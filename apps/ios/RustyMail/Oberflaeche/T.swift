@@ -82,6 +82,12 @@ enum T {
     static var attachSignature: String { NSLocalizedString("attach_signature", comment: "") }
     /// Anhang
     static var attachment: String { NSLocalizedString("attachment", comment: "") }
+    /// Über der Mail
+    static var attachmentsAbove: String { NSLocalizedString("attachments_above", comment: "") }
+    /// Unter der Mail
+    static var attachmentsBelow: String { NSLocalizedString("attachments_below", comment: "") }
+    /// Anhänge
+    static var attachmentsPlace: String { NSLocalizedString("attachments_place", comment: "") }
     /// Wieder neueste zuerst
     static var backToNewestFirst: String { NSLocalizedString("back_to_newest_first", comment: "") }
     /// Blindkopie

@@ -23,6 +23,8 @@ struct Nachrichtenkarte: View {
     let below: Bool
     /// The mail font from the settings, for mails that name none.
     let font: GenericFamily
+    /// Above or below the mail, from the settings.
+    let attachmentPlace: AttachmentPlace
     /// For attachments, fetched only when opened or shared.
     let quelle: any KernQuelle
     /// The day row right above carries the time already.
@@ -55,14 +57,8 @@ struct Nachrichtenkarte: View {
             }
             .padding(.trailing, 16)
             .padding(.vertical, TimelineMetrics.top)
-            let attachments = nachricht.attachments.filter { !$0.inline }
-            if !attachments.isEmpty {
-                // Outside the header: it is a button that folds the message.
-                AttachmentList(attachments: attachments, quelle: quelle)
-                    .padding(.leading, TimelineMetrics.content)
-                    .padding(.trailing, 4)
-                    .padding(.bottom, 8)
-            }
+            // Outside the header: it is a button that folds the message.
+            if attachmentPlace == .above { attachmentList }
             // Above the mail, not in it: with a long history "Verlauf
             // ausblenden" stays within reach.
             if panelOpen, options.any {
@@ -85,10 +81,22 @@ struct Nachrichtenkarte: View {
             } else {
                 text
             }
+            if attachmentPlace == .below { attachmentList.padding(.top, 8) }
         }
         .timelineRail(above: above, below: below)
         .background(nachricht.fromMe ? farben.ownMessage : .clear)
         .onChange(of: html, initial: true) { _, new in hatFremdes = new.map(Abschottung.hatFremdes) ?? false }
+    }
+
+    @ViewBuilder
+    private var attachmentList: some View {
+        let attachments = nachricht.attachments.filter { !$0.inline }
+        if !attachments.isEmpty {
+            AttachmentList(attachments: attachments, quelle: quelle)
+                .padding(.leading, TimelineMetrics.content)
+                .padding(.trailing, 4)
+                .padding(.bottom, 8)
+        }
     }
 
     private var options: ViewOptions {

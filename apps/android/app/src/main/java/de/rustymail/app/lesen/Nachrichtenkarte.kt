@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import de.rustymail.app.R
+import de.rustymail.app.kern.AttachmentPlace
 import de.rustymail.app.ui.Texts
 import de.rustymail.app.ui.clockTime
 import de.rustymail.app.ui.texts
@@ -68,7 +69,7 @@ internal fun Nachricht(
         Nachrichtenkopf(eintrag, zuklappen, place) {
             if (options.any) ViewButton(panelOpen, options.shortened) { panelOpen = !panelOpen }
         }
-        if (nachricht.attachments.isNotEmpty()) Attachments(nachricht.attachments, tools.attachments, tools.busy)
+        AttachmentsAt(AttachmentPlace.ABOVE, nachricht, tools)
         // Über der Mail: Auf dem Grund der App statt auf dem fremden der Mail,
         // und bei langem Verlauf bleibt „Verlauf ausblenden“ in Reichweite.
         if (panelOpen && options.any) {
@@ -89,6 +90,7 @@ internal fun Nachricht(
                 verweis = verweis,
             )
         }
+        AttachmentsAt(AttachmentPlace.BELOW, nachricht, tools, Modifier.padding(top = 8.dp))
     }
 }
 

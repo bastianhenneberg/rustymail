@@ -56,6 +56,12 @@ struct EinstellungenBildschirm: View {
                         }
                     }
                     .accessibilityIdentifier("reihenfolge")
+                    Picker(T.attachmentsPlace, selection: Binding(get: { umgebung.reading.attachments }, set: { umgebung.reading.set($0) })) {
+                        ForEach(AttachmentPlace.allCases, id: \.self) { place in
+                            Text(place.name).tag(place)
+                        }
+                    }
+                    .accessibilityIdentifier("attachmentPlace")
                     Picker(T.mailFontShort, selection: Binding(get: { umgebung.reading.font }, set: { umgebung.reading.set($0) })) {
                         ForEach(GenericFamily.allCases, id: \.self) { family in
                             Text(family.name).tag(family)

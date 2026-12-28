@@ -1,5 +1,6 @@
 package de.rustymail.app.einstellungen
 
+import de.rustymail.app.kern.AttachmentPlace
 import de.rustymail.app.kern.Farbschema
 import de.rustymail.app.kern.MailFont
 import de.rustymail.app.kern.Modus
@@ -13,6 +14,7 @@ data class Aussehen(
     val farbschema: Farbschema,
     val readingOrder: ReadingOrder = ReadingOrder.OLDEST_FIRST,
     val mailFont: MailFont = MailFont.SANS_SERIF,
+    val attachmentPlace: AttachmentPlace = AttachmentPlace.ABOVE,
 )
 
 /** Ob neue Post sich meldet, und ob Android das erlaubt. */
@@ -37,6 +39,17 @@ interface PushActions {
     fun choose(packageName: String)
 }
 
+/** How mails read on this device. */
+interface ReadingActions {
+    fun order(order: ReadingOrder)
+
+    /** Where an open mail lists its attachments. */
+    fun attachments(place: AttachmentPlace)
+
+    /** The family for mails that name none. */
+    fun font(font: MailFont)
+}
+
 /** Was die Einstellungen tun können. */
 interface EinstellungenAktionen {
     fun konto(kontoId: String)
@@ -50,10 +63,7 @@ interface EinstellungenAktionen {
 
     fun farbschema(schema: Farbschema)
 
-    fun readingOrder(order: ReadingOrder)
-
-    /** The family for mails that name none. */
-    fun mailFont(font: MailFont)
+    val reading: ReadingActions
 
     /** Neue Post melden, wenn die App nicht vorn ist. */
     fun benachrichtigungen(an: Boolean)

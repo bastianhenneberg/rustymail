@@ -53,6 +53,22 @@ struct AttachmentTests {
         #expect(modell.meldung?.hasPrefix("Nicht angehängt:") == true)
     }
 
+    /// #12060: above unless chosen otherwise; the choice survives a restart.
+    @Test func thePlaceSurvivesARestart() {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        #expect(ReadingPreferences(folder: folder).attachments == .above)
+        ReadingPreferences(folder: folder).set(AttachmentPlace.below)
+        #expect(ReadingPreferences(folder: folder).attachments == .below)
+    }
+
+    /// Counter-check: an unknown word (a later version's) is above.
+    @Test func anUnknownPlaceIsAbove() throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("sideways\n".utf8).write(to: folder.appending(path: "attachment_place"))
+        #expect(ReadingPreferences(folder: folder).attachments == .above)
+    }
+
     @Test func fileNamesFromAMailAreMadeHarmless() {
         #expect(safeFileName("../../etc/passwd") == "passwd")
         #expect(safeFileName(".versteckt") == "versteckt")
