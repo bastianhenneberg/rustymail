@@ -132,6 +132,19 @@ leer, bis jemand es wechselte.
 - Dauert es länger, lädt sich das gezeigte Konto nach, sobald der Hintergrund
   es erreicht (`leeresNachladen`).
 
+### Wischen in der Mailliste
+
+Wie `swipeActions` auf iOS (#12053, `postfach/SwipeRow.kt`): Kurz wischen öffnet
+zwei Knöpfe und lässt sie offen, weit wischen (halbe Zeile) führt den äußeren
+sofort aus. Nach rechts: Archivieren, gelesen/ungelesen. Nach links: Löschen,
+Markieren. Material 3 hat dafür nichts Fertiges, `SwipeToDismissBox` kennt nur
+„weg oder nicht“.
+
+- Nur der Weg führt aus, nie die Geschwindigkeit: Ein schneller Wisch öffnet.
+- Eine Zeile zur Zeit ist offen; Tippen oder Rollen schließt sie.
+- Entwürfe lassen sich nicht wischen (anders als auf iOS): Verwerfen ist
+  endgültig und fragt hier vorher.
+
 ### Lesen: HTML sofort im Original
 
 Das Gespräch zeigt eine HTML-Mail seit #11621 sofort so, wie der Absender sie

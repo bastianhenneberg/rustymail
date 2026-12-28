@@ -275,32 +275,14 @@ private fun Liste(
         }
 
         else -> {
-            val auswaehlen = zustand.auswahl.isNotEmpty()
+            val open = rememberOpenRow(liste)
             LazyColumn(
                 state = liste,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = PLATZ_FUER_DEN_KNOPF),
             ) {
                 items(zustand.zeilen, key = { it.threadId }) { zeile ->
-                    val tippen = {
-                        if (auswaehlen) aktionen.auswahlWechseln(zeile.threadId) else aktionen.oeffnen(zeile)
-                    }
-                    val zeichnen = @Composable {
-                        Zeile(
-                            zeile,
-                            entwurf = zustand.istEntwuerfe,
-                            gewaehlt = zeile.threadId in zustand.auswahl,
-                            oeffnen = tippen,
-                            lang = { aktionen.auswahlWechseln(zeile.threadId) },
-                        )
-                    }
-                    // Wischen nur ausserhalb einer Auswahl und nicht bei Entwürfen:
-                    // Ein Entwurf hat kein Archiv, und Verwerfen fragt erst.
-                    if (auswaehlen || zustand.istEntwuerfe) {
-                        zeichnen()
-                    } else {
-                        Wischbar(zeile.threadId, aktionen) { zeichnen() }
-                    }
+                    ListRow(zeile, zustand, aktionen, open)
                     HorizontalDivider()
                 }
                 zustand.listenende?.let { ende ->
