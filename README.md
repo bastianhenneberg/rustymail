@@ -690,7 +690,8 @@ randlos bis an die Kanten der Spalte, auf ihrem eigenen Hintergrund.
 System) gilt sofort und für das Gerät, nicht das Konto; gespeichert als ein
 Wort in `<Datenverzeichnis>/darstellung`, nicht in der Datenbank. Im Dunkeln
 erscheint eine HTML-Mail nur dann dunkel, wenn sie selbst eine dunkle Fassung
-mitbringt (`prefers-color-scheme: dark` oder `color-scheme` mit `dark`). Alle
+mitbringt (`prefers-color-scheme: dark` oder `light-dark()`), wie auf iPhone und
+Android; `color-scheme` allein kündigt sie nur an und genügt nicht (#2034). Alle
 anderen bleiben hell, als helle Fläche unter dem dunklen Kopf: Ihre Farben umzudrehen macht
 Schrift unlesbar, wo die Mail sie selbst gesetzt hat, und dreht Bilder und
 Markenfarben mit.

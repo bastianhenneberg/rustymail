@@ -76,7 +76,7 @@ pub struct RenderRequest {
     pub images: HashMap<String, Arc<Vec<u8>>>,
     /// The UI is dark. Still, painting is only dark
     /// if the mail itself brings a dark version
-    /// ([`announces_dark`]); otherwise it stays light, on its own
+    /// ([`has_dark_version`]); otherwise it stays light, on its own
     /// white paper — the way it was written.
     pub dark: bool,
     /// Margin all round in logical points ([`MARGIN`] in the reading view,
@@ -138,12 +138,16 @@ pub struct Refresh {
 /// where it does not, it should sit seamlessly in the column.
 pub const DARK_BACKGROUND: [u8; 3] = [0x1b, 0x1c, 0x1f];
 
-/// Whether a mail itself says how it looks in the dark: a rule
-/// `@media (prefers-color-scheme: dark)` or a `color-scheme` declaration
-/// (CSS or `<meta name="color-scheme">`) that contains `dark`.
+/// Whether a mail brings its own dark version: colours for the dark
+/// (`@media (prefers-color-scheme: dark)` or `light-dark()`), not only the
+/// word `color-scheme`. The same rule as on iOS and Android.
 ///
-/// Only such mails are painted dark. All others are written for white:
-/// inverting their colours (Thunderbird, Outlook) quickly turns
+/// `color-scheme` alone, in CSS or as `<meta>`, only announces a dark
+/// version: the page would turn dark under the dark text the mail names
+/// itself, and nothing could be read (#2034).
+///
+/// Only mails with a dark version are painted dark. All others are written for
+/// white: inverting their colours (Thunderbird, Outlook) quickly turns
 /// dark text on its own light surface into dark text on a
 /// dark surface, and logos with a white border stand there as light boxes.
 /// So they stay light, as Apple Mail does it.
@@ -152,21 +156,13 @@ pub const DARK_BACKGROUND: [u8; 3] = [0x1b, 0x1c, 0x1f];
 /// match inside a comment counts too. That is deliberately simple — the
 /// worst it causes is a mail that sits on Blitz's defaults in the dark
 /// instead of on paper.
-pub fn announces_dark(html: &str) -> bool {
+pub fn has_dark_version(html: &str) -> bool {
     let flat: String = html
         .chars()
         .filter(|character| !character.is_whitespace())
         .flat_map(char::to_lowercase)
         .collect();
-    flat.match_indices("color-scheme").any(|(pos, hit)| {
-        // Up to the end of the declaration: `;`, `}`, `)` or `>`. `)` ends the
-        // media query, `"` does NOT — with `<meta … content="light dark">`
-        // the value only comes after the next quotation mark.
-        flat[pos + hit.len()..]
-            .split([';', '}', ')', '>'])
-            .next()
-            .is_some_and(|value| value.len() <= 80 && value.contains("dark"))
-    })
+    flat.contains("prefers-color-scheme:dark") || flat.contains("light-dark(")
 }
 
 /// The renderer runs on a **thread of its own** and keeps the documents.
@@ -568,7 +564,7 @@ impl Page {
             requested: requested_margin,
             sides: margin,
         } = margins;
-        let dark = requested_dark && announces_dark(&html);
+        let dark = requested_dark && has_dark_version(&html);
         let provider = Arc::new(NoNetwork::new(&images));
         let mut sheets = vec![
             UserAgentStylesheet::default_sheet(),
@@ -2993,23 +2989,25 @@ mod tests {
     }
 
     #[test]
-    fn announced_dark_mode_is_detected() {
+    fn only_a_mail_with_its_own_dark_version_goes_dark() {
         for yes in [
             "<style>@media (prefers-color-scheme: dark) { body { background:#000 } }</style>",
             "<style>@media (PREFERS-COLOR-SCHEME:Dark){.a{color:#fff}}</style>",
-            r#"<meta name="color-scheme" content="light dark">"#,
-            r#"<meta name="supported-color-schemes" content="light dark">"#,
-            "<style>:root { color-scheme: light dark; }</style>",
+            r#"<p style="color:light-dark(#111, #eee)">a</p>"#,
         ] {
-            assert!(announces_dark(yes), "{yes}");
+            assert!(has_dark_version(yes), "{yes}");
         }
         for no in [
             "<p>Ganz normale Mail über dark chocolate</p>",
             "<style>@media (prefers-color-scheme: light) { .a { color: red } } .dark { color: #000 }</style>",
             "<style>:root { color-scheme: light only; } .darkmode {}</style>",
             r#"<meta name="color-scheme" content="light"><p>dark</p>"#,
+            // Only announced, no dark colours (#2034).
+            r#"<meta name="color-scheme" content="light dark">"#,
+            r#"<meta name="supported-color-schemes" content="light dark">"#,
+            "<style>:root { color-scheme: light dark; }</style>",
         ] {
-            assert!(!announces_dark(no), "{no}");
+            assert!(!has_dark_version(no), "{no}");
         }
     }
 
@@ -3044,12 +3042,43 @@ mod tests {
         assert_eq!(pixel(&rendering, 10, 60), [255, 255, 255, 255]);
     }
 
+    /// #2034: `color-scheme` without dark colours, and dark text of the
+    /// mail's own. Painted dark, that text was unreadable.
+    #[test]
+    fn mail_that_only_announces_dark_stays_light_in_the_dark() {
+        let html = r#"<html><head><style>:root { color-scheme: light dark; }</style></head>
+            <body style="margin:0"><div style="background:#17181a;height:40px"></div>
+            <div style="height:40px"></div></body></html>"#;
+        let rendering = render_dark(html, true);
+        assert!(!rendering.dark);
+        assert_eq!(pixel(&rendering, 10, 20), [0x17, 0x18, 0x1a, 255]);
+        assert_eq!(pixel(&rendering, 10, 60), [255, 255, 255, 255]);
+    }
+
+    /// `light-dark()` counts as a dark version, so Blitz has to choose the
+    /// dark colour there, with and without `color-scheme`.
+    #[test]
+    fn light_dark_colors_are_painted_dark_in_the_dark() {
+        for scheme in ["", "<style>:root { color-scheme: light dark; }</style>"] {
+            let html = format!(
+                r#"<html><head>{scheme}</head><body style="margin:0">
+                <div style="background:light-dark(#00ff00, #0000ff);height:40px"></div></body></html>"#
+            );
+            let dark = render_dark(&html, true);
+            assert!(dark.dark);
+            assert_eq!(pixel(&dark, 10, 20), [0, 0, 255, 255], "{scheme}");
+            let light = render_dark(&html, false);
+            assert_eq!(pixel(&light, 10, 20), [0, 255, 0, 255], "{scheme}");
+        }
+    }
+
     #[test]
     fn uncolored_text_is_light_in_the_dark() {
         // Only the surface is switched for dark, the text is not: the
         // browser would use its light default for that, so we do here too.
-        let html = r#"<html><head><meta name="color-scheme" content="light dark"></head>
-            <body style="margin:0;font-size:40px;line-height:60px">██████</body></html>"#;
+        let html = r#"<html><head><style>
+            @media (prefers-color-scheme: dark) { body { background:#000000; } }
+            </style></head><body style="margin:0;font-size:40px;line-height:60px">██████</body></html>"#;
         let rendering = render_dark(html, true);
         assert!(rendering.dark);
         let brightest = rendering.tiles[0]
