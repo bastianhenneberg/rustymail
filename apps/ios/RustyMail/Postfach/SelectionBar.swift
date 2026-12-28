@@ -10,6 +10,20 @@ enum SelectionAction {
     case flag(Bool)
 }
 
+/// Which conversations are chosen, and whether the list is choosing at all.
+struct RowSelection: Equatable {
+    /// “Auswählen” begins with nothing chosen, a tap on a circle with that row.
+    var active = false
+    var ids: Set<String> = []
+
+    /// Choosing begins with the first row and ends when the last one is taken
+    /// back, as on Android.
+    mutating func toggle(_ id: String) {
+        if ids.remove(id) == nil { ids.insert(id) }
+        active = !ids.isEmpty
+    }
+}
+
 /// “3 ausgewählt”, the title while choosing.
 func selectionTitle(_ count: Int) -> String {
     count == 0 ? T.select : T.selectedCount(count)

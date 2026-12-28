@@ -186,6 +186,8 @@ apps/ios/build.sh --testserver sortierung  # Filtern und sortieren; vorher
 apps/ios/build.sh --testserver parity     # Zeitleiste, Zahl, Reihenfolge, Bilder, Anhänge,
                                         # Auswahl, Mailschrift, Assistent (schickt nichts);
                                         # vorher docs/parity_testpost.py
+apps/ios/build.sh --testserver selection  # Tipp auf den Kreis, langes Drücken; vorher
+                                        # docs/empty_trash_testpost.py laufen lassen
 apps/ios/build.sh --testserver nachholen   # Ältere Mails nachholen; vorher
                                         # docs/nachholen_testpost.py, und auf dem Mac
                                         # docs/nachholen_vermittler.py vor GreenMail
@@ -284,6 +286,9 @@ Linux-Rechner per `ssh -R` durchgereicht) und das Passwort des Benutzers
   Entwurf (`entwurf_anhaengen`).
 - „Auswählen“ in der Liste wählt mehrere Gespräche für Archivieren,
   Verschieben, Löschen, Schlummern, gelesen und markieren (`SelectionBar`).
+  Ein Tipp auf den Absenderkreis beginnt damit und wählt gleich diese Mail; ist
+  die letzte abgewählt, endet die Auswahl (`RowSelection`, wie Android). Sie
+  läuft ohne den `EditMode` von iOS: Der setzte einen zweiten Haken davor.
 - Farben mit Bedeutung stehen in `Farben.swift` und kommen über die Umgebung
   (`\.farben`). Ein neuer Bildschirm nimmt sie von dort, nie `.orange` oder
   `Color.accentColor` direkt — die folgen dem Farbschema nicht.
