@@ -50,7 +50,7 @@ pub async fn fetch(address: &str) -> Result<(Vec<u8>, String)> {
         )));
     }
 
-    let content_type = response
+    let declared = response
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
@@ -63,11 +63,6 @@ pub async fn fetch(address: &str) -> Result<(Vec<u8>, String)> {
                 .to_ascii_lowercase()
         })
         .unwrap_or_default();
-    if !content_type.starts_with("image/") {
-        return Err(ProtocolError::Unexpected(
-            mail_texts::proto_image_not_an_image(&content_type),
-        ));
-    }
     if response
         .content_length()
         .is_some_and(|length| length as usize > MAX_SIZE)
@@ -77,6 +72,8 @@ pub async fn fetch(address: &str) -> Result<(Vec<u8>, String)> {
         ));
     }
 
+    let not_an_image =
+        || ProtocolError::Unexpected(mail_texts::proto_image_not_an_image(&declared));
     // Read chunk by chunk and count along: Content-Length can be missing or lie.
     let mut content = Vec::new();
     while let Some(chunk) = response
@@ -90,6 +87,129 @@ pub async fn fetch(address: &str) -> Result<(Vec<u8>, String)> {
                 mail_texts::proto_image_too_big().to_owned(),
             ));
         }
+        // What is no image is not read to the end.
+        if content.len() >= SIGNATURE_LENGTH && media_type(&declared, &content).is_none() {
+            return Err(not_an_image());
+        }
     }
-    Ok((content, content_type))
+    let media_type = media_type(&declared, &content).ok_or_else(not_an_image)?;
+    Ok((content, media_type))
+}
+
+/// As many bytes as [`media_type`] looks at.
+const SIGNATURE_LENGTH: usize = 12;
+
+/// The media type of an image, or `None` if it is none.
+///
+/// The first bytes decide, not the label: storage services hand out logos as
+/// `binary/octet-stream`, and some programs attach inline images as
+/// `application/octet-stream`. Every browser shows them all the same (WHATWG
+/// MIME Sniffing, 6.1), only RustyMail left a gap (#12048). Without a known
+/// signature the label counts, as for SVG, which is text.
+pub fn media_type(declared: &str, content: &[u8]) -> Option<String> {
+    let known = match content {
+        [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, ..] => Some("image/png"),
+        [0xff, 0xd8, 0xff, ..] => Some("image/jpeg"),
+        [b'G', b'I', b'F', b'8', b'7' | b'9', b'a', ..] => Some("image/gif"),
+        [
+            b'R',
+            b'I',
+            b'F',
+            b'F',
+            _,
+            _,
+            _,
+            _,
+            b'W',
+            b'E',
+            b'B',
+            b'P',
+            ..,
+        ] => Some("image/webp"),
+        _ => None,
+    };
+    let declared = declared.trim().to_ascii_lowercase();
+    known
+        .map(str::to_owned)
+        .or_else(|| declared.starts_with("image/").then_some(declared))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR";
+
+    /// A server that answers one request with these headers and this body.
+    async fn serve(content_type: &str, body: &[u8]) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("port");
+        let address = format!("http://{}/logo", listener.local_addr().expect("address"));
+        let mut response = format!(
+            "HTTP/1.1 200 OK\r\n{content_type}Content-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        response.extend_from_slice(body);
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("request");
+            let mut request = [0u8; 2048];
+            // One packet is the whole request here; what it says does not matter.
+            let _read = stream.read(&mut request).await.expect("request");
+            stream.write_all(&response).await.ok();
+        });
+        address
+    }
+
+    /// A logo from a storage service: an image, only labelled wrongly or not at all.
+    #[tokio::test]
+    async fn a_mislabelled_image_is_an_image_all_the_same() {
+        for label in [
+            "Content-Type: image/png\r\n",
+            "Content-Type: binary/octet-stream\r\n",
+            "Content-Type: application/octet-stream\r\n",
+            "Content-Type: text/plain; charset=utf-8\r\n",
+            "",
+        ] {
+            let (content, kind) = fetch(&serve(label, PNG).await)
+                .await
+                .unwrap_or_else(|error| panic!("{label:?}: {error}"));
+            assert_eq!((content.as_slice(), kind.as_str()), (PNG, "image/png"));
+        }
+    }
+
+    /// Counter-check: a label alone makes nothing an image, except where the
+    /// content cannot tell (SVG is text).
+    #[tokio::test]
+    async fn what_is_no_image_stays_out() {
+        let page = b"<!doctype html><p>Anmelden</p>";
+        for label in [
+            "Content-Type: text/html\r\n",
+            "Content-Type: binary/octet-stream\r\n",
+            "",
+        ] {
+            assert!(fetch(&serve(label, page).await).await.is_err(), "{label:?}");
+        }
+        let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
+        let (_, kind) = fetch(&serve("Content-Type: image/svg+xml\r\n", svg).await)
+            .await
+            .expect("SVG");
+        assert_eq!(kind, "image/svg+xml");
+    }
+
+    #[test]
+    fn the_first_bytes_name_the_format() {
+        for (content, kind) in [
+            (&b"\xff\xd8\xff\xe0"[..], "image/jpeg"),
+            (b"GIF89a", "image/gif"),
+            (b"RIFF\x10\0\0\0WEBPVP8 ", "image/webp"),
+        ] {
+            assert_eq!(media_type("", content).as_deref(), Some(kind));
+        }
+        // Another RIFF file, and a signature broken off.
+        assert_eq!(media_type("", b"RIFF\x10\0\0\0WAVEfmt "), None);
+        assert_eq!(media_type("application/octet-stream", b"\x89PNG"), None);
+    }
 }

@@ -2337,6 +2337,23 @@
         }
       }
     },
+    "images_blocked_short" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bilder gesperrt"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Images blocked"
+          }
+        }
+      }
+    },
     "images_load_automatically_from" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5050,6 +5067,23 @@
         }
       }
     },
+    "sender_not_verified_short" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Absender nicht bestätigt"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sender not verified"
+          }
+        }
+      }
+    },
     "sender_unverified_images_off" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6718,6 +6752,24 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "User (empty: the address)"
+          }
+        }
+      }
+    },
+    "view_options" : {
+      "comment" : "The button at an open message; it folds out images, signature, history and the plain view.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anzeige"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View"
           }
         }
       }

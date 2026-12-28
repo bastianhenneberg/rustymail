@@ -156,6 +156,7 @@
     <string name="image">Bild</string>
     <string name="image_with_name">Bild: %1$s</string>
     <string name="images_blocked">Bilder gesperrt: Sie verraten dem Absender, wann du liest.</string>
+    <string name="images_blocked_short">Bilder gesperrt</string>
     <string name="images_load_automatically_from">Bilder von %1$s laden automatisch.</string>
     <string name="imap_and_smtp">IMAP und SMTP</string>
     <string name="in_reply_to">auf %1$s</string>
@@ -333,6 +334,7 @@
     <string name="send_anyway">Trotzdem senden</string>
     <string name="sender_name_optional">Name im Absender (freiwillig)</string>
     <string name="sender_not_verified_images_off">Absender nicht bestätigt, Bilder bleiben aus. Die Mail nennt %1$s, aber dein Mailserver konnte das nicht bestätigen.</string>
+    <string name="sender_not_verified_short">Absender nicht bestätigt</string>
     <string name="sending_broke_off_at">Beim Versuch am %1$s brach das Senden ab, und in „Gesendet“ liegt die Mail nicht. Ob sie angekommen ist, weiss niemand.</string>
     <string name="sent_done">Gesendet.</string>
     <string name="server">Server</string>
@@ -451,6 +453,7 @@
     <string name="update_waiting_for_confirmation">Wartet auf deine Bestätigung. RustyMail schließt sich danach.</string>
     <string name="username_empty_address">Benutzername (leer: die Adresse)</string>
     <string name="version">Version</string>
+    <string name="view_options">Anzeige</string>
     <string name="weekday_day_time_pattern">dd.MM. HH:mm</string>
     <string name="weekday_short_friday">Fr</string>
     <string name="weekday_short_monday">Mo</string>

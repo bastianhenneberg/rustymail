@@ -89,6 +89,7 @@ mod signature;
 mod text_field;
 mod text_selection;
 mod timeline;
+mod view_panel;
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -1267,6 +1268,9 @@ struct Mailbox {
     history_open: HashSet<String>,
     /// Messages whose repeated signature is shown in full.
     signature_open: HashSet<String>,
+    /// Messages whose view panel is open: images, signature, history, plain
+    /// view (#12048).
+    view_panel_open: HashSet<String>,
     /// Older read messages are bundled as "N ältere" until someone opens
     /// the bundle.
     bundle_open: bool,
@@ -1459,6 +1463,7 @@ impl Mailbox {
             quotes_open: HashSet::new(),
             history_open: HashSet::new(),
             signature_open: HashSet::new(),
+            view_panel_open: HashSet::new(),
             bundle_open: false,
             time_order: timeline::TimeOrder::read_from(&timeline::TimeOrder::file(&data_dir())),
             language_choice: language_choice::LanguageChoice::read_from(
@@ -2693,6 +2698,7 @@ impl Mailbox {
         self.quotes_open.clear();
         self.history_open.clear();
         self.signature_open.clear();
+        self.view_panel_open.clear();
         self.bundle_open = false;
         self.scroll_target = None;
         self.folded.clear();
@@ -3324,6 +3330,14 @@ impl Mailbox {
             self.signature_open.insert(message_id.clone());
         }
         self.redraw(&message_id);
+        cx.notify();
+    }
+
+    /// Opens or closes the panel below the header of a message.
+    fn toggle_view_panel(&mut self, message_id: String, cx: &mut Context<Self>) {
+        if !self.view_panel_open.remove(&message_id) {
+            self.view_panel_open.insert(message_id);
+        }
         cx.notify();
     }
 
@@ -5010,7 +5024,11 @@ impl Mailbox {
             let bottom = index < latest;
             let element = match item {
                 timeline::Item::Day(on) => timeline::rail(
-                    timeline::day_row(*on, cx),
+                    timeline::day_row(
+                        *on,
+                        timeline::time_in_day_row(&self.messages, &items, index, &self.expanded),
+                        cx,
+                    ),
                     timeline::DAY_ROW_MIDDLE,
                     top,
                     bottom,
@@ -5033,7 +5051,9 @@ impl Mailbox {
                             }
                             timeline::TimeOrder::NewestFirst => index == latest,
                         };
-                        self.card_open(*position, message, is_last, (top, bottom), cx)
+                        let time_above =
+                            index > 0 && matches!(items[index - 1], timeline::Item::Day(_));
+                        self.card_open(*position, message, is_last, time_above, (top, bottom), cx)
                             .into_any_element()
                     } else {
                         timeline::rail(
@@ -5259,6 +5279,7 @@ impl Mailbox {
         position: usize,
         message: &MessageInfo,
         is_last: bool,
+        time_above: bool,
         (top, bottom): (bool, bool),
         cx: &mut Context<Self>,
     ) -> Div {
@@ -5275,24 +5296,41 @@ impl Mailbox {
         }
 
         // Text mails stay text, HTML mails are drawn. Which form it is, the
-        // core has decided. The toggle sits in the header with date and
-        // buttons, not above the mail: a symbol like its neighbors, the words
-        // are in the tooltip (#11906).
+        // core has decided.
         let is_html = matches!(message.body, mail_core::Body::Html { .. });
         let in_original = is_html && self.original_view;
-        let view_hint = if self.original_view {
-            mail_texts::plain_view()
-        } else {
-            mail_texts::original_view()
-        };
-        let view_button = tool(("ansicht", position), Symbol::FileText, view_hint)
-            .xsmall()
-            // Held down while the plain view is on.
-            .selected(!self.original_view)
-            .on_click(cx.listener(|this, _, _window, cx| {
-                this.original_view = !this.original_view;
-                cx.notify();
-            }));
+        // What can be changed about the view sits in one panel behind this
+        // button; closed it takes no room (#12048).
+        let panel_open = self.view_panel_open.contains(&message.id);
+        let panel_id = message.id.clone();
+        let view_button =
+            self.has_view_options(message).then(|| {
+                tool(
+                    ("ansicht", position),
+                    if panel_open {
+                        Symbol::ChevronUp
+                    } else {
+                        Symbol::ChevronDown
+                    },
+                    mail_texts::view_options(),
+                )
+                .xsmall()
+                .selected(panel_open)
+                .when(self.is_shortened(message), |button| {
+                    button.text_color(theme.primary)
+                })
+                .on_click(cx.listener(move |this, _, _window, cx| {
+                    this.toggle_view_panel(panel_id.clone(), cx)
+                }))
+            });
+        // The first message of a day has its time beside the date.
+        let time = (!time_above).then(|| {
+            div()
+                .pr_1()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(timeline::time_of_day(message.sent_at))
+        });
 
         // If the column gets too narrow for name, date and buttons side by
         // side, date and buttons slip into a row of their own instead of
@@ -5359,14 +5397,8 @@ impl Mailbox {
                     .ml_auto()
                     .gap_1()
                     .items_center()
-                    .when(is_html, |group| group.child(view_button))
-                    .child(
-                        div()
-                            .pr_1()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(timeline::time_of_day(message.sent_at)),
-                    )
+                    .children(time)
+                    .children(view_button)
                     .child(self.message_buttons(position, message, cx)),
             );
 
@@ -5460,7 +5492,7 @@ impl Mailbox {
         }
 
         let images_bar = self.images_bar(position, message, cx);
-        let fold_row = self.fold_bar(position, message, cx);
+        let view_panel = panel_open.then(|| self.view_panel(position, message, cx));
         let mail = match &message.body {
             mail_core::Body::Html { .. } if in_original => v_flex()
                 .w_full()
@@ -5499,7 +5531,7 @@ impl Mailbox {
             // Above the mail, like the images bar: there it stands on the
             // app's background and not on the mail's foreign one, and with
             // the history expanded "ausblenden" stays within reach.
-            .children(fold_row);
+            .children(view_panel);
         let own = message.from_me.then(|| own_reason(cx));
         let line = theme.border;
 
@@ -5558,86 +5590,6 @@ impl Mailbox {
         } else {
             mail_texts::in_reply_to(name_or_address(&target.from))
         })
-    }
-
-    /// Above an open message, built like the images bar: what is hidden and
-    /// a button each to show it. Only what the core has folded as found
-    /// (`thread.rs`).
-    fn fold_bar(
-        &self,
-        position: usize,
-        message: &MessageInfo,
-        cx: &mut Context<Self>,
-    ) -> Option<Div> {
-        let quote_fold = message.quote_fold.as_ref()?;
-        let history_open = self.history_open.contains(&message.id);
-        let signature_open = self.signature_open.contains(&message.id);
-        let history =
-            quote_fold.without_quote.is_some().then(|| {
-                let id = message.id.clone();
-                let text = match (history_open, quote_fold.quoted_count) {
-                    (true, _) => mail_texts::history_shown().to_owned(),
-                    (false, count) => mail_texts::quoted_hidden_above(count as u64),
-                };
-                (
-                    text,
-                    Button::new(("verlauf", position))
-                        .outline()
-                        .xsmall()
-                        .label(if history_open {
-                            mail_texts::hide_history()
-                        } else {
-                            mail_texts::show_history()
-                        })
-                        .on_click(cx.listener(move |this, _, _window, cx| {
-                            this.toggle_history(id.clone(), cx)
-                        })),
-                )
-            });
-        // With the history open the mail is shown in full, signature included.
-        let signature = quote_fold
-            .signature_line
-            .as_ref()
-            .filter(|_| quote_fold.without_signature.is_some() && !history_open)
-            .map(|row| {
-                let id = message.id.clone();
-                (
-                    mail_texts::signature_as_before(row),
-                    Button::new(("signatur", position))
-                        .outline()
-                        .xsmall()
-                        .label(if signature_open {
-                            mail_texts::shorten_signature()
-                        } else {
-                            mail_texts::whole_signature()
-                        })
-                        .on_click(cx.listener(move |this, _, _window, cx| {
-                            this.toggle_signature(id.clone(), cx)
-                        })),
-                )
-            });
-        if history.is_none() && signature.is_none() {
-            return None;
-        }
-        let theme = cx.theme();
-        let mut sidebar = v_flex()
-            .w_full()
-            .gap_1()
-            .px_8()
-            .py_2()
-            .border_t_1()
-            .border_color(theme.border)
-            .bg(theme.secondary);
-        for (text, button) in signature.into_iter().chain(history) {
-            sidebar = sidebar.child(
-                h_flex()
-                    .gap_3()
-                    .items_center()
-                    .child(div().flex_1().min_w_0().truncate().child(quiet(text, cx)))
-                    .child(button),
-            );
-        }
-        Some(sidebar)
     }
 
     /// A fold button for quoted lines.

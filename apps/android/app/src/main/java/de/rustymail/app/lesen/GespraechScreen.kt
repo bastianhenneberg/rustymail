@@ -94,11 +94,13 @@ fun GespraechScreen(
                         first = stelle == 0,
                         last = stelle == entries.lastIndex,
                         avatar = nachricht?.let { look.avatar(it.from) },
+                        timeAbove = entries.getOrNull(stelle - 1) is Eintrag.Day,
                     )
                 }
                 when (es) {
                     is Eintrag.Day -> {
-                        DayRow(es, first = stelle == 0, last = stelle == entries.lastIndex)
+                        val below = entries.getOrNull(stelle + 1) as? Eintrag.Offen
+                        DayRow(es, stelle == 0, stelle == entries.lastIndex, below?.nachricht?.sentAt)
                     }
 
                     is Eintrag.Buendel -> {
@@ -171,8 +173,9 @@ private fun LazyListScope.assistantCards(
 private fun Betreff(text: String) {
     Text(
         text,
-        style = MaterialTheme.typography.titleLarge,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp).semantics { heading() },
+        // Subjects of several lines are common; `titleLarge` filled a third of the screen (#12048).
+        style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).semantics { heading() },
     )
 }
 

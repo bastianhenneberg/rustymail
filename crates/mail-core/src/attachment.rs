@@ -58,7 +58,16 @@ pub(crate) fn by_content_id(raw_data: &[u8], content_id: &str) -> Option<Attachm
         .or_else(|| {
             leaves().find(|(_, part)| id(part).is_some_and(|own| own.eq_ignore_ascii_case(&wanted)))
         })
-        .map(|(position, part)| content(&part, position))
+        .map(|(position, part)| {
+            let mut image = content(&part, position);
+            // Some programs attach a logo as `application/octet-stream`.
+            if let Some(media_type) =
+                mail_proto::image::media_type(&image.media_type, &image.content)
+            {
+                image.media_type = media_type;
+            }
+            image
+        })
 }
 
 /// `%20` → space and so on; anything incomplete is left as it is.
@@ -241,6 +250,28 @@ a;b\r\n\
             .map(|(name, _, _)| *name)
             .collect();
         assert!(missed.is_empty(), "not found: {missed:?}");
+    }
+
+    /// The apps show only `image/*`; the label of the part must not hide it.
+    #[test]
+    fn an_inline_image_labelled_as_a_file_is_an_image() {
+        let part = |label: &str, content: &str| {
+            mail(&format!(
+                "Content-Type: multipart/related; boundary=g\r\n\r\n--g\r\nContent-Type: text/html\r\n\r\nx\r\n--g\r\nContent-Type: {label}\r\nContent-Transfer-Encoding: base64\r\nContent-ID: <logo@x>\r\n\r\n{content}\r\n--g--\r\n"
+            ))
+        };
+        let kind = |raw: &[u8]| {
+            by_content_id(raw, "cid:logo@x")
+                .expect("present")
+                .media_type
+        };
+        let png = "iVBORw0KGgoAAAANSUhEUg==";
+        assert_eq!(kind(&part("application/octet-stream", png)), "image/png");
+        // Counter-check: a file stays a file.
+        assert_eq!(
+            kind(&part("application/octet-stream", "UEsDBAoAAAAAAA==")),
+            "application/octet-stream"
+        );
     }
 
     /// A text or HTML part is not an image, even if it carries a Content-ID

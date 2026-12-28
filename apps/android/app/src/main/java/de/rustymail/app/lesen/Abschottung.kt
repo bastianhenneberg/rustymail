@@ -1,6 +1,5 @@
 package de.rustymail.app.lesen
 
-import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
 
@@ -130,6 +129,14 @@ object Abschottung {
         richtlinie(fremdeErlaubt),
     )
 
+    /**
+     * Scheme, host and path of what the WebView asks for. Not `java.net.URI`:
+     * It refuses `|` in a query and knows no host with an underscore, and mails
+     * have both. The WebView has normalised the address
+     * already, the core checks it again before it fetches.
+     */
+    private val ADDRESS = Regex("""^(?i)(https?)://(?:[^/?#@]*@)?([^/?#@:]+)(?::\d*)?(?:/([^?#]*))?(?:[?#].*)?$""")
+
     const val OK = 200
     private const val VERBOTEN = 403
 
@@ -156,21 +163,17 @@ object Abschottung {
         inline: (contentId: String) -> Bild?,
         fremd: (adresse: String) -> Bild?,
     ): Antwort {
-        val uri =
-            try {
-                URI(adresse)
-            } catch (_: java.net.URISyntaxException) {
-                return Antwort.ABGELEHNT
-            }
-        val schema = uri.scheme?.lowercase()
+        val (schema, host, rawPath) =
+            ADDRESS.find(adresse)?.destructured ?: return Antwort.ABGELEHNT
+        val secure = schema.equals("https", ignoreCase = true)
         val bild =
             when {
-                schema == "https" && uri.host == CID_HOST -> {
-                    val kennung = URLDecoder.decode(uri.rawPath.removePrefix("/"), UTF8)
+                secure && host == CID_HOST -> {
+                    val kennung = URLDecoder.decode(rawPath, UTF8)
                     inline(kennung)
                 }
 
-                (schema == "https" || schema == "http") && fremdeErlaubt && uri.host?.endsWith(".invalid") == false -> {
+                fremdeErlaubt && !host.endsWith(".invalid", ignoreCase = true) -> {
                     fremd(adresse)
                 }
 

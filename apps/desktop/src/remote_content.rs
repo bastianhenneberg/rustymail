@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::{ActiveTheme, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -146,9 +146,44 @@ impl Mailbox {
         );
     }
 
-    /// Above a mail with remote images. Inline images do not count. The bar
-    /// spans the full width, like the content bar in Thunderbird and
-    /// Outlook.
+    /// For the view panel: images of this sender load without asking, and
+    /// the way to take that back.
+    pub(crate) fn automatic_images_row(
+        &self,
+        position: usize,
+        message: &MessageInfo,
+        cx: &mut Context<Self>,
+    ) -> Option<(String, Button)> {
+        let state = self
+            .remote_content_permissions
+            .for_message(&message.id)
+            .filter(|state| state.permission == RemoteContentPermission::Allowed)?;
+        // Many images are known only to the drawing, and it names no more than
+        // the missing ones: count what has been loaded, too.
+        let loaded = self
+            .images
+            .keys()
+            .any(|(id, source)| *id == message.id && from_the_network(source));
+        if !loaded && self.foreign_image_sources(message).is_empty() {
+            return None;
+        }
+        let sender = state.sender.clone();
+        let button = Button::new(("bilder-nicht-mehr", position)) // i18n: keep — element id
+            .outline()
+            .xsmall()
+            .label(mail_texts::stop_loading_automatically())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.change_remote_content(sender.clone(), false, window, cx)
+            }));
+        Some((
+            mail_texts::images_load_automatically_from(&state.sender),
+            button,
+        ))
+    }
+
+    /// Above a mail whose remote images are blocked. Inline images do not
+    /// count. The bar spans the full width, like the content bar in
+    /// Thunderbird and Outlook.
     pub(crate) fn images_bar(
         &self,
         position: usize,
@@ -162,16 +197,15 @@ impl Mailbox {
         });
         let sender = state.map(|state| state.sender.clone()).unwrap_or_default();
         let loaded = self.remote_images.contains(&message.id);
-        if foreign == 0 || (loaded && permission != RemoteContentPermission::Allowed) {
+        if foreign == 0 || loaded {
             return None;
         }
 
-        let text = match (loaded, permission) {
-            (true, _) => mail_texts::images_load_automatically_from(&sender),
-            (false, RemoteContentPermission::Unverified) => {
+        let text = match permission {
+            RemoteContentPermission::Unverified => {
                 mail_texts::sender_unconfirmed_images_off(&sender)
             }
-            (false, _) => mail_texts::external_images_not_loaded(foreign as u64),
+            _ => mail_texts::external_images_not_loaded(foreign as u64),
         };
         let theme = cx.theme();
         let bar = h_flex()
@@ -191,19 +225,6 @@ impl Mailbox {
                     .whitespace_normal()
                     .child(quiet(text, cx)),
             );
-        if loaded {
-            return Some(
-                bar.child(
-                    Button::new(("bilder-nicht-mehr", position)) // i18n: keep — element id
-                        .ghost()
-                        .xsmall()
-                        .label(mail_texts::stop_loading_automatically())
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.change_remote_content(sender.clone(), false, window, cx)
-                        })),
-                ),
-            );
-        }
         let id = message.id.clone();
         let buttons = h_flex()
             .flex_wrap()

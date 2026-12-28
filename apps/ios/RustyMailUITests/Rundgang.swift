@@ -35,8 +35,8 @@ final class Rundgang: XCTestCase {
         warten(app.webViews.firstMatch, 30, "Das Original")
         sleep(2)
         bild("03-lesen-original", app)
-        app.buttons["nachrichtMehr"].firstMatch.tap()
-        app.buttons["Schlichte Ansicht"].tap()
+        app.buttons["viewOptions"].firstMatch.tap()
+        app.buttons["plainView"].tap()
         bild("04-schlicht", app)
         app.navigationBars.buttons.element(boundBy: 0).tap()
 

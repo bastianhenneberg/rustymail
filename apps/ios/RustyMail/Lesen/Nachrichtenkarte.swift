@@ -4,7 +4,7 @@ import SwiftUI
 /// Eine offene Nachricht: der Kopf mit Abstand, darunter die Mail randlos — wie
 /// auf dem Desktop. HTML erscheint sofort im Original; „Schlichte Ansicht“
 /// zeigt stattdessen das flache Dokument des Kerns. Beide zeigen die gefaltete
-/// Fassung, und die ``Faltleiste`` sagt, was fehlt.
+/// Fassung. Was fehlt und was sich umstellen lässt, steht im ``ViewPanel``.
 struct Nachrichtenkarte: View {
     let nachricht: MessageInfo
     let bezug: String?
@@ -25,7 +25,11 @@ struct Nachrichtenkarte: View {
     let font: GenericFamily
     /// For attachments, fetched only when opened or shared.
     let quelle: any KernQuelle
+    /// The day row right above carries the time already.
+    let timeAbove: Bool
     @State private var schlicht = false
+    @State private var panelOpen = false
+    @State private var hatFremdes = false
     @Environment(\.farben) private var farben
 
     var body: some View {
@@ -35,15 +39,18 @@ struct Nachrichtenkarte: View {
                 HStack(alignment: .top, spacing: 8) {
                     if let zuklappen {
                         Button(action: zuklappen) {
-                            Nachrichtenkopf(nachricht: nachricht, bezug: bezug)
+                            Nachrichtenkopf(nachricht: nachricht, bezug: bezug, timeAbove: timeAbove)
                         }
                         .buttonStyle(.plain)
                         .accessibilityHint(T.collapsesMessage)
                         .accessibilityIdentifier("zuklappen")
                     } else {
-                        Nachrichtenkopf(nachricht: nachricht, bezug: bezug)
+                        Nachrichtenkopf(nachricht: nachricht, bezug: bezug, timeAbove: timeAbove)
                     }
-                    menue
+                    HStack(spacing: 0) {
+                        if options.any { ViewButton(open: $panelOpen, shortened: options.shortened) }
+                        menue
+                    }
                 }
             }
             .padding(.trailing, 16)
@@ -56,7 +63,13 @@ struct Nachrichtenkarte: View {
                     .padding(.trailing, 4)
                     .padding(.bottom, 8)
             }
-            Faltleiste(nachricht: nachricht, stapel: stapel, umklappen: umklappen)
+            // Above the mail, not in it: with a long history "Verlauf
+            // ausblenden" stays within reach.
+            if panelOpen, options.any {
+                ViewPanel(options: options, source: bilder, fold: umklappen, plain: $schlicht)
+            } else if let images = options.images, !images.allowed {
+                BlockedImages(images: images, load: { bilder.erlauben(nachricht.id) }, open: { panelOpen = true })
+            }
             if let html {
                 switch sperre {
                 case .laedt:
@@ -75,6 +88,15 @@ struct Nachrichtenkarte: View {
         }
         .timelineRail(above: above, below: below)
         .background(nachricht.fromMe ? farben.ownMessage : .clear)
+        .onChange(of: html, initial: true) { _, new in hatFremdes = new.map(Abschottung.hatFremdes) ?? false }
+    }
+
+    private var options: ViewOptions {
+        var original = false
+        if html != nil, case .da = sperre { original = true }
+        // The plain view only names images, it loads none.
+        let images = original && !schlicht && hatFremdes ? RemoteImages(nachricht.id, bilder) : nil
+        return ViewOptions(message: nachricht, stack: stapel, images: images, plain: original ? schlicht : nil)
     }
 
     private var html: String? {
@@ -99,12 +121,6 @@ struct Nachrichtenkarte: View {
             Button(T.reply, systemImage: "arrowshape.turn.up.left") { schreiben(.reply) }
             Button(T.replyAll, systemImage: "arrowshape.turn.up.left.2") { schreiben(.replyAll) }
             Button(T.forward, systemImage: "arrowshape.turn.up.right") { schreiben(.forward) }
-            if html != nil, case .da = sperre {
-                Divider()
-                Button(schlicht ? T.originalView : T.plainView, systemImage: schlicht ? "doc.richtext" : "doc.plaintext") {
-                    schlicht.toggle()
-                }
-            }
         } label: {
             Label(T.moreAboutMessage, systemImage: "ellipsis")
                 .labelStyle(.iconOnly)
@@ -116,15 +132,25 @@ struct Nachrichtenkarte: View {
     }
 }
 
-/// Absender, Empfänger, Datum, Anhänge.
+/// Absender und Empfänger.
 private struct Nachrichtenkopf: View {
     let nachricht: MessageInfo
     let bezug: String?
+    let timeAbove: Bool
     @Environment(\.farben) private var farben
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Absendername(nachricht: nachricht, schrift: .headline)
+            HStack(spacing: 8) {
+                Absendername(nachricht: nachricht, schrift: .headline)
+                // Only the first message of a day has its time beside the date.
+                if !timeAbove {
+                    Spacer(minLength: 0)
+                    Text(timeOfDay(nachricht.sentAt))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
             if let bezug { Bezugszeile(text: bezug) }
             let an = nachricht.to + nachricht.cc
             if !an.isEmpty {
@@ -133,10 +159,6 @@ private struct Nachrichtenkopf: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
-            // The date stands in the day row above.
-            Text(timeOfDay(nachricht.sentAt))
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .schemaschrift(farben)

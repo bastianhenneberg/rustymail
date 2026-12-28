@@ -3,7 +3,8 @@ import Foundation
 
 /// A conversation as a timeline (#11760, like `apps/desktop/src/verlauf.rs`):
 /// a line runs through the sender circles, and where the day changes a row
-/// names it, so the messages only carry the time.
+/// names it, so the messages only carry the time; the first open one of a day
+/// has it in that row.
 ///
 /// Here stands WHAT is shown in which order, as plain functions the unit tests
 /// check without a screen. `GespraechBildschirm` draws it.
@@ -81,6 +82,17 @@ func timeline(
         result.append(.entry(item.entry))
     }
     return result
+}
+
+/// Day rows with an open message right below, and those messages, by id: The
+/// row carries the time beside the date, the header below leaves it out
+/// (#12048). A closed message is one row and keeps its time there.
+func timeBesideDate(_ entries: [TimelineEntry]) -> Set<String> {
+    var ids: Set<String> = []
+    for (row, below) in zip(entries, entries.dropFirst()) {
+        if case .day = row, case .entry(.offen) = below { ids.formUnion([row.id, below.id]) }
+    }
+    return ids
 }
 
 /// Where the view scrolls on opening: the first unread message, otherwise the

@@ -6,10 +6,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import de.rustymail.app.XmlTexts
 import de.rustymail.app.nachricht
+import de.rustymail.app.ui.clockTime
 import de.rustymail.core.Address
 import de.rustymail.core.AttachmentInfo
 import de.rustymail.core.Body
@@ -120,6 +123,10 @@ class GespraechStapelTest {
 
     private fun fehlt(text: String) = compose.onNodeWithText(text, substring = true).assertDoesNotExist()
 
+    private fun openPanel() {
+        compose.onNodeWithContentDescription("Anzeige").performScrollTo().performClick()
+    }
+
     private fun antippen(text: String) = compose.onNodeWithText(text, substring = true).performScrollTo().performClick()
 
     @Test
@@ -183,6 +190,7 @@ class GespraechStapelTest {
         zeigen(mail("1"), mitVerlauf)
         steht("Passt so.")
         fehlt("Alte Geschichte")
+        openPanel()
         steht("1 zitierte Nachricht ausgeblendet")
         antippen("Verlauf zeigen")
         steht("Alte Geschichte")
@@ -195,13 +203,16 @@ class GespraechStapelTest {
     fun ein_unbelegter_verlauf_bleibt_stehen() {
         zeigen(mail("1"), mitVerlauf.copy(quoteFold = QuoteFold(null, 0u, null, null)))
         steht("Alte Geschichte")
-        fehlt("Verlauf zeigen")
+        // Nothing to choose, no button.
+        compose.onNodeWithContentDescription("Anzeige").assertDoesNotExist()
     }
 
     @Test
     fun die_wiederholte_signatur_ist_eine_zeile_und_laesst_sich_zeigen() {
         val brief = mail("2", "Bis morgen.$NL-- ${NL}Lena Sommer${NL}Werkstattweg 5")
         zeigen(mail("1"), brief.copy(quoteFold = QuoteFold(null, 0u, "Bis morgen.", "Lena Sommer · Werkstatt")))
+        fehlt("Signatur wie zuvor")
+        openPanel()
         steht("Signatur wie zuvor: Lena Sommer · Werkstatt")
         fehlt("Werkstattweg 5")
         antippen("Ganze Signatur")
@@ -216,6 +227,21 @@ class GespraechStapelTest {
         zeigen(mail("1"), mail("2", "Bis morgen.$NL-- ${NL}Werkstattweg 5"))
         steht("Werkstattweg 5")
         fehlt("Signatur")
+        compose.onNodeWithContentDescription("Anzeige").assertDoesNotExist()
+    }
+
+    /** The time stands once: beside the date for the first open message of a day, at the name for the next. */
+    @Test
+    fun the_time_of_the_first_message_stands_beside_the_date() {
+        val noon = 1_797_850_800_000L
+        zeigen(
+            mail("1").copy(sentAt = noon, unread = true),
+            mail("2").copy(sentAt = noon + 60_000, unread = true),
+        )
+        val time = clockTime(XmlTexts.GERMAN, noon)
+        compose.onAllNodesWithText(" · $time").assertCountEquals(1)
+        compose.onNodeWithText(time).assertDoesNotExist()
+        compose.onNodeWithText(clockTime(XmlTexts.GERMAN, noon + 60_000)).assertExists()
     }
 
     @Test

@@ -164,9 +164,9 @@ struct StapelTests {
     }
 
     @Test func derHinweisNenntDieZahl() {
-        #expect(verlaufstext(1, offen: false) == "1 zitierte Nachricht ausgeblendet, sie steht im Gespräch")
-        #expect(verlaufstext(3, offen: false) == "3 zitierte Nachrichten ausgeblendet, alle stehen im Gespräch")
-        #expect(verlaufstext(3, offen: true) == "Verlauf eingeblendet")
+        #expect(historyText(1, hidden: true) == "1 zitierte Nachricht ausgeblendet, sie steht im Gespräch")
+        #expect(historyText(3, hidden: true) == "3 zitierte Nachrichten ausgeblendet, alle stehen im Gespräch")
+        #expect(historyText(3, hidden: false) == "Verlauf eingeblendet")
     }
 }
 
@@ -300,5 +300,50 @@ struct ImageApprovalTests {
         #expect(await attrappe.imageApprovals.isEmpty)
         #expect(bilder.allowed("n1"))
         #expect(bilder.states["n1"]?.permission == .notAllowed)
+    }
+}
+
+/// What the button in the header offers, and when it says that something is hidden (#12048).
+@MainActor
+@Suite("View panel")
+struct ViewPanelTests {
+    private let bilder = Mailbilder(quelle: FesteQuelle(attrappe: Attrappe()))
+
+    private func folded(signature: Bool, quote: Bool) -> MessageInfo {
+        var one = nachricht("n1")
+        one.quoteFold = QuoteFold(
+            withoutQuote: quote ? "a" : nil, quotedCount: quote ? 2 : 0,
+            withoutSignature: signature ? "b" : nil, signatureLine: signature ? "Lena Sommer" : nil
+        )
+        return one
+    }
+
+    @Test func aPlainTextMailOffersNothing() {
+        #expect(!ViewOptions(message: nachricht("n1"), stack: Stapel(), images: nil, plain: nil).any)
+        #expect(ViewOptions(message: nachricht("n1"), stack: Stapel(), images: nil, plain: false).any)
+    }
+
+    @Test func whatIsHiddenColoursTheButton() {
+        let mail = folded(signature: true, quote: true)
+        #expect(ViewOptions(message: mail, stack: Stapel(), images: nil, plain: false).shortened)
+        // With the history open the mail is whole; the signature has no row then.
+        let open = ViewOptions(message: mail, stack: Stapel(verlaufOffen: ["n1"]), images: nil, plain: false)
+        #expect(!open.shortened)
+        #expect(open.signatureLine == nil)
+        #expect(open.history)
+        let whole = ViewOptions(message: folded(signature: true, quote: false), stack: Stapel(signaturOffen: ["n1"]), images: nil, plain: false)
+        #expect(!whole.shortened)
+        #expect(whole.signatureLine == "Lena Sommer")
+    }
+
+    @Test func imagesHaveARowUntilTheyAreLoadedByATap() {
+        let mail = nachricht("n1")
+        let blocked = ViewOptions(message: mail, stack: Stapel(), images: RemoteImages("n1", bilder), plain: false)
+        #expect(blocked.imageRow)
+        #expect(blocked.shortened)
+        bilder.erlauben("n1")
+        let loaded = ViewOptions(message: mail, stack: Stapel(), images: RemoteImages("n1", bilder), plain: false)
+        #expect(!loaded.imageRow)
+        #expect(!loaded.shortened)
     }
 }
