@@ -1,6 +1,7 @@
 package de.rustymail.app.einstellungen
 
 import de.rustymail.app.einrichten.Kontoformular
+import de.rustymail.core.AccountArea
 import de.rustymail.core.DraftFile
 import de.rustymail.core.SignatureKind
 
@@ -24,6 +25,8 @@ interface KontoAktionen : SignaturAktionen {
     fun aendern(aenderung: (Kontoformular) -> Kontoformular)
 
     fun beschriftungAendern(text: String)
+
+    fun chooseArea(area: AccountArea)
 
     /** Neue Mails beginnen formatiert oder als reiner Text. */
     fun formatiertWaehlen(formatiert: Boolean)

@@ -1,6 +1,7 @@
 package de.rustymail.app.einrichten
 
 import de.rustymail.app.XmlTexts
+import de.rustymail.core.AccountArea
 import de.rustymail.core.AccountSettings
 import de.rustymail.core.AuthMethod
 import de.rustymail.core.ConnectionSettings
@@ -98,6 +99,7 @@ class KontoformularTest {
                     smtpPort = 3465u,
                 ),
             signature = "Gruss",
+            area = AccountArea.PRIVATE,
         )
 
     @Test

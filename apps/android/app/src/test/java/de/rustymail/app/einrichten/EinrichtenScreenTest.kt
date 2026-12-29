@@ -6,9 +6,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import de.rustymail.core.AccountArea
 import de.rustymail.core.Provider
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -29,6 +32,10 @@ class EinrichtenScreenTest {
     private val aktionen =
         object : EinrichtenAktionen {
             override fun aendern(aenderung: (Kontoformular) -> Kontoformular) = Unit
+
+            override fun chooseArea(area: AccountArea) {
+                zustand = zustand.copy(area = area)
+            }
 
             override fun anlegen() = Unit
 
@@ -56,6 +63,17 @@ class EinrichtenScreenTest {
         compose.onNodeWithText("Mit Microsoft").performClick()
         compose.onNodeWithText("Mit Google").performClick()
         assertEquals(listOf(Provider.MICROSOFT, Provider.GOOGLE), gewaehlt)
+    }
+
+    /** Asked before both ways of setting up, with private chosen. */
+    @Test
+    fun the_area_is_asked_first_and_starts_as_private() {
+        compose.setContent { EinrichtenScreen(zustand, aktionen) }
+        compose.onNodeWithText("Bereich").assertIsDisplayed()
+        compose.onNodeWithText("Privat").assertIsSelected()
+        compose.onNodeWithText("Geschäftlich").performClick().assertIsSelected()
+        compose.onNodeWithText("Privat").assertIsNotSelected()
+        assertEquals(AccountArea.BUSINESS, zustand.area)
     }
 
     @Test

@@ -66,6 +66,9 @@ fun EinrichtenScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            // First, because it applies to both ways below.
+            AreaChoice(zustand.area, aktionen::chooseArea)
+            HorizontalDivider()
             val imBrowser = zustand.imBrowser
             if (imBrowser == null) {
                 AnbieterKnoepfe(gesperrt = zustand.laeuft, gewaehlt = aktionen::mitAnbieter)

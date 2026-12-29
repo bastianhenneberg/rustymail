@@ -73,6 +73,7 @@ import de.rustymail.app.suche.SucheScreen
 import de.rustymail.app.suche.SucheViewModel
 import de.rustymail.app.ui.Hauptknopf
 import de.rustymail.app.ui.LocalMailFont
+import de.rustymail.core.AccountArea
 import de.rustymail.core.AttachmentInfo
 import de.rustymail.core.ComposeKind
 import de.rustymail.core.DraftContent
@@ -168,6 +169,8 @@ private fun Einrichten(
         remember(einrichten, keinBrowser) {
             object : EinrichtenAktionen {
                 override fun aendern(aenderung: (Kontoformular) -> Kontoformular) = einrichten.aendern(aenderung)
+
+                override fun chooseArea(area: AccountArea) = einrichten.chooseArea(area)
 
                 override fun anlegen() = einrichten.anlegen()
 
@@ -665,6 +668,8 @@ private fun Konto(
                 override fun aendern(aenderung: (Kontoformular) -> Kontoformular) = konto.aendern(aenderung)
 
                 override fun beschriftungAendern(text: String) = konto.beschriftungAendern(text)
+
+                override fun chooseArea(area: AccountArea) = konto.chooseArea(area)
 
                 override fun signaturAendern(text: String) = konto.signaturAendern(text)
 
