@@ -25,6 +25,37 @@ struct EinrichtenModellTests {
         #expect(await attrappe.angelegt.first?.address == "anna@example.org")
     }
 
+    /// Private is chosen from the start and what the core stores anyway;
+    /// business goes to the new account.
+    @Test func chosenAreaGoesToTheNewAccount() async {
+        let asIs = ausgefuellt()
+        #expect(asIs.area == .private)
+        await asIs.anlegen()
+        #expect(asIs.fertig)
+        #expect(await attrappe.areas.isEmpty)
+
+        let business = ausgefuellt()
+        business.area = .business
+        await business.anlegen()
+        #expect(business.fertig)
+        let areas = await attrappe.areas
+        #expect(areas.map(\.accountId) == ["neu"])
+        #expect(areas.map(\.area) == [.business])
+    }
+
+    /// Logging in again to an account that is there must not move it to another area.
+    @Test func browserLoginSetsTheAreaOfANewAccountOnly() async {
+        for new in [false, true] {
+            await attrappe.aendern { $0.newAccount = new }
+            let listener = LauscherAttrappe()
+            let setup = EinrichtenModell(quelle: FesteQuelle(attrappe: attrappe), lauscher: { listener })
+            setup.area = .business
+            await setup.mitAnbieter(.google) { _ in listener.zurueckkommen("http://127.0.0.1:4711/?code=c&state=z") }
+            #expect(setup.fertig)
+            #expect(await attrappe.areas.map(\.area) == (new ? [.business] : []))
+        }
+    }
+
     @Test func eingabefehlerFragtDenKernNicht() async {
         let modell = EinrichtenModell(quelle: FesteQuelle(attrappe: attrappe))
         await modell.anlegen()

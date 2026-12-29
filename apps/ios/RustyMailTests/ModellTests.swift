@@ -397,7 +397,8 @@ struct KontoUndAppTests {
         var formular = Kontoformular(adresse: "anna@example.org", passwort: "x", imapHost: "imap.example.org", smtpHost: "smtp.example.org")
         formular.imapPort = "993"
         return AccountSettings(id: "k", label: "Arbeit", address: "anna@example.org", senderName: nil,
-                                  protocol: .imap, connection: try entwurf(aus: formular).connection, signature: "-- \nAnna")
+                                  protocol: .imap, connection: try entwurf(aus: formular).connection, signature: "-- \nAnna",
+                                  area: .business)
     }
 
     /// Formatiert steht die Signatur im Editor (#11456) und geht als Dokument
@@ -438,6 +439,27 @@ struct KontoUndAppTests {
         #expect(await attrappe.signaturen == ["Anna Muster"])
         #expect(await attrappe.aufrufe.contains("signaturArtSetzen:text"))
         #expect(await attrappe.signaturDokumente.isEmpty)
+    }
+
+    /// The stored area is shown, and only another choice is written.
+    @Test func areaIsWrittenOnlyWhenChanged() async throws {
+        let settings = try einstellungen()
+        await attrappe.aendern { $0.einstellungen = settings }
+        let untouched = KontoModell(quelle: FesteQuelle(attrappe: attrappe), kontoId: "k")
+        await untouched.laden()
+        #expect(untouched.area == .business)
+        await untouched.speichern()
+        #expect(untouched.fertig == .gespeichert)
+        #expect(await attrappe.areas.isEmpty)
+
+        let changed = KontoModell(quelle: FesteQuelle(attrappe: attrappe), kontoId: "k")
+        await changed.laden()
+        changed.area = .private
+        #expect(await attrappe.areas.isEmpty, "applies with Speichern")
+        await changed.speichern()
+        let areas = await attrappe.areas
+        #expect(areas.map(\.accountId) == ["k"])
+        #expect(areas.map(\.area) == [.private])
     }
 
     @Test func entfernen() async {

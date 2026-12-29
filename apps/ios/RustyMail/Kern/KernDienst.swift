@@ -21,6 +21,7 @@ protocol KernDienst: Sendable {
     func signaturArtSetzen(kontoId: String, art: SignatureKind) async throws -> Signature
     func schreibweise(kontoId: String) async throws -> Bool
     func schreibweiseSetzen(kontoId: String, formatiert: Bool) async throws
+    func setAccountArea(accountId: String, area: AccountArea) async throws
     func anmeldungBeginnen(anbieter: Provider, umleitung: String, kontoId: String?) async throws -> BrowserLogin
     func anmeldungAbschliessen(rueckkehr: String) async throws -> LoginResult
 

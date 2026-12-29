@@ -12,6 +12,8 @@ final class KontoModell {
     /// `nil`, solange die Einstellungen kommen.
     private(set) var formular: Kontoformular?
     var beschriftung = ""
+    /// What the account is for (#12062). Applies with "Speichern".
+    var area: AccountArea = .private
     /// Die Signatur im selben Editor wie die Mail (#11456): fett, Links,
     /// Bilder, bewahrte Tabellen. Gespeichert wird sie als HTML-Signatur.
     let signaturEditor = EditorSteuerung()
@@ -41,6 +43,7 @@ final class KontoModell {
     private let quelle: any KernQuelle
     private var anmeldeart: AuthMethod = .password
     private var formatiertGeladen = true
+    private var loadedArea: AccountArea = .private
 
     init(quelle: any KernQuelle, kontoId: String) {
         self.quelle = quelle
@@ -55,6 +58,8 @@ final class KontoModell {
             anmeldeart = einstellungen.connection.authMethod
             formular = RustyMail.formular(aus: einstellungen)
             beschriftung = einstellungen.label
+            area = einstellungen.area
+            loadedArea = area
             browseranmeldung = einstellungen.connection.provider != nil
             let kern = try await quelle.kern()
             signaturZeigen(try await kern.signatur(kontoId: kontoId), klartext: einstellungen.signature)
@@ -86,6 +91,11 @@ final class KontoModell {
         do {
             let kern = try await quelle.kern()
             try await kern.kontoBearbeiten(kontoId: kontoId, aenderung: aenderung)
+            // Only a choice somebody made: the core may hold an area this version does not know.
+            if area != loadedArea {
+                try await kern.setAccountArea(accountId: kontoId, area: area)
+                loadedArea = area
+            }
             if signatureKind == .text {
                 if plainSignature != loadedPlain {
                     let text = plainSignature.trimmingCharacters(in: .whitespacesAndNewlines)

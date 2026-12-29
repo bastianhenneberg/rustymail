@@ -9,6 +9,8 @@ import Observation
 @Observable
 final class EinrichtenModell {
     private(set) var formular = Kontoformular()
+    /// What the new account is for (#12062). For both ways, password and browser.
+    var area: AccountArea = .private
     private(set) var laeuft = false
     var meldung: String?
     /// Angelegt: Die Oberfläche geht zum Postfach.
@@ -65,12 +67,17 @@ final class EinrichtenModell {
             case let .broken(grund), let .loginRequired(grund):
                 meldung = grund
             case .good, .degraded, .unknown:
-                _ = try await kern.kontoAnlegen(entwurf: entwurf)
+                try await keepArea(of: kern.kontoAnlegen(entwurf: entwurf), in: kern)
                 fertig = true
             }
         } catch {
             meldung = errorText(error)
         }
+    }
+
+    /// The core creates every account as private; only another choice is written.
+    private func keepArea(of accountId: String, in core: any KernDienst) async throws {
+        if area != .private { try await core.setAccountArea(accountId: accountId, area: area) }
     }
 
     /// „Mit Google“ / „Mit Microsoft“: Lauscher aufstellen, die Anmeldeseite
@@ -113,7 +120,9 @@ final class EinrichtenModell {
                 lauscher.schliessen()
             }
             defer { frist.cancel() }
-            _ = try await kern.anmeldungAbschliessen(rueckkehr: rueckkehr.value)
+            let result = try await kern.anmeldungAbschliessen(rueckkehr: rueckkehr.value)
+            // An account that was there already keeps its area: this was only a new login.
+            if result.new { try await keepArea(of: result.accountId, in: kern) }
             fertig = true
         } catch {
             anbieterMeldung = errorText(error)

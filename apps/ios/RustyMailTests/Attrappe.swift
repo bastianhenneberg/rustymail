@@ -62,6 +62,9 @@ actor Attrappe: KernDienst {
     var formatiertSchreiben = true
     private(set) var signaturDokumente: [(dokument: ComposeDocument, bilder: [ComposeImage])] = []
     private(set) var schreibweisen: [Bool] = []
+    private(set) var areas: [(accountId: String, area: AccountArea)] = []
+    /// Whether `anmeldungAbschliessen` created the account.
+    var newAccount = true
     private(set) var abgelegteBilder: [[ComposeImage]] = []
     private(set) var begonnen: [(anbieter: Provider, umleitung: String)] = []
     private(set) var abgeschlossen: [String] = []
@@ -146,6 +149,11 @@ actor Attrappe: KernDienst {
         schreibweisen.append(formatiert)
     }
 
+    func setAccountArea(accountId: String, area: AccountArea) async throws {
+        try ruf("setAccountArea")
+        areas.append((accountId, area))
+    }
+
     func anmeldungBeginnen(anbieter: Provider, umleitung: String, kontoId: String?) async throws -> BrowserLogin {
         try ruf("anmeldungBeginnen")
         begonnen.append((anbieter, umleitung))
@@ -155,7 +163,7 @@ actor Attrappe: KernDienst {
     func anmeldungAbschliessen(rueckkehr: String) async throws -> LoginResult {
         try ruf("anmeldungAbschliessen")
         abgeschlossen.append(rueckkehr)
-        return LoginResult(accountId: "neu", new: true, health: .good)
+        return LoginResult(accountId: "neu", new: newAccount, health: .good)
     }
 
     func ordner(kontoId: String) async throws -> [FolderInfo] {
@@ -671,7 +679,7 @@ func ordner(_ id: String, _ rolle: FolderRole, _ name: String) -> FolderInfo {
 }
 
 func konto(_ id: String, gesundheit: Health = .good) -> AccountInfo {
-    AccountInfo(id: id, label: "\(id)@example.org", address: "\(id)@example.org", senderName: nil, health: gesundheit, unread: 0)
+    AccountInfo(id: id, label: "\(id)@example.org", address: "\(id)@example.org", senderName: nil, health: gesundheit, unread: 0, area: .private)
 }
 
 func nachricht(_ id: String, ungelesen: Bool = false, koerper: Body = .text(content: "Hallo")) -> MessageInfo {
