@@ -36,6 +36,7 @@ internal fun ListRow(
     // With buttons showing, a tap puts them away and does nothing else.
     val unlessOpen = { act: () -> Unit -> if (open.threadId != null) open.threadId = null else act() }
     var menu by remember(row.threadId) { mutableStateOf(RowMenuStep.CLOSED) }
+    var discarding by remember(row.threadId) { mutableStateOf(false) }
     val holdRow = {
         open.threadId = null
         menu = RowMenuStep.MENU
@@ -59,11 +60,16 @@ internal fun ListRow(
             RowMenu(row, state, actions, menu) { menu = it }
         }
     }
-    // Swiping only outside a selection and not for drafts:
-    // A draft has no archive, and discarding asks first.
-    if (choosing || state.istEntwuerfe) {
+    // Swiping only outside a selection.
+    if (choosing) {
         draw()
     } else {
-        SwipeRow(row, open, actions) { draw() }
+        val sides = if (state.istEntwuerfe) draftSides { discarding = true } else conversationSides(row, actions)
+        SwipeRow(row.threadId, open, sides) { draw() }
+    }
+    if (discarding) {
+        DiscardDraftsDialog(count = 1, close = { discarding = false }) {
+            actions.entwuerfeVerwerfen(listOf(row.threadId))
+        }
     }
 }

@@ -349,6 +349,7 @@ private fun Gespraech(
                 graph.ereignisse.alle,
                 graph.quittungen::melden,
                 texts = graph.texts,
+                folderForRole = ::folderForRole,
             )
         }
     val summary =

@@ -56,6 +56,7 @@ import de.rustymail.app.ui.Symbole
 import de.rustymail.app.ui.melden
 import de.rustymail.app.ui.zusatzfarben
 import de.rustymail.core.ComposeKind
+import de.rustymail.core.FolderInfo
 import de.rustymail.core.MessageInfo
 
 @Composable
@@ -226,11 +227,7 @@ private fun Kopfleiste(
                     AssistantItems(zustand.nachrichten.isNotEmpty(), aktionen) { menue = false }
                     HorizontalDivider()
                 }
-                DropdownMenuItem(text = { Text(stringResource(R.string.move_ellipsis)) }, onClick = {
-                    menue = false
-                    aktionen.ordnerHolen()
-                    ordnerWahl = true
-                })
+                MoveItems(zustand.spamFolder, aktionen, { menue = false }) { ordnerWahl = true }
                 DropdownMenuItem(text = { Text(stringResource(R.string.mark_unread)) }, onClick = {
                     menue = false
                     aktionen.ungelesen()
@@ -242,6 +239,27 @@ private fun Kopfleiste(
         Ordnerwahl(zustand.filingPlaces, { ordnerWahl = false }) {
             aktionen.verschieben(it)
         }
+    }
+}
+
+/** Out of this folder: to one the person picks, or to [spam] if there is one to go to. */
+@Composable
+private fun MoveItems(
+    spam: FolderInfo?,
+    actions: GespraechAktionen,
+    chosen: () -> Unit,
+    pick: () -> Unit,
+) {
+    DropdownMenuItem(text = { Text(stringResource(R.string.move_ellipsis)) }, onClick = {
+        chosen()
+        actions.ordnerHolen()
+        pick()
+    })
+    if (spam != null) {
+        DropdownMenuItem(text = { Text(stringResource(R.string.mark_spam)) }, onClick = {
+            chosen()
+            actions.verschieben(spam.id)
+        })
     }
 }
 

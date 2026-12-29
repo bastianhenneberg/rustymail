@@ -1,6 +1,7 @@
 package de.rustymail.app.postfach
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.MailOutline
@@ -55,6 +56,10 @@ internal fun RowMenu(
                 close()
                 actions.verschieben(ids, spam.id)
             }
+        }
+        Entry(R.string.delete, Icons.Filled.Delete) {
+            close()
+            actions.wegraeumen(ids, Ziel.PAPIERKORB)
         }
     }
     SchlummerMenue(step == RowMenuStep.SNOOZE, close) { until -> actions.schlummern(ids, until) }

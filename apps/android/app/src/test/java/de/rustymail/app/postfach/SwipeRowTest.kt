@@ -177,14 +177,49 @@ class SwipeRowTest {
         nothingDone()
     }
 
-    /** Discarding a draft cannot be undone and asks first; no swipe does it. */
-    @Test
-    fun drafts_do_not_swipe() {
+    private fun showDrafts() {
         val drafts = ordner("Drafts", FolderRole.DRAFTS)
         compose.setContent { PostfachScreen(state.copy(ordner = listOf(drafts), ordnerId = drafts.id), actions) }
-        swipeRow("Alt", -235f, millis = 300)
-        // What is left is a tap on the row.
-        assertEquals(emptyList<String>(), done.filterNot { it.startsWith("oeffnen") })
+    }
+
+    /** A draft has no archive and no flags (#12070). */
+    @Test
+    fun a_draft_offers_only_discard_and_only_to_the_left() {
+        showDrafts()
+        compose.onNodeWithText("Alt").performTouchInput { swipe(centerLeft, centerLeft + Offset(235f, 0f), 1_000) }
+        compose.waitForIdle()
+        nothingDone()
+        compose.onNodeWithText("Archivieren").assertDoesNotExist()
+        compose.onNodeWithText("Entwurf verwerfen?").assertDoesNotExist()
+
+        swipeRow("Alt", -60f)
         compose.onNodeWithText("Löschen").assertDoesNotExist()
+        compose.onNodeWithText("Markieren").assertDoesNotExist()
+        compose.onNodeWithText("Verwerfen").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        nothingDone()
+        compose.onNodeWithText("Entwurf verwerfen?").assertIsDisplayed()
+    }
+
+    /** Discarding a draft cannot be undone: even the long swipe asks first, as on iOS (#12070). */
+    @Test
+    fun a_long_swipe_discards_a_draft_only_after_the_question() {
+        showDrafts()
+        swipeRow("Alt", -235f)
+        nothingDone()
+        compose.onNodeWithText("Entwurf verwerfen?").assertIsDisplayed()
+        compose.onNodeWithText("Verworfene Entwürfe sind weg, auch beim Server.").assertIsDisplayed()
+        compose.onNodeWithText("Abbrechen").performClick()
+        compose.waitForIdle()
+        nothingDone()
+        compose.onNodeWithText("Entwurf verwerfen?").assertDoesNotExist()
+        // The row is back in its place, its button gone.
+        compose.onNodeWithText("Alt").assertIsDisplayed()
+        compose.onNodeWithText("Verwerfen").assertDoesNotExist()
+
+        swipeRow("Alt", -235f)
+        compose.onNodeWithText("Verwerfen").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("entwuerfeVerwerfen [b]"), done)
     }
 }

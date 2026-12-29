@@ -78,6 +78,7 @@ class RowMenuTest {
                 "Verschieben nach",
                 "Archivieren",
                 "Als Spam",
+                "Löschen",
             )
         val tops = entries.map { compose.onNodeWithText(it).getUnclippedBoundsInRoot().top }
         assertEquals(tops.sorted(), tops)
@@ -96,6 +97,7 @@ class RowMenuTest {
                 "Markieren" to "setFlagged [b] true",
                 "Archivieren" to "wegraeumen [b] ARCHIV",
                 "Als Spam" to "verschieben [b] k1/Junk",
+                "Löschen" to "wegraeumen [b] PAPIERKORB",
             )
         expected.keys.forEach { entry ->
             hold("Alt")

@@ -150,15 +150,22 @@ Markieren. Material 3 hat dafür nichts Fertiges, `SwipeToDismissBox` kennt nur
 
 - Nur der Weg führt aus, nie die Geschwindigkeit: Ein schneller Wisch öffnet.
 - Eine Zeile zur Zeit ist offen; Tippen oder Rollen schließt sie.
-- Entwürfe lassen sich nicht wischen (anders als auf iOS): Verwerfen ist
-  endgültig und fragt hier vorher.
+- Entwürfe haben nur „Verwerfen“, nach links. Verwerfen ist endgültig, deshalb
+  fragen beide Apps vorher, auch beim weiten Wischen (#12070). Auf iOS ist der
+  Knopf nicht `.destructive`: Sonst nimmt die Liste die Zeile schon vor der
+  Antwort weg.
 
 Lange drücken öffnet das Menü der Zeile (#12058, `postfach/RowMenu.kt`), mit
 den Einträgen und der Reihenfolge des `contextMenu` auf iOS: Antworten, Allen
 antworten, Weiterleiten; gelesen/ungelesen, Markieren; Schlummern, Verschieben
-nach, Archivieren, Als Spam. Ein Tipp auf den Absenderkreis beginnt die
-Auswahl; darin wählen Kreis und Zeile. Entwürfe haben kein Menü, nur die
-Auswahl. Wer einen Eintrag ändert, ändert ihn auf beiden Seiten.
+nach, Archivieren, Als Spam (nicht im Spam-Ordner selbst), Löschen. Löschen
+geht wie beim Wischen in den Papierkorb, mit Rückgängig. Ein Tipp auf den
+Absenderkreis beginnt die Auswahl; darin wählen Kreis und Zeile. Entwürfe haben
+kein Menü, nur die Auswahl. Wer einen Eintrag ändert, ändert ihn auf beiden
+Seiten.
+
+„Als Spam“ steht auf beiden auch im Menü „Mehr“ des geöffneten Gesprächs, ebenso
+nicht im Spam-Ordner (#12070).
 
 ### Lesen: HTML sofort im Original
 
@@ -216,6 +223,8 @@ apps/ios/build.sh --testserver parity     # Zeitleiste, Zahl, Reihenfolge, Bilde
                                         # vorher docs/parity_testpost.py
 apps/ios/build.sh --testserver selection  # Tipp auf den Kreis, langes Drücken; vorher
                                         # docs/empty_trash_testpost.py laufen lassen
+apps/ios/build.sh --testserver rowactions  # Entwurf wischen, Löschen im Menü, Spam-Ordner; vorher
+                                        # docs/row_actions_testpost.py laufen lassen
 apps/ios/build.sh --testserver attachmentplace  # Anhänge über oder unter der Mail; vorher
                                         # docs/attachment_place_testpost.py laufen lassen
 apps/ios/build.sh --testserver reopen     # Mails mit freigegebenen Bildern mehrmals öffnen; vorher

@@ -101,6 +101,8 @@ struct SelectionTests {
         let modell = PostfachModell(quelle: FesteQuelle(attrappe: attrappe), anzeigename: { $0.label })
         await modell.laden()
         #expect(modell.spamFolder?.id == "k/INBOX/Junk")
+        await modell.ordnerWaehlen("k/INBOX/Junk")
+        #expect(modell.spamFolder == nil)
         await attrappe.aendern { $0.ordnerJeKonto["k"] = [ordner("k/INBOX", .inbox, "INBOX")] }
         let ohne = PostfachModell(quelle: FesteQuelle(attrappe: attrappe), anzeigename: { $0.label })
         await ohne.laden()

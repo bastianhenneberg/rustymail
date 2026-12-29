@@ -83,6 +83,7 @@ class Umzuege(
     /** Entwürfe aus der Liste verwerfen. Der Schlüssel der Zeile öffnet erst den Entwurf. */
     fun entwuerfeVerwerfen(schluessel: List<String>) {
         val ordnerId = zustandFluss.value.ordnerId ?: return
+        val accountId = zustandFluss.value.kontoId
         zustandFluss.takeOut(ordnerId, schluessel)
         bereich.launch {
             versuchen {
@@ -98,6 +99,16 @@ class Umzuege(
             }
             zustandFluss.left(ordnerId, schluessel)
             versuchen { neuLesen() }
+            if (accountId != null) draftsToServer(accountId)
+        }
+    }
+
+    /** The question says "gone, on the server too": not only with the next sync (#12070). */
+    private suspend fun draftsToServer(accountId: String) {
+        try {
+            quelle.kern().syncDrafts(accountId)
+        } catch (_: CoreException) {
+            // Offline: The next sync takes it along.
         }
     }
 
