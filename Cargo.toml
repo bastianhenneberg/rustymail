@@ -86,7 +86,9 @@ futures = "0.3"
 
 # Speicher. `bundled` uebersetzt SQLite mit — sonst haengt der Build an der
 # Fassung, die das jeweilige Betriebssystem gerade mitbringt.
-rusqlite = { version = "0.42.0", features = ["bundled"] }
+# Same version as in the Wabe: libsqlite3-sys declares `links = "sqlite3"`, and
+# cargo allows only one of it per program. Raise both projects together.
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 
 # Krypto. sequoia mit RustCrypto-Rueckseite, NICHT nettle: sonst schleppt
 # jeder Mobile-Build GMP/Nettle als C-Abhaengigkeit mit.
