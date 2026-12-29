@@ -5,6 +5,8 @@
 //! platform's vault. An SQLite file in the user's directory is readable by every
 //! other program of the same user; a mailbox password has no business in it.
 
+use std::collections::HashMap;
+
 use rusqlite::{OptionalExtension, params};
 
 use crate::{Result, Store};
@@ -90,6 +92,37 @@ impl Store {
             ],
         )?;
         Ok(())
+    }
+
+    /// The key of the area each account belongs to (`019_account_area.sql`),
+    /// by account id.
+    ///
+    /// Not part of [`AccountRow`]: `write_account` replaces the whole row, and
+    /// whoever edits an account would have to know its area to keep it.
+    pub fn account_areas(&self) -> Result<HashMap<String, String>> {
+        Ok(self
+            .connection()
+            .prepare("SELECT id, area FROM accounts")?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// `None` if the account does not exist.
+    pub fn account_area(&self, id: &str) -> Result<Option<String>> {
+        Ok(self
+            .connection()
+            .query_row("SELECT area FROM accounts WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .optional()?)
+    }
+
+    /// `false` if the account does not exist.
+    pub fn write_account_area(&self, id: &str, area: &str) -> Result<bool> {
+        Ok(self.connection().execute(
+            "UPDATE accounts SET area = ?2 WHERE id = ?1",
+            params![id, area],
+        )? > 0)
     }
 
     /// Remembers the result of a connection check.
@@ -196,6 +229,37 @@ mod tests {
         let accounts = store.accounts().expect("read");
         assert_eq!(accounts.len(), 1, "no second entry");
         assert_eq!(accounts[0].label, "Umbenannt");
+    }
+
+    #[test]
+    fn a_new_account_is_private_until_its_area_is_set() {
+        let store = Store::in_memory().expect("database");
+        store.write_account(&row("a")).expect("write");
+        store.write_account(&row("b")).expect("write");
+        let area = |id: &str| store.account_area(id).expect("read");
+        assert_eq!(area("a").as_deref(), Some("private"));
+
+        assert!(store.write_account_area("a", "business").expect("write"));
+        assert_eq!(area("a").as_deref(), Some("business"));
+        assert_eq!(area("b").as_deref(), Some("private"), "only this account");
+
+        assert!(!store.write_account_area("x", "business").expect("write"));
+        assert_eq!(area("x"), None);
+    }
+
+    #[test]
+    fn writing_the_account_again_keeps_its_area() {
+        let store = Store::in_memory().expect("database");
+        store.write_account(&row("a")).expect("write");
+        store.write_account_area("a", "business").expect("area");
+
+        let mut changed = row("a");
+        changed.label = "Umbenannt".to_owned();
+        store.write_account(&changed).expect("second write");
+        assert_eq!(
+            store.account_area("a").expect("read").as_deref(),
+            Some("business")
+        );
     }
 
     #[test]

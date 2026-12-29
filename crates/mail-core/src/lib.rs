@@ -57,8 +57,8 @@ mod watcher;
 mod year_folder;
 
 pub use account::{
-    AccountChange, AccountSettings, AuthMethod, ConnectionSettings, MailProtocol, NewAccount,
-    TlsMode,
+    AccountArea, AccountChange, AccountSettings, AuthMethod, ConnectionSettings, MailProtocol,
+    NewAccount, TlsMode,
 };
 pub use assistant::{
     AssistantAction, AssistantError, AssistantResult, AssistantSource, AssistantState,

@@ -97,7 +97,7 @@ impl Mailbox {
                     },
                     move |this, result, window, cx| match result {
                         None => {}
-                        Some(Ok(done)) => this.browser_logged_in(index, done, window, cx),
+                        Some(Ok(done)) => this.keep_chosen_area(index, done, window, cx),
                         Some(Err(reason)) => {
                             this.browser_failed(index, reason);
                             window.activate_window();
@@ -124,6 +124,40 @@ impl Mailbox {
             settings.browser = None;
             settings.browser_hint = Some(reason);
         }
+    }
+
+    /// The area was chosen in the form before the account existed. An account
+    /// that was there already keeps its own: this was only a new login.
+    fn keep_chosen_area(
+        &mut self,
+        index: u64,
+        done: LoginResult,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let meant = self.browser_run(index).is_some();
+        let area = self
+            .settings
+            .as_ref()
+            .filter(|_| meant && done.new)
+            .and_then(Settings::changed_area);
+        let (Some(area), Some(core)) = (area, self.core.clone()) else {
+            return self.browser_logged_in(index, done, window, cx);
+        };
+        self.in_core(
+            window,
+            cx,
+            async move {
+                let saved = core.set_account_area(done.account_id.clone(), area).await;
+                (done, saved)
+            },
+            move |this, (done, saved), window, cx| {
+                this.browser_logged_in(index, done, window, cx);
+                if let (Err(error), Some(settings)) = (saved, this.settings.as_mut()) {
+                    settings.hint = Some(error.to_string());
+                }
+            },
+        );
     }
 
     fn browser_logged_in(

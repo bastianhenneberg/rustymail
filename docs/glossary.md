@@ -540,6 +540,7 @@ German.
 | `KontoAnsicht` | `AccountInfo` | `…Info`, see below |
 | `Kontoeinstellungen` | `AccountSettings` |  |
 | `Kontoentwurf` | `NewAccount` | what the app passes to create an account |
+| Bereich (eines Kontos: privat, geschäftlich) | `AccountArea` (Private / Business), `area` | #12062, stored as `private` / `business`. Not `space`: that is the Wabe's word for where records lie, and an area is mapped to one later. |
 | `Lauf` | `Run` |  |
 | `Listenfilter` | `ListFilter` |  |
 | `Nachgeholt` | `BackfillResult` |  |

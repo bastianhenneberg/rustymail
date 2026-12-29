@@ -254,6 +254,60 @@ pub fn archive_in(language: Language) -> &'static str {
     }
 }
 
+/// Bereich
+///
+/// What an account is for: private or business. A label in front of the choice.
+pub fn area() -> &'static str {
+    area_in(crate::language())
+}
+
+/// [`area`] in a given language.
+pub fn area_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Bereich",
+        Language::English => "Area",
+    }
+}
+
+/// Geschäftlich
+pub fn area_business() -> &'static str {
+    area_business_in(crate::language())
+}
+
+/// [`area_business`] in a given language.
+pub fn area_business_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Geschäftlich",
+        Language::English => "Business",
+    }
+}
+
+/// Wofür du dieses Konto benutzt. An den Mails ändert das nichts.
+pub fn area_explained() -> &'static str {
+    area_explained_in(crate::language())
+}
+
+/// [`area_explained`] in a given language.
+pub fn area_explained_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Wofür du dieses Konto benutzt. An den Mails ändert das nichts.",
+        Language::English => "What you use this account for. It changes nothing about the mails.",
+    }
+}
+
+/// Privat
+pub fn area_private() -> &'static str {
+    area_private_in(crate::language())
+}
+
+/// [`area_private`] in a given language.
+pub fn area_private_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Privat",
+        Language::English => "Private",
+    }
+}
+
 /// Assistent
 pub fn assistant() -> &'static str {
     assistant_in(crate::language())

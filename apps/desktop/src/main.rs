@@ -112,10 +112,10 @@ use gpui_kit::*;
 use color_scheme::ColorScheme;
 use mail_core::document::{Block, MailDocument, TextSection};
 use mail_core::{
-    AccountChange, AccountInfo, AccountSettings, Address, AttachmentInfo, AuthMethod, ComposeKind,
-    ComposeTemplate, ConnectionSettings, Core, CoreConfig, DraftContent, DraftFile, Event,
-    EventListener, FolderInfo, FolderRole, Health, Keyring, MailProtocol, MessageInfo, NewAccount,
-    Provider, SearchHit, SearchResult, TextPiece, ThreadSummary, TlsMode,
+    AccountArea, AccountChange, AccountInfo, AccountSettings, Address, AttachmentInfo, AuthMethod,
+    ComposeKind, ComposeTemplate, ConnectionSettings, Core, CoreConfig, DraftContent, DraftFile,
+    Event, EventListener, FolderInfo, FolderRole, Health, Keyring, MailProtocol, MessageInfo,
+    NewAccount, Provider, SearchHit, SearchResult, TextPiece, ThreadSummary, TlsMode,
 };
 
 const SERVICE: &str = "rustymail";
@@ -867,6 +867,10 @@ struct Settings {
     /// Set for an account that logs in in the browser. The form then does
     /// not show server and password.
     provider: Option<Provider>,
+    /// The area chosen in the form, and the one the core has. A new account
+    /// starts as private there.
+    area: AccountArea,
+    saved_area: AccountArea,
     browser: Option<browser_login::BrowserRun>,
     browser_hint: Option<String>,
     /// Currently loading the saved values — then the form is not yet the
@@ -891,6 +895,8 @@ impl Settings {
             tls_mode: TlsMode::Tls,
             auth_method: AuthMethod::Password,
             provider: None,
+            area: AccountArea::default(),
+            saved_area: AccountArea::default(),
             browser: None,
             browser_hint: None,
             running: false,
@@ -900,6 +906,12 @@ impl Settings {
             hint: None,
             section: settings::Section::Account,
         }
+    }
+
+    /// The chosen area if the core has another one: only a choice somebody
+    /// made is written.
+    fn changed_area(&self) -> Option<AccountArea> {
+        (self.area != self.saved_area).then_some(self.area)
     }
 }
 
@@ -3723,6 +3735,8 @@ impl Mailbox {
                         settings.tls_mode = account.connection.tls_mode;
                         settings.auth_method = account.connection.auth_method;
                         settings.provider = account.connection.provider;
+                        settings.area = account.area;
+                        settings.saved_area = account.area;
                         this.fields.fill(&account, window, cx);
                     }
                     Err(reason) => settings.hint = Some(reason),
@@ -3855,9 +3869,11 @@ impl Mailbox {
             cx.notify();
             return;
         }
+        let mut new_area = None;
         if let Some(settings) = self.settings.as_mut() {
             settings.running = true;
             settings.hint = None;
+            new_area = settings.changed_area();
         }
         cx.notify();
         let signature = self.fields.signature.read(cx).value().to_string();
@@ -3886,6 +3902,11 @@ impl Mailbox {
                     }
                 }
                 .map_err(|error| error.to_string())?;
+                if let Some(area) = new_area {
+                    core.set_account_area(id.clone(), area)
+                        .await
+                        .map_err(|error| error.to_string())?;
+                }
                 core.set_signature(id.clone(), Some(signature))
                     .await
                     .map_err(|error| error.to_string())?;
@@ -3913,13 +3934,14 @@ impl Mailbox {
                     .map_err(|error| error.to_string())?;
                 Ok::<_, String>((id, health))
             },
-            |this, result, window, cx| {
+            move |this, result, window, cx| {
                 let Some(settings) = this.settings.as_mut() else {
                     return;
                 };
                 settings.running = false;
                 match result {
                     Ok((id, health)) => {
+                        settings.saved_area = new_area.unwrap_or(settings.saved_area);
                         settings.check = Some(health);
                         let was_new = settings.account_id.is_none();
                         settings.account_id = Some(id.clone());
@@ -7452,6 +7474,24 @@ mod tests {
             smtp_port: "465".into(),
             jmap_session: String::new(),
         }
+    }
+
+    /// A new account is private in the core already, and an account whose
+    /// area nobody touched keeps what is stored.
+    #[test]
+    fn only_a_changed_area_is_written() {
+        let mut new = Settings::new(None);
+        assert_eq!(new.area, AccountArea::Private);
+        assert_eq!(new.changed_area(), None);
+        new.area = AccountArea::Business;
+        assert_eq!(new.changed_area(), Some(AccountArea::Business));
+
+        let mut existing = Settings::new(Some("a".into()));
+        existing.area = AccountArea::Business;
+        existing.saved_area = AccountArea::Business;
+        assert_eq!(existing.changed_area(), None);
+        existing.area = AccountArea::Private;
+        assert_eq!(existing.changed_area(), Some(AccountArea::Private));
     }
 
     #[test]

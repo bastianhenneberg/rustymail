@@ -21,8 +21,8 @@ use mail_store::{AccountRow, Store};
 use mail_sync::threading;
 
 use crate::account::{
-    AccountChange, AccountSettings, ConnectionSettings, MailProtocol, NewAccount, keyring_id,
-    name_or_none,
+    AccountArea, AccountChange, AccountSettings, ConnectionSettings, MailProtocol, NewAccount,
+    keyring_id, name_or_none,
 };
 use crate::attachment::{self, AttachmentContent};
 use crate::attachment_check;
@@ -132,11 +132,18 @@ impl Core {
     }
 
     pub async fn accounts(&self) -> Result<Vec<AccountInfo>> {
-        let rows = self.store()?.accounts().map_err(|error| CoreError::Store {
-            reason: error.to_string(),
-        })?;
+        let store = self.store()?;
+        let rows = store.accounts().map_err(store_error)?;
+        let areas = store.account_areas().map_err(store_error)?;
+        drop(store);
 
-        Ok(rows.into_iter().map(as_info).collect())
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let area = areas.get(&row.id).map_or("", String::as_str);
+                as_info(row, AccountArea::from_text(area))
+            })
+            .collect())
     }
 
     /// Creates an account and returns its id.
@@ -199,6 +206,8 @@ impl Core {
     pub async fn account_settings(&self, account_id: String) -> Result<AccountSettings> {
         let row = self.account_row(&account_id)?;
         let connection = read_connection_settings(&row)?;
+        let store = self.store()?;
+        let area = store.account_area(&account_id).map_err(store_error)?;
         Ok(AccountSettings {
             id: row.id,
             label: row.label,
@@ -206,8 +215,28 @@ impl Core {
             sender_name: row.sender_name,
             protocol: MailProtocol::from_text(&row.protocol),
             connection,
-            signature: self.store()?.signature(&account_id).map_err(store_error)?,
+            signature: store.signature(&account_id).map_err(store_error)?,
+            area: AccountArea::from_text(area.as_deref().unwrap_or_default()),
         })
+    }
+
+    /// Which area the account belongs to. Nothing else changes: not the
+    /// connection, not the mails. A new account is private, whether it was
+    /// created with a password or in the browser.
+    ///
+    /// Not part of `AccountChange`: that one is about the server access and
+    /// makes the account count as unchecked.
+    pub async fn set_account_area(&self, account_id: String, area: AccountArea) -> Result<()> {
+        let present = self
+            .store()?
+            .write_account_area(&account_id, area.as_text())
+            .map_err(store_error)?;
+        if !present {
+            return Err(CoreError::NotFound {
+                what: mail_texts::what_account(&account_id),
+            });
+        }
+        Ok(())
     }
 
     /// Changes an account.
@@ -2383,7 +2412,7 @@ pub(crate) fn read_connection_settings(row: &AccountRow) -> Result<ConnectionSet
     })
 }
 
-fn as_info(row: AccountRow) -> AccountInfo {
+fn as_info(row: AccountRow, area: AccountArea) -> AccountInfo {
     AccountInfo {
         id: row.id,
         label: row.label,
@@ -2403,6 +2432,7 @@ fn as_info(row: AccountRow) -> AccountInfo {
         },
         // Comes from the sync, task #9864.
         unread: 0,
+        area,
     }
 }
 
@@ -2782,6 +2812,69 @@ mod tests {
         change.protocol = MailProtocol::Jmap;
         core.edit_account(id.clone(), change).await.expect("edit");
         assert_eq!(folder_count(), 0, "IMAP ids are not valid with JMAP");
+    }
+
+    async fn area_of(core: &Core, id: &str) -> (AccountArea, AccountArea) {
+        let settings = core.account_settings(id.to_owned()).await.expect("read");
+        let accounts = core.accounts().await.expect("list");
+        let info = accounts.iter().find(|account| account.id == id);
+        (settings.area, info.expect("account").area)
+    }
+
+    #[tokio::test]
+    async fn the_area_survives_an_edit_and_a_new_server() {
+        use AccountArea::{Business, Private};
+        let (core, _dir) = core(Arc::new(PocketKeyring::default()));
+        let id = core.create_account(draft()).await.expect("create");
+        let other = core.create_account(draft()).await.expect("create");
+        assert_eq!(area_of(&core, &id).await, (Private, Private));
+
+        core.set_account_area(id.clone(), Business)
+            .await
+            .expect("set");
+        assert_eq!(area_of(&core, &id).await, (Business, Business));
+        assert_eq!(area_of(&core, &other).await, (Private, Private));
+
+        let mut change = change_from(core.account_settings(id.clone()).await.expect("read"));
+        change.label = "Büro".into();
+        change.protocol = MailProtocol::Jmap;
+        core.edit_account(id.clone(), change).await.expect("edit");
+        assert_eq!(area_of(&core, &id).await, (Business, Business));
+
+        core.set_account_area(id.clone(), Private)
+            .await
+            .expect("set");
+        assert_eq!(area_of(&core, &id).await, (Private, Private));
+        assert!(matches!(
+            core.set_account_area("nobody".into(), Business).await,
+            Err(CoreError::NotFound { .. })
+        ));
+    }
+
+    /// The database was used by a newer version that knows more areas.
+    #[tokio::test]
+    async fn an_unknown_area_reads_as_private_and_stays_stored() {
+        let (core, _dir) = core(Arc::new(PocketKeyring::default()));
+        let id = core.create_account(draft()).await.expect("create");
+        let stored = || {
+            core.store()
+                .expect("store")
+                .account_area(&id)
+                .expect("read")
+        };
+        core.store()
+            .expect("store")
+            .write_account_area(&id, "club")
+            .expect("write");
+        assert_eq!(
+            area_of(&core, &id).await,
+            (AccountArea::Private, AccountArea::Private)
+        );
+
+        let mut change = change_from(core.account_settings(id.clone()).await.expect("read"));
+        change.label = "Verein".into();
+        core.edit_account(id.clone(), change).await.expect("edit");
+        assert_eq!(stored().as_deref(), Some("club"));
     }
 
     #[tokio::test]

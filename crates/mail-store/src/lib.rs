@@ -88,6 +88,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "018_unread_at_server",
         include_str!("schema/018_unread_at_server.sql"),
     ),
+    (
+        "019_account_area",
+        include_str!("schema/019_account_area.sql"),
+    ),
 ];
 
 /// The migration that renames every table, column, index and trigger. Before
@@ -784,6 +788,41 @@ mod tests {
             .collect::<rusqlite::Result<_>>()
             .expect("rows");
         assert_eq!(old_column, [99, 99]);
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A device at version 18 with accounts: after the update each of them is
+    /// private, and nothing else about them changed.
+    #[test]
+    fn accounts_from_version_18_are_private() {
+        let dir = temp_dir("area");
+        let path = dir.join("postfach.sqlite3");
+        let until_18 = MIGRATIONS
+            .iter()
+            .position(|(name, _)| *name == "018_unread_at_server")
+            .expect("018");
+        let connection = Connection::open(&path).expect("open");
+        let old = Store::set_up(connection, Some(&path), &MIGRATIONS[..=until_18]).expect("018");
+        old.connection()
+            .execute_batch(
+                "INSERT INTO accounts (id, label, address, protocol, health, sender_name, formatted)
+                   VALUES ('a', 'Ich', 'ich@beispiel.example', 'imap', 'gut', 'Lena', 0),
+                          ('b', 'Büro', 'buero@beispiel.example', 'jmap', NULL, NULL, 1);",
+            )
+            .expect("contents");
+        let accounts_before = old.accounts().expect("read");
+        drop(old);
+
+        let store = Store::open(&path).expect("migrate");
+        assert_eq!(
+            store.account_areas().expect("areas"),
+            [("a", "private"), ("b", "private")]
+                .map(|(id, area)| (id.to_owned(), area.to_owned()))
+                .into()
+        );
+        assert_eq!(store.accounts().expect("read"), accounts_before);
+        assert_eq!(store.formatted("a").expect("read"), Some(false));
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
     }

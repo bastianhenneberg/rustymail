@@ -481,13 +481,24 @@ fn every_row_and_every_search_is_as_before() {
                 assert_eq!(row.pop().as_deref(), Some("i0"), "018 starts at 0");
             }
         }
+        if *new_name == "accounts" {
+            // 019 appends one column, 'private' in every row; the rest stays.
+            expected.push("area".to_owned());
+            for row in &mut rows_after {
+                assert_eq!(row.pop().as_deref(), Some("tprivate"), "019: private");
+            }
+        }
         assert_eq!(
             columns_after, expected,
             "columns of {old_name} → {new_name}"
         );
         if *new_name == "migrations" {
-            // 017 and 018 add their own rows; the 16 before stay as they were.
-            for name in ["t017_english_names", "t018_unread_at_server"] {
+            // 017 to 019 add their own rows; the 16 before stay as they were.
+            for name in [
+                "t017_english_names",
+                "t018_unread_at_server",
+                "t019_account_area",
+            ] {
                 let before = rows_after.len();
                 rows_after.retain(|row| row[0] != name);
                 assert_eq!(before - rows_after.len(), 1, "{name} is recorded once");

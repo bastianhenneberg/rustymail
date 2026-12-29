@@ -435,6 +435,7 @@ mod tests {
             sender_name: None,
             health: Health::Good,
             unread: 0,
+            area: Default::default(),
         }
     }
 
