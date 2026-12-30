@@ -5481,6 +5481,24 @@
         }
       }
     },
+    "show_address" : {
+      "comment" : "Read aloud at the sender of an open message: a tap shows the address.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adresse anzeigen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show address"
+          }
+        }
+      }
+    },
     "show_history" : {
       "extractionState" : "manual",
       "localizations" : {
