@@ -8,6 +8,7 @@ import de.rustymail.app.kern.Browserlauf
 import de.rustymail.app.kern.Lauscher
 import de.rustymail.app.quelle
 import de.rustymail.app.unbenutzterKern
+import de.rustymail.core.AccountArea
 import de.rustymail.core.BrowserLogin
 import de.rustymail.core.CoreException
 import de.rustymail.core.CoreInterface
@@ -42,6 +43,8 @@ class BrowseranmeldungTest {
         }
     private val begonnen = mutableListOf<Pair<Provider, String>>()
     private val abgeschlossen = mutableListOf<String>()
+    private var newAccount = true
+    private val areas = mutableListOf<Pair<String, AccountArea>>()
 
     private fun kern(ablehnen: CoreException? = null): CoreInterface =
         object : CoreInterface by unbenutzterKern() {
@@ -57,7 +60,14 @@ class BrowseranmeldungTest {
 
             override suspend fun finishLogin(callback: String): LoginResult {
                 abgeschlossen += callback
-                return LoginResult("k1", true, Health.Good)
+                return LoginResult("k1", newAccount, Health.Good)
+            }
+
+            override suspend fun setAccountArea(
+                accountId: String,
+                area: AccountArea,
+            ) {
+                areas += accountId to area
             }
         }
 
@@ -107,6 +117,22 @@ class BrowseranmeldungTest {
             assertNull(einrichten.zustand.value.imBrowser)
             assertEquals("der Port ist wieder frei", 1, geschlossen)
             assertEquals("wach gehalten, solange der Browser offen war", 1 to 1, wach to freigegeben)
+        }
+
+    /** Logging in again to an account that is there must not move it to another area. */
+    @Test
+    fun the_chosen_area_goes_to_a_new_account_only() =
+        runTest(haupt.dispatcher) {
+            rueckkehr.complete("http://127.0.0.1:4711/?code=c&state=z")
+            for (new in listOf(false, true)) {
+                newAccount = new
+                val setup = einrichten(kern())
+                setup.chooseArea(AccountArea.BUSINESS)
+                setup.mitAnbieter(Provider.GOOGLE)
+                testScheduler.advanceUntilIdle()
+                assertTrue(setup.zustand.value.fertig)
+                assertEquals(if (new) listOf("k1" to AccountArea.BUSINESS) else emptyList(), areas)
+            }
         }
 
     @Test

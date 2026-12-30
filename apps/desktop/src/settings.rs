@@ -18,7 +18,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use mail_core::{AuthMethod, Health, MailProtocol, TlsMode};
+use mail_core::{AccountArea, AuthMethod, Health, MailProtocol, TlsMode};
 
 use crate::{ColorMode, ColorScheme, Form, Mailbox, Settings, Symbol, mail_font, quiet};
 
@@ -452,7 +452,27 @@ impl Mailbox {
             |this, tls_mode, window, cx| this.choose_tls_mode(tls_mode, window, cx),
         );
 
-        let mut page = v_flex().child(header);
+        let area_choice = self.choice(
+            "area",
+            &[
+                (AccountArea::Private, mail_texts::area_private()),
+                (AccountArea::Business, mail_texts::area_business()),
+            ],
+            settings.area,
+            cx,
+            |this, area, _window, cx| {
+                if let Some(settings) = this.settings.as_mut() {
+                    settings.area = area;
+                }
+                cx.notify();
+            },
+        );
+
+        // The area comes first: it applies to both ways of setting up an
+        // account, and the browser login creates it without "Speichern".
+        let mut page = v_flex().child(header).child(
+            group(mail_texts::area(), Some(mail_texts::area_explained()), cx).child(area_choice),
+        );
         if let Some(block) = browser_block {
             page = page.child(
                 group(

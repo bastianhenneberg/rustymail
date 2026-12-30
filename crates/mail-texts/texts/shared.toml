@@ -976,6 +976,27 @@ de = "Konto anlegen"
 en = "Create account"
 on = ["desktop", "ios"]
 
+[area]
+de = "Bereich"
+en = "Area"
+note = "What an account is for: private or business. A label in front of the choice."
+on = ["desktop", "android", "ios"]
+
+[area_private]
+de = "Privat"
+en = "Private"
+on = ["desktop", "android", "ios"]
+
+[area_business]
+de = "Geschäftlich"
+en = "Business"
+on = ["desktop", "android", "ios"]
+
+[area_explained]
+de = "Wofür du dieses Konto benutzt. An den Mails ändert das nichts."
+en = "What you use this account for. It changes nothing about the mails."
+on = ["desktop", "android", "ios"]
+
 [remove_account]
 de = "Konto entfernen"
 en = "Remove account"

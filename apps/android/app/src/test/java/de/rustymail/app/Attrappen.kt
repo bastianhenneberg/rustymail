@@ -1,6 +1,7 @@
 package de.rustymail.app
 
 import de.rustymail.app.kern.KernQuelle
+import de.rustymail.core.AccountArea
 import de.rustymail.core.AccountInfo
 import de.rustymail.core.Address
 import de.rustymail.core.Body
@@ -30,6 +31,7 @@ fun konto(id: String = "k1") =
         senderName = null,
         health = de.rustymail.core.Health.Good,
         unread = 0u,
+        area = AccountArea.PRIVATE,
     )
 
 fun ordner(

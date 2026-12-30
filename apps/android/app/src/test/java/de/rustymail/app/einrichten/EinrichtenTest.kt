@@ -6,6 +6,7 @@ import de.rustymail.app.Hauptthread
 import de.rustymail.app.XmlTexts
 import de.rustymail.app.quelle
 import de.rustymail.app.unbenutzterKern
+import de.rustymail.core.AccountArea
 import de.rustymail.core.CoreException
 import de.rustymail.core.CoreInterface
 import de.rustymail.core.Health
@@ -134,5 +135,40 @@ class EinrichtenTest {
             testScheduler.advanceUntilIdle()
             assertTrue(einrichten.zustand.value.fertig)
             assertEquals("beispiel", angelegt?.secret)
+        }
+
+    /** Private is chosen from the start and what the core stores anyway; business goes to the new account. */
+    @Test
+    fun the_chosen_area_goes_to_the_new_account() =
+        runTest(haupt.dispatcher) {
+            val areas = mutableListOf<Pair<String, AccountArea>>()
+            var created = 0
+            val kern =
+                object : CoreInterface by unbenutzterKern() {
+                    override suspend fun checkDraft(
+                        draft: NewAccount,
+                        accountId: String?,
+                    ) = Health.Good
+
+                    override suspend fun createAccount(draft: NewAccount): String = "k${++created}"
+
+                    override suspend fun setAccountArea(
+                        accountId: String,
+                        area: AccountArea,
+                    ) {
+                        areas += accountId to area
+                    }
+                }
+            for (area in listOf(null, AccountArea.BUSINESS)) {
+                val setup = EinrichtenViewModel(quelle(kern), null, XmlTexts.GERMAN)
+                assertEquals(AccountArea.PRIVATE, setup.zustand.value.area)
+                area?.let(setup::chooseArea)
+                setup.aendern { ausgefuellt }
+                setup.anlegen()
+                testScheduler.advanceUntilIdle()
+                assertTrue(setup.zustand.value.fertig)
+            }
+            assertEquals(2, created)
+            assertEquals(listOf("k2" to AccountArea.BUSINESS), areas)
         }
 }

@@ -9,6 +9,8 @@
 //! have their own, and a time zone travelling across the boundary is a source
 //! of errors with nothing in return.
 
+use crate::account::AccountArea;
+
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct AccountInfo {
@@ -19,6 +21,8 @@ pub struct AccountInfo {
     pub sender_name: Option<String>,
     pub health: Health,
     pub unread: u32,
+    /// What a task made from a mail of this account should suggest.
+    pub area: AccountArea,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -6,6 +6,7 @@ import de.rustymail.app.XmlTexts
 import de.rustymail.app.konto
 import de.rustymail.app.quelle
 import de.rustymail.app.unbenutzterKern
+import de.rustymail.core.AccountArea
 import de.rustymail.core.AccountSettings
 import de.rustymail.core.AuthMethod
 import de.rustymail.core.ConnectionSettings
@@ -392,6 +393,7 @@ class PushesTest {
             connection =
                 ConnectionSettings("localhost", 443u, id, TlsMode.TLS, null, AuthMethod.PASSWORD, null, null, null),
             signature = null,
+            area = AccountArea.PRIVATE,
         )
     }
 }

@@ -36,6 +36,10 @@
     <string name="approved_senders_learn">Diese Absender erfahren, wann du ihre Mails öffnest.</string>
     <string name="archive">Archivieren</string>
     <string name="archived">archiviert</string>
+    <string name="area">Bereich</string>
+    <string name="area_business">Geschäftlich</string>
+    <string name="area_explained">Wofür du dieses Konto benutzt. An den Mails ändert das nichts.</string>
+    <string name="area_private">Privat</string>
     <string name="assistant">Assistent</string>
     <string name="assistant_accounts_hint">Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“, „Antwort vorschlagen“, „Ordner vorschlagen“ oder bei einem Antwortvorschlag „Ändern“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“.</string>
     <string name="assistant_consent_since">Eingeschaltet am %1$s.</string>

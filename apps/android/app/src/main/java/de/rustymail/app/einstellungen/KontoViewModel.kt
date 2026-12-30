@@ -10,6 +10,7 @@ import de.rustymail.app.kern.KernQuelle
 import de.rustymail.app.schreiben.editor.Schreibeditor
 import de.rustymail.app.schreiben.editor.Schreibhilfe
 import de.rustymail.app.ui.Texts
+import de.rustymail.core.AccountArea
 import de.rustymail.core.AccountChange
 import de.rustymail.core.AuthMethod
 import de.rustymail.core.ComposeImage
@@ -30,6 +31,8 @@ data class KontoZustand(
     /** `null`, solange die Einstellungen kommen. */
     val formular: Kontoformular? = null,
     val beschriftung: String = "",
+    /** What the account is for (#12062). Applies with "Speichern". */
+    val area: AccountArea = AccountArea.PRIVATE,
     val signatur: String = "",
     /** Text oder HTML (#11448). Gilt erst mit „Speichern“. */
     val signaturart: SignatureKind = SignatureKind.TEXT,
@@ -68,6 +71,7 @@ enum class Fertig { GESPEICHERT, ENTFERNT }
  * Ein Konto bearbeiten: Name, Server, Passwort (leer: bleibt), Signatur —
  * oder es entfernen. Ein anderer Server leert im Kern den Bestand des Kontos.
  */
+@Suppress("TooManyFunctions") // One function per field of the form.
 class KontoViewModel(
     private val quelle: KernQuelle,
     private val kontoId: String,
@@ -79,16 +83,19 @@ class KontoViewModel(
     private val zustandFluss = MutableStateFlow(KontoZustand())
     val zustand: StateFlow<KontoZustand> = zustandFluss.asStateFlow()
     private var anmeldeart = AuthMethod.PASSWORD
+    private var storedArea = AccountArea.PRIVATE
 
     init {
         viewModelScope.launch {
             try {
                 val einstellungen = quelle.kern().accountSettings(kontoId)
                 anmeldeart = einstellungen.connection.authMethod
+                storedArea = einstellungen.area
                 zustandFluss.update {
                     it.copy(
                         formular = formular(einstellungen),
                         beschriftung = einstellungen.label,
+                        area = einstellungen.area,
                         signatur = einstellungen.signature.orEmpty(),
                         browseranmeldung = einstellungen.connection.provider != null,
                     )
@@ -115,6 +122,8 @@ class KontoViewModel(
         }
 
     fun beschriftungAendern(text: String) = zustandFluss.update { it.copy(beschriftung = text) }
+
+    fun chooseArea(area: AccountArea) = zustandFluss.update { it.copy(area = area) }
 
     fun signaturAendern(text: String) = zustandFluss.update { it.copy(signatur = text) }
 
@@ -214,6 +223,11 @@ class KontoViewModel(
             try {
                 val kern = quelle.kern()
                 kern.editAccount(kontoId, aenderung)
+                // Only a choice somebody made: the core may hold an area this version does not know.
+                if (stand.area != storedArea) {
+                    kern.setAccountArea(kontoId, stand.area)
+                    storedArea = stand.area
+                }
                 kern.setSignature(kontoId, stand.signatur.ifBlank { null })
                 // Die Klartext-Signatur bleibt in jedem Fall stehen; welche gilt, sagt die Art.
                 val editor = stand.editor

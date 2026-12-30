@@ -433,7 +433,7 @@ struct FormatiertSchreibenTests {
         var formular = Kontoformular(adresse: "anna@example.org", passwort: "x", imapHost: "imap.example.org", smtpHost: "smtp.example.org")
         formular.imapPort = "993"
         let werte = AccountSettings(id: "k", label: "Arbeit", address: "anna@example.org", senderName: nil,
-                                       protocol: .imap, connection: try entwurf(aus: formular).connection, signature: "Anna")
+                                       protocol: .imap, connection: try entwurf(aus: formular).connection, signature: "Anna", area: .private)
         await attrappe.aendern { $0.einstellungen = werte }
         let modell = KontoModell(quelle: FesteQuelle(attrappe: attrappe), kontoId: "k")
         await modell.laden()
@@ -449,7 +449,7 @@ struct FormatiertSchreibenTests {
         var formular = Kontoformular(adresse: "anna@example.org", passwort: "x", imapHost: "imap.example.org", smtpHost: "smtp.example.org")
         formular.imapPort = "993"
         let werte = AccountSettings(id: "k", label: "Arbeit", address: "anna@example.org", senderName: nil,
-                                       protocol: .imap, connection: try entwurf(aus: formular).connection, signature: nil)
+                                       protocol: .imap, connection: try entwurf(aus: formular).connection, signature: nil, area: .private)
         await attrappe.aendern { $0.einstellungen = werte }
         let modell = KontoModell(quelle: FesteQuelle(attrappe: attrappe), kontoId: "k")
         await modell.laden()

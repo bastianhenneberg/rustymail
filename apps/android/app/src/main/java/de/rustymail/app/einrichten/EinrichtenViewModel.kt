@@ -6,11 +6,13 @@ import de.rustymail.app.R
 import de.rustymail.app.kern.Browserlauf
 import de.rustymail.app.kern.KernQuelle
 import de.rustymail.app.ui.Texts
+import de.rustymail.core.AccountArea
 import de.rustymail.core.AccountChange
 import de.rustymail.core.AccountSettings
 import de.rustymail.core.AuthMethod
 import de.rustymail.core.ConnectionSettings
 import de.rustymail.core.CoreException
+import de.rustymail.core.CoreInterface
 import de.rustymail.core.Health
 import de.rustymail.core.MailProtocol
 import de.rustymail.core.NewAccount
@@ -43,6 +45,8 @@ data class Kontoformular(
 
 data class EinrichtenZustand(
     val formular: Kontoformular = Kontoformular(),
+    /** What the new account is for (#12062). For both ways, password and browser. */
+    val area: AccountArea = AccountArea.PRIVATE,
     val laeuft: Boolean = false,
     val meldung: String? = null,
     /** Angelegt: Die Oberfläche geht zum Postfach. */
@@ -90,9 +94,12 @@ class EinrichtenViewModel(
         imBrowser =
             viewModelScope.launch {
                 try {
-                    lauf.anmelden(anbieter, kontoId = null) { adresse ->
-                        zustandFluss.update { it.copy(browserOeffnen = adresse, anmeldeseite = adresse) }
-                    }
+                    val result =
+                        lauf.anmelden(anbieter, kontoId = null) { adresse ->
+                            zustandFluss.update { it.copy(browserOeffnen = adresse, anmeldeseite = adresse) }
+                        }
+                    // An account that was there already keeps its area: this was only a new login.
+                    if (result.new) keepArea(quelle.kern(), result.accountId)
                     // Auch wenn das Postfach gerade nicht antwortet: Das Konto
                     // steht, und das Postfach sagt selbst, was los ist.
                     zustandFluss.update { it.copy(fertig = true) }
@@ -118,6 +125,17 @@ class EinrichtenViewModel(
     fun aendern(aenderung: (Kontoformular) -> Kontoformular) =
         zustandFluss.update { it.copy(formular = vorbelegen(it.formular, aenderung(it.formular)), meldung = null) }
 
+    fun chooseArea(area: AccountArea) = zustandFluss.update { it.copy(area = area) }
+
+    /** The core creates every account as private; only another choice is written. */
+    private suspend fun keepArea(
+        core: CoreInterface,
+        accountId: String,
+    ) {
+        val area = zustandFluss.value.area
+        if (area != AccountArea.PRIVATE) core.setAccountArea(accountId, area)
+    }
+
     fun anlegen() {
         val entwurf =
             try {
@@ -140,7 +158,7 @@ class EinrichtenViewModel(
                     }
 
                     else -> {
-                        kern.createAccount(entwurf)
+                        keepArea(kern, kern.createAccount(entwurf))
                         zustandFluss.update { it.copy(laeuft = false, fertig = true) }
                     }
                 }

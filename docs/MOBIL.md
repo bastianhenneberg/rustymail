@@ -140,6 +140,22 @@ jede Nachricht eines Gesprächs und sofort. Beide Apps schreiben `above` oder
 `below` in die Datei `attachment_place` neben `darstellung`; ein unbekanntes
 Wort zählt als `above`. Der Kern weiß davon nichts, der Desktop hat die Wahl nicht.
 
+### Bereich eines Kontos
+
+Jedes Konto ist „Privat“ (Vorgabe) oder „Geschäftlich“ (#12062). Gefragt wird
+beim Einrichten, vor beiden Wegen (Passwort und Browser), änderbar ist es in den
+Einstellungen des Kontos mit „Speichern“. Desktop, iOS und Android tun dasselbe.
+
+- Der Kern hält den Bereich in `accounts.area` (`private` oder `business`) und
+  liefert ihn als `AccountInfo.area` und `AccountSettings.area`. Geschrieben wird
+  er nur mit `set_account_area`, nicht mit `edit_account`.
+- Ein unbekanntes Wort zählt als privat und bleibt stehen. Die Apps schreiben
+  deshalb nur, was jemand geändert hat.
+- Eine Anmeldung im Browser setzt den Bereich nur bei einem neuen Konto, nie bei
+  einem, das schon da war.
+- An den Mails ändert der Bereich nichts. Er ist für „Aufgabe aus dieser Mail“
+  gedacht; welcher Raum der Wabe dazugehört, legt erst diese Funktion fest.
+
 ### Wischen in der Mailliste
 
 Wie `swipeActions` auf iOS (#12053, `postfach/SwipeRow.kt`): Kurz wischen öffnet
@@ -227,6 +243,8 @@ apps/ios/build.sh --testserver rowactions  # Entwurf wischen, Löschen im Menü,
                                         # docs/row_actions_testpost.py laufen lassen
 apps/ios/build.sh --testserver attachmentplace  # Anhänge über oder unter der Mail; vorher
                                         # docs/attachment_place_testpost.py laufen lassen
+apps/ios/build.sh --testserver area       # Bereich beim Einrichten und in den Einstellungen;
+                                        # irgendein GreenMail-Benutzer mit einer Mail
 apps/ios/build.sh --testserver reopen     # Mails mit freigegebenen Bildern mehrmals öffnen; vorher
                                         # docs/reopen_testpost.py deliver, und auf dem Mac
                                         # docs/reopen_testpost.py serve

@@ -1,5 +1,6 @@
 package de.rustymail.app.kern
 
+import de.rustymail.core.AccountArea
 import de.rustymail.core.AccountChange
 import de.rustymail.core.AccountInfo
 import de.rustymail.core.AccountSettings
@@ -144,6 +145,11 @@ class HintergrundKern(
         accountId: String,
         formatted: Boolean,
     ) = auf { setComposeFormat(accountId, formatted) }
+
+    override suspend fun setAccountArea(
+        accountId: String,
+        area: AccountArea,
+    ) = auf { setAccountArea(accountId, area) }
 
     override suspend fun adoptSignatureImages(accountId: String): Signature = auf { adoptSignatureImages(accountId) }
 

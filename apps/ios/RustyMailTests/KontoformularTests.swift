@@ -104,7 +104,7 @@ struct KontoformularTests {
             id: "k", label: "Arbeit", address: "anna@example.org", senderName: "Anna",
             protocol: .imap,
             connection: try entwurf(aus: gueltig()).connection,
-            signature: nil
+            signature: nil, area: .private
         )
         let formular = formular(aus: einstellungen)
         #expect(formular.benutzer == "")

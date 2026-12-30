@@ -54,6 +54,14 @@ enum T {
     static var approvedSendersLearn: String { NSLocalizedString("approved_senders_learn", comment: "") }
     /// Archivieren
     static var archive: String { NSLocalizedString("archive", comment: "") }
+    /// Bereich
+    static var area: String { NSLocalizedString("area", comment: "") }
+    /// Geschäftlich
+    static var areaBusiness: String { NSLocalizedString("area_business", comment: "") }
+    /// Wofür du dieses Konto benutzt. An den Mails ändert das nichts.
+    static var areaExplained: String { NSLocalizedString("area_explained", comment: "") }
+    /// Privat
+    static var areaPrivate: String { NSLocalizedString("area_private", comment: "") }
     /// Assistent
     static var assistant: String { NSLocalizedString("assistant", comment: "") }
     /// Für welche Konten der Assistent arbeiten darf. Er liest ein Gespräch nur, wenn du „Zusammenfassen“, „Antwort vorschlagen“, „Ordner vorschlagen“ oder bei einem Antwortvorschlag „Ändern“ drückst, und deinen eigenen Entwurfstext nur bei „Rechtschreibung“ und „Umformulieren“.

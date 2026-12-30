@@ -70,6 +70,10 @@ final class HintergrundKern: KernDienst {
         try await kern.setComposeFormat(accountId: kontoId, formatted: formatiert)
     }
 
+    @concurrent func setAccountArea(accountId: String, area: AccountArea) async throws {
+        try await kern.setAccountArea(accountId: accountId, area: area)
+    }
+
     @concurrent func entwurfBilderAblegen(entwurfId: String, bilder: [ComposeImage]) async throws {
         try await kern.saveDraftImages(draftId: entwurfId, images: bilder)
     }

@@ -8,6 +8,7 @@ import de.rustymail.app.XmlTexts
 import de.rustymail.app.lauf
 import de.rustymail.app.quelle
 import de.rustymail.app.unbenutzterKern
+import de.rustymail.core.AccountArea
 import de.rustymail.core.AccountChange
 import de.rustymail.core.AccountSettings
 import de.rustymail.core.AuthMethod
@@ -60,7 +61,15 @@ class KontoViewModelTest {
                             null,
                         ),
                     signature = null,
+                    area = AccountArea.BUSINESS,
                 )
+
+            override suspend fun setAccountArea(
+                accountId: String,
+                area: AccountArea,
+            ) {
+                areas += accountId to area
+            }
 
             override suspend fun checkDraft(
                 draft: NewAccount,
@@ -133,6 +142,7 @@ class KontoViewModelTest {
             }
         }
 
+    private val areas = mutableListOf<Pair<String, AccountArea>>()
     private val geprueft = mutableListOf<Pair<NewAccount, String?>>()
     private val zugangGeprueft = mutableListOf<String>()
     private var befund: Health = Health.Good
@@ -254,6 +264,27 @@ class KontoViewModelTest {
             assertEquals(null, bearbeitet.single().secret)
             assertEquals(listOf<String?>("Viele Grüße\nLena"), signaturen)
             assertEquals(Fertig.GESPEICHERT, konto.zustand.value.fertig)
+        }
+
+    /** The stored area is shown, and only another choice is written. */
+    @Test
+    fun the_area_is_written_only_when_it_was_changed() =
+        runTest(haupt.dispatcher) {
+            val untouched = KontoViewModel(quelle(kern), "k1", hilfe, XmlTexts.GERMAN)
+            testScheduler.advanceUntilIdle()
+            assertEquals(AccountArea.BUSINESS, untouched.zustand.value.area)
+            untouched.speichern()
+            testScheduler.advanceUntilIdle()
+            assertEquals(Fertig.GESPEICHERT, untouched.zustand.value.fertig)
+            assertEquals(emptyList<Pair<String, AccountArea>>(), areas)
+
+            val changed = KontoViewModel(quelle(kern), "k1", hilfe, XmlTexts.GERMAN)
+            testScheduler.advanceUntilIdle()
+            changed.chooseArea(AccountArea.PRIVATE)
+            assertEquals("applies with Speichern", emptyList<Pair<String, AccountArea>>(), areas)
+            changed.speichern()
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("k1" to AccountArea.PRIVATE), areas)
         }
 
     /** Geprüft wird das Formular, nicht das Gespeicherte — und nichts davon gespeichert. */

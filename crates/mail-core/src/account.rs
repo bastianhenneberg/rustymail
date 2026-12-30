@@ -37,6 +37,37 @@ impl MailProtocol {
     }
 }
 
+/// The area an account belongs to (#12062). A task made from a mail suggests
+/// the area of the account the mail came to.
+///
+/// The stored keys are RustyMail's own, not names of the Wabe's spaces: see
+/// `019_account_area.sql`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
+pub enum AccountArea {
+    #[default]
+    Private,
+    Business,
+}
+
+impl AccountArea {
+    pub(crate) fn as_text(self) -> &'static str {
+        match self {
+            Self::Private => "private",
+            Self::Business => "business",
+        }
+    }
+
+    pub(crate) fn from_text(text: &str) -> Self {
+        match text {
+            "business" => Self::Business,
+            // An area only a newer version knows. Private is the harmless
+            // direction: nothing private ends up where others can read it.
+            _ => Self::Private,
+        }
+    }
+}
+
 /// How the client identifies itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
@@ -122,6 +153,8 @@ pub struct AccountSettings {
     pub connection: ConnectionSettings,
     /// Plain text, without separator. It is changed with `Core::set_signature`.
     pub signature: Option<String>,
+    /// It is changed with `Core::set_account_area`.
+    pub area: AccountArea,
 }
 
 /// A change to an existing account. `secret: None` keeps the stored

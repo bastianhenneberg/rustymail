@@ -17,6 +17,9 @@ struct EinrichtenBildschirm: View {
     var body: some View {
         Form {
             Group {
+                // First, because it applies to both ways below.
+                AreaSection(area: $modell.area)
+
                 Section {
                     if let anbieter = modell.imBrowser {
                         HStack(spacing: 12) {

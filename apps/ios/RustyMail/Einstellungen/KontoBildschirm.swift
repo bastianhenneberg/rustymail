@@ -26,6 +26,7 @@ struct KontoBildschirm: View {
                         TextField(T.accountName, text: $modell.beschriftung)
                         TextField(T.senderName, text: bindung(\.absendername))
                     }
+                    AreaSection(area: $modell.area)
                     Section {
                         Picker(T.newMails, selection: $modell.formatiert) {
                             Text(T.formatted).tag(true)

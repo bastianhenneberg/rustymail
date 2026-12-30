@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import de.rustymail.app.R
+import de.rustymail.app.einrichten.AreaChoice
 import de.rustymail.app.einrichten.Kontofelder
 import de.rustymail.app.ui.Hauptknopf
 import de.rustymail.app.ui.zusatzfarben
@@ -109,6 +110,7 @@ private fun Kontoseite(
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
+        AreaChoice(zustand.area, aktionen::chooseArea)
         if (zustand.browseranmeldung) {
             Text(
                 stringResource(R.string.signed_in_by_provider),
