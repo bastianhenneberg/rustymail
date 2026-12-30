@@ -7,7 +7,7 @@
 
 use std::ops::Range;
 
-use gpui_kit::component::input::{Input, InputState, SelectAll};
+use gpui_kit::component::input::{Input, InputState, Paste, SelectAll};
 use gpui_kit::*;
 
 /// What the wrapper remembers between two frames.
@@ -30,6 +30,23 @@ impl Selecting {
     }
 }
 
+/// The keys that paste into any input field. As a list without `App`, so that
+/// a test can ask them (see `editor::keys`).
+///
+/// gpui-base binds only Ctrl+V. Shift+Insert is what dictation (voxtype) and
+/// Omarchy's clipboard manager send, because it also works in terminals; in
+/// the fields it did nothing (bug #2048). The editor has had it all along.
+///
+/// Ctrl+V stands here once more, and last: the context menu shows the latest
+/// binding of an action next to "Einfügen".
+pub(crate) fn field_keys() -> Vec<KeyBinding> {
+    let field = Some("Input");
+    vec![
+        KeyBinding::new("shift-insert", Paste, field),
+        KeyBinding::new(ctrl!("v"), Paste, field),
+    ]
+}
+
 /// `input`, which shows `state`, with the primary selection. Takes the width
 /// it gets, like the input itself.
 pub(crate) fn text_field(state: &Entity<InputState>, input: Input) -> TextField {
@@ -47,7 +64,15 @@ pub(crate) struct TextField {
 
 impl RenderOnce for TextField {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let field = div().w_full().min_w_0().child(self.input);
+        // The right button belongs to the field. If it went on, the menu of the
+        // area around it would open instead: in the reading view one with only
+        // "Kopieren", which also takes the keyboard, so that Ctrl+V and typed
+        // text went nowhere (bug #2048). The field has seen the press by now.
+        let field = div()
+            .w_full()
+            .min_w_0()
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .child(self.input);
         if !cfg!(any(target_os = "linux", target_os = "freebsd")) {
             return field;
         }
@@ -139,7 +164,39 @@ fn insert_primary(_: &Entity<InputState>, _: Point<Pixels>, _: &mut Window, _: &
 #[cfg(test)]
 mod tests {
     // Not `*`: GPUI has a `test` of its own.
-    use super::Selecting;
+    use super::{Paste, Selecting, field_keys};
+    use gpui_kit::{KeyContext, Keymap, Keystroke};
+
+    /// Whether `keys` pastes while an input field of the mailbox has the focus.
+    fn pastes(keys: &'static str) -> bool {
+        let focus = ["Mailbox", "Input"].map(|name| KeyContext::parse(name).expect("context"));
+        let (bindings, _) = Keymap::new(field_keys())
+            .bindings_for_input(&[Keystroke::parse(keys).expect("keys")], &focus);
+        bindings
+            .first()
+            .is_some_and(|binding| binding.action().partial_eq(&Paste))
+    }
+
+    /// Super+V of Omarchy sends this to every window but a terminal.
+    #[test]
+    fn ctrl_v_pastes_into_a_field() {
+        assert!(pastes(ctrl!("v")));
+    }
+
+    /// Dictation with voxtype and Omarchy's clipboard manager send this.
+    #[test]
+    fn shift_insert_pastes_into_a_field() {
+        assert!(pastes("shift-insert"));
+    }
+
+    #[test]
+    fn the_context_menu_names_ctrl_v() {
+        let keys = Keymap::new(field_keys());
+        let shown = keys.bindings_for_action(&Paste).next_back();
+        let shown = shown.expect("a binding").keystrokes();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].inner().key, "v");
+    }
 
     /// Releasing Ctrl after Ctrl+C is a key too. By then another program may
     /// own the primary selection.
@@ -152,6 +209,25 @@ mod tests {
         // Gone, then the same again: the human selected it anew.
         assert!(selecting.is_new(None));
         assert!(selecting.is_new(Some(0..5)));
+    }
+
+    /// The right button must not reach the menu of the area around the field
+    /// (bug #2048), on any system. The tests have no window; this reads the
+    /// source, and `every_input_of_the_app_is_a_text_field` covers the rest.
+    #[test]
+    fn the_right_button_stays_in_the_field() {
+        let source = include_str!("text_field.rs");
+        let render = source
+            .split_once("fn render(")
+            .and_then(|(_, rest)| rest.split_once("return field;"))
+            .map(|(before, _)| before.split_whitespace().collect::<String>())
+            .expect("the part of `render` for every system");
+        assert!(
+            render.contains(
+                ".on_mouse_down(MouseButton::Right,|_,_,cx|cx.stop_propagation()).child(self.input)"
+            ),
+            "{render}"
+        );
     }
 
     /// A field built without [`text_field`] looks the same and has no middle
