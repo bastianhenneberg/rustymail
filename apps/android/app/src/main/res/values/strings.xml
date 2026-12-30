@@ -353,6 +353,7 @@
     <string name="short_date_pattern">dd.MM.yy</string>
     <string name="shorten_signature">Signatur kürzen</string>
     <string name="show">Anzeigen</string>
+    <string name="show_address">Adresse anzeigen</string>
     <string name="show_all">Alle zeigen</string>
     <string name="show_history">Verlauf zeigen</string>
     <string name="sign_in_with">Mit %1$s</string>

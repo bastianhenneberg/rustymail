@@ -159,6 +159,12 @@ de = "Zuklappen"
 en = "Collapse"
 on = ["desktop", "android"]
 
+[show_address]
+de = "Adresse anzeigen"
+en = "Show address"
+on = ["android", "ios"]
+note = "Read aloud at the sender of an open message: a tap shows the address."
+
 # ---------------------------------------------------------------- Common buttons
 
 [cancel]

@@ -94,7 +94,7 @@ internal fun Nachricht(
     }
 }
 
-/** Absender und Empfänger, rechts daneben der [knopf]. Antippen klappt zu. */
+/** Absender und Empfänger, rechts daneben der [knopf]. Antippen klappt zu, am Namen zeigt es die Adresse. */
 @Composable
 private fun Nachrichtenkopf(
     eintrag: Eintrag.Offen,
@@ -131,13 +131,15 @@ private fun Kopfzeilen(
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Absender(nachricht, Modifier.weight(1f).padding(end = 12.dp)) {
-                Text(
-                    name(nachricht.from),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                SenderAddress(nachricht.from.address) {
+                    Text(
+                        name(nachricht.from),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             // Only the first message of a day has its time beside the date.
             if (!timeAbove) {

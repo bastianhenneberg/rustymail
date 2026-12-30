@@ -716,6 +716,8 @@ enum T {
     static var shortenSignature: String { NSLocalizedString("shorten_signature", comment: "") }
     /// Anzeigen
     static var show: String { NSLocalizedString("show", comment: "") }
+    /// Adresse anzeigen
+    static var showAddress: String { NSLocalizedString("show_address", comment: "") }
     /// Verlauf zeigen
     static var showHistory: String { NSLocalizedString("show_history", comment: "") }
     /// Signatur

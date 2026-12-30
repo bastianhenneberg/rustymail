@@ -1,15 +1,25 @@
 package de.rustymail.app.lesen
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.height
 import de.rustymail.app.XmlTexts
 import de.rustymail.app.nachricht
 import de.rustymail.app.ui.clockTime
@@ -22,6 +32,7 @@ import de.rustymail.core.MessageInfo
 import de.rustymail.core.QuoteFold
 import de.rustymail.core.RemoteContentState
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -154,8 +165,72 @@ class GespraechStapelTest {
         fehlt("Schluss")
         antippen("Anfang")
         steht("Schluss")
-        compose.onAllNodesWithText("Lena Sommer")[0].performClick()
+        // The name shows the address (#2057); the rest of the header folds.
+        recipients().performClick()
         fehlt("Schluss")
+    }
+
+    /** The line under the name in the header of the first open message. */
+    private fun recipients() = compose.onAllNodesWithText("an abgleich@localhost", useUnmergedTree = true)[0]
+
+    private val long = "rechnungen.und.mahnungen.kundenservice@abrechnung.stadtwerke-musterhausen.example"
+
+    private fun fromLong(id: String) = mail(id).copy(from = Address("Stadtwerke", long))
+
+    @Test
+    fun a_tap_on_the_name_shows_the_address_and_folds_nothing() {
+        zeigen(fromLong("1").copy(unread = true), mail("2").copy(unread = true))
+        fehlt(long)
+        compose.onNodeWithText("Stadtwerke").performClick()
+        compose.onNodeWithText(long).assertIsDisplayed()
+        assertEquals(setOf("1", "2"), zustand.stapel.offen)
+    }
+
+    /** Counter-check: only the name shows the address, not the edge of the line right under it. */
+    @Test
+    fun a_tap_beside_the_name_folds_and_shows_no_address() {
+        zeigen(fromLong("1").copy(unread = true), mail("2").copy(unread = true))
+        recipients().performTouchInput { click(topLeft + Offset(1f, 1f)) }
+        assertEquals(setOf("2"), zustand.stapel.offen)
+        fehlt(long)
+    }
+
+    @Test
+    fun a_folded_message_opens_on_its_name_without_the_address() {
+        zeigen(fromLong("1"), mail("2"))
+        assertEquals(setOf("2"), zustand.stapel.offen)
+        compose.onNodeWithText("Stadtwerke", useUnmergedTree = true).performClick()
+        assertEquals(setOf("1", "2"), zustand.stapel.offen)
+        fehlt(long)
+    }
+
+    /** Measured against the bare text: the tap costs the header no space, before or after. */
+    @Test
+    fun the_header_stays_as_high_as_its_text() {
+        val state = GespraechZustand(listOf(fromLong("1")), laedt = false)
+        compose.setContent {
+            Column {
+                Text(
+                    "Bare",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                GespraechScreen("Betreff", state, aktionen, bilder)
+            }
+        }
+
+        fun bounds(text: String) = compose.onNodeWithText(text, useUnmergedTree = true).getBoundsInRoot()
+
+        fun asBefore() {
+            assertEquals(bounds("Bare").height, bounds("Stadtwerke").height)
+            assertEquals(bounds("Stadtwerke").bottom, bounds("an abgleich@localhost").top)
+        }
+        asBefore()
+        val name = bounds("Stadtwerke")
+        compose.onNodeWithText("Stadtwerke").performClick()
+        compose.onNodeWithText(long).assertIsDisplayed()
+        asBefore()
+        assertEquals(name, bounds("Stadtwerke"))
     }
 
     @Test
