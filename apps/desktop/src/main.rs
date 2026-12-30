@@ -281,6 +281,7 @@ fn main() -> std::process::ExitCode {
         // the search field (there the field passes it up).
         cx.bind_keys(mailbox_keys());
         cx.bind_keys(drafts::compose_keys());
+        cx.bind_keys(text_field::field_keys());
         editor::bind_keys(cx);
         #[cfg(target_os = "macos")]
         mac_menu(cx);
