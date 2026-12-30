@@ -65,6 +65,10 @@
 #                                  and in its settings (#12062). Any GreenMail user
 #                                  with a mail, RUSTYMAIL_TEST_PASSWORT is the address;
 #                                  21993 (IMAPS) and 21465 (SMTPS).
+#   ./build.sh --testserver senderaddress  A tap on the sender shows the address
+#                                  (#2057). The mail comes from
+#                                  docs/sender_address_testpost.py <address>,
+#                                  RUSTYMAIL_TEST_PASSWORT is that address.
 #   ./build.sh ipa                 Geräte-App (arm64, Release) ohne Signatur als
 #                                  build/RustyMail.ipa. Wer sie installiert,
 #                                  signiert mit der eigenen Apple-ID und
@@ -243,7 +247,7 @@ for schritt in "$@"; do
             { zusammenfassung "$ergebnisse/einheit.xcresult"; exit 1; }
         zusammenfassung "$ergebnisse/einheit.xcresult"
         ;;
-    rundgang | freigabe | editor | gesendet | nachzug | sortierung | nachholen | parity | sprache | assistent | accountsync | listposition | emptytrash | selection | reopen | attachmentplace | rowactions | area)
+    rundgang | freigabe | editor | gesendet | nachzug | sortierung | nachholen | parity | sprache | assistent | accountsync | listposition | emptytrash | selection | reopen | attachmentplace | rowactions | area | senderaddress)
         if [ "$schritt" != freigabe ] && [ "$testserver" != true ]; then
             echo "$schritt nur mit --testserver" >&2
             exit 2
@@ -269,6 +273,7 @@ for schritt in "$@"; do
         attachmentplace) test_name=AttachmentPlaceTour ;;
         rowactions) test_name=RowActionsTour ;;
         area) test_name=AreaTour ;;
+        senderaddress) test_name=SenderAddressTour ;;
         reopen) test_name=${RUSTYMAIL_UITEST:-ReopenTour} ;;
         *) test_name=${RUSTYMAIL_UITEST:-EditorRundgang} ;;
         esac

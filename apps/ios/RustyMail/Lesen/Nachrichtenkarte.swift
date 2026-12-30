@@ -39,16 +39,7 @@ struct Nachrichtenkarte: View {
             HStack(alignment: .top, spacing: 12) {
                 TimelineCircle(message: nachricht)
                 HStack(alignment: .top, spacing: 8) {
-                    if let zuklappen {
-                        Button(action: zuklappen) {
-                            Nachrichtenkopf(nachricht: nachricht, bezug: bezug, timeAbove: timeAbove)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityHint(T.collapsesMessage)
-                        .accessibilityIdentifier("zuklappen")
-                    } else {
-                        Nachrichtenkopf(nachricht: nachricht, bezug: bezug, timeAbove: timeAbove)
-                    }
+                    Nachrichtenkopf(nachricht: nachricht, bezug: bezug, timeAbove: timeAbove, fold: zuklappen)
                     HStack(spacing: 0) {
                         if options.any { ViewButton(open: $panelOpen, shortened: options.shortened) }
                         menue
@@ -140,37 +131,51 @@ struct Nachrichtenkarte: View {
     }
 }
 
-/// Absender und Empfänger.
-private struct Nachrichtenkopf: View {
+/// Absender und Empfänger. A tap on the name shows the address, one anywhere
+/// else folds the message.
+struct Nachrichtenkopf: View {
     let nachricht: MessageInfo
     let bezug: String?
     let timeAbove: Bool
+    let fold: (() -> Void)?
     @Environment(\.farben) private var farben
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
-                Absendername(nachricht: nachricht, schrift: .headline)
+                SenderAddress(address: nachricht.from.address) {
+                    Absendername(nachricht: nachricht, schrift: .headline)
+                }
                 // Only the first message of a day has its time beside the date.
                 if !timeAbove {
                     Spacer(minLength: 0)
                     Text(timeOfDay(nachricht.sentAt))
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .allowsHitTesting(false)
                 }
             }
-            if let bezug { Bezugszeile(text: bezug) }
+            if let bezug { Bezugszeile(text: bezug).allowsHitTesting(false) }
             let an = nachricht.to + nachricht.cc
             if !an.isEmpty {
                 Text(T.toNames(an.map(name).joined(separator: ", ")))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
+                    .allowsHitTesting(false)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .schemaschrift(farben)
-        .contentShape(Rectangle())
+        // Behind the header, not around it: a button in a button gets no taps.
+        .background {
+            if let fold {
+                Button(action: fold) { Color.clear.contentShape(Rectangle()) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(T.collapsesMessage)
+                    .accessibilityIdentifier("zuklappen")
+            }
+        }
     }
 }
 
