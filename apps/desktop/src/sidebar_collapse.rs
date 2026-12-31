@@ -318,9 +318,12 @@ impl Mailbox {
                 window,
                 cx,
                 async move { core.folders(account_id).await },
-                move |this, result, _window, _cx| {
+                move |this, result, window, cx| {
                     let state = match result {
-                        Ok(folder) => OtherFolders::Ready(folder),
+                        Ok(folder) => {
+                            this.watch_account(&asked, window, cx);
+                            OtherFolders::Ready(folder)
+                        }
                         Err(error) => {
                             tracing::warn!(%error, "folder list of an account failed");
                             OtherFolders::Error

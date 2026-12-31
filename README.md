@@ -278,8 +278,8 @@ nicht die Vorgabe. Die Wahl steht in der Datei `language` im Datenverzeichnis
 
 Ganz links schaltet eine schmale Leiste das ganze Fenster zwischen Mail und Aufgaben um
 (Strg+1, Strg+2). Darüber, was man sieht, entscheidet eine Wahl für beides: „Alle“, „Privat“
-oder „Geschäftlich“. An den Hinweisen auf neue Mails ändert die Wahl nichts: Sie kommen wie bisher
-nur vom gewählten Konto.
+oder „Geschäftlich“. An den Hinweisen auf neue Mails ändert die Wahl nichts: Sie kommen von allen
+Konten, auch von denen, die sie gerade ausblendet.
 
 Die Aufgaben liegen in der **Wabe**, nicht bei RustyMail. `mail-tasks` spricht mit ihrem Socket;
 die Fassung steht in `Cargo.toml` (öffentlicher Tag, mit Commit). Was eine Wabe kann, sagt sie
@@ -749,8 +749,9 @@ Titel klappt ebenso; beim Aufklappen zeigt er dazu den Posteingang des Kontos
 (der Pfeil nicht), beim Zuklappen bleibt die Ansicht, wie sie ist. Zugeklappt steht am
 Kopf, wie viele Mails im Eingang ungelesen sind. Der Zustand steht je Konto in
 `<Datenverzeichnis>/seitenleiste`. Beim Start holt die App die Ordnerlisten aller
-Konten; abgeglichen wird weiter nur das gewählte, die Zahlen der anderen sind
-also vom letzten Abgleich.
+Konten. Danach hält je Konto ein eigener Wächter (`account_watch.rs`) den Eingang
+und die Zahlen frisch, gleich welches gewählt ist, mit einer eigenen Verbindung
+zum Server.
 
 **Farbschema** (Einstellungen → Darstellung → Farbschema): „Standard“ (Vorgabe)
 oder „Bienenstock“ mit Honig als Akzent, beide hell und dunkel. Die Wahl steht
@@ -862,7 +863,8 @@ Schalter in den Einstellungen an ist (Vorgabe: an; Desktop
 `<Datenverzeichnis>/benachrichtigungen`, Android `filesDir/benachrichtigungen`).
 Eine Nachricht zeigt Absender und Betreff, mehrere „N neue Nachrichten“; der
 Druck darauf öffnet das Gespräch bzw. den Eingang.
-- *Desktop:* GPUIs `show_system_notification` (Linux: freedesktop über D-Bus,
+- *Desktop:* von allen Konten (Bastian, 01.01.2027), auch von ausgeblendeten.
+  GPUIs `show_system_notification` (Linux: freedesktop über D-Bus,
   notify-rust aus GPUI — keine eigene Abhängigkeit). GPUI ersetzt unter Linux
   keine Meldung gleicher Kennung; deshalb sammelt der Desktop 1,5 s, ein Schub
   wird eine Meldung. Den Fokus holt der Klick unter Wayland nur, wenn der

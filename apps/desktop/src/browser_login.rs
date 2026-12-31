@@ -186,6 +186,7 @@ impl Mailbox {
             }
         }
         self.other_accounts.remove(&done.account_id);
+        self.watches.forget(&done.account_id);
         self.load_accounts(window, cx);
         if meant || self.selected_account.as_deref() == Some(done.account_id.as_str()) {
             self.selected_thread = None;

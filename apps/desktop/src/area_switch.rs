@@ -149,11 +149,9 @@ impl Mailbox {
                 self.threads.clear();
                 self.messages.clear();
                 self.filing.selection.clear();
-                // The watcher stays: which area is shown changes nothing about
+                // The watches stay: which area is shown changes nothing about
                 // the notifications.
-                if let Some(watching) = &self.watching {
-                    watching.show_folder(None);
-                }
+                self.watch_shown_folder();
                 self.loading = false;
             }
         }

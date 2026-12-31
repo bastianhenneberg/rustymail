@@ -56,6 +56,7 @@ macro_rules! shortcut {
 mod account_password;
 mod account_setup;
 mod account_sync;
+mod account_watch;
 mod area_switch;
 mod assistant;
 mod assistant_panel;
@@ -1390,10 +1391,8 @@ struct Mailbox {
     /// Listens to the window's appearance — only takes effect with
     /// "Wie das System".
     _appearance: Subscription,
-    /// Keeps the selected account fresh without a click (bell and tick in
-    /// the core). Replaced when another account is selected; the old one
-    /// ends by itself then.
-    watching: Option<Arc<mail_core::Watch>>,
+    /// Keep the accounts fresh without a click (`account_watch.rs`).
+    watches: account_watch::Watches,
     /// Filter and sorting of the conversation list (`list_options.rs`).
     list_options: list_options::ListOptions,
     /// Scrolling of the conversation list. Saved so that new mail at the top
@@ -1574,7 +1573,7 @@ impl Mailbox {
                     this.color_scheme.apply(mode, cx);
                 }
             }),
-            watching: None,
+            watches: Default::default(),
             list_scroll: UniformListScrollHandle::new(),
             _window_active: cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
@@ -1582,11 +1581,7 @@ impl Mailbox {
                     this.mail_notifications.discard();
                     // Try again what did not come without network.
                     this.load_other_accounts(window, cx);
-                }
-                if window.is_window_active()
-                    && let Some(watching) = &this.watching
-                {
-                    watching.nudge();
+                    this.nudge_watches();
                 }
             }),
             thread_state: 0,
@@ -2450,6 +2445,7 @@ impl Mailbox {
                         this.open_settings(None, window, cx);
                     }
                     this.sync_other_accounts(window, cx);
+                    this.watch_only_accounts();
                     this.assistant_load(window, cx);
                 }
                 // Errors are shown, not swallowed. A UI that stays empty on a
@@ -2505,6 +2501,7 @@ impl Mailbox {
                 // sidebar, it may not open anything any more.
                 _ if this.selected_account.as_ref() != Some(&asked) => {
                     if let Ok(folder) = result {
+                        this.watch_account(&asked, window, cx);
                         this.other_accounts
                             .insert(asked, sidebar_collapse::OtherFolders::Ready(folder));
                     }
@@ -2529,7 +2526,8 @@ impl Mailbox {
                     } else {
                         this.sync_sent(window, cx);
                     }
-                    this.watch(window, cx);
+                    this.watch_account(&asked, window, cx);
+                    this.watch_shown_folder();
                 }
                 Err(reason) => {
                     tracing::warn!(%reason, "folder list failed");
@@ -2560,38 +2558,10 @@ impl Mailbox {
         );
     }
 
-    /// Start the watcher for the selected account. The old one (other
-    /// account) ends as soon as it is replaced.
-    fn watch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(core), Some(account)) = (self.core.clone(), self.selected_account.clone()) else {
-            return;
-        };
-        self.watching = None;
-        let asked = account.clone();
-        self.in_core(
-            window,
-            cx,
-            async move { core.watch(account).await },
-            move |this, result, _window, _cx| match result {
-                Ok(watching) => {
-                    // Another account meanwhile? Then this one drops at once.
-                    if this.selected_account.as_deref() == Some(asked.as_str()) {
-                        watching.show_folder(this.selected_folder.clone());
-                        this.watching = Some(watching);
-                    }
-                }
-                Err(error) => tracing::warn!(%error, "watcher not started"),
-            },
-        );
-    }
-
     fn choose_folder(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(core) = self.core.clone() else {
             return;
         };
-        if let Some(watching) = &self.watching {
-            watching.show_folder(Some(id.clone()));
-        }
         // Another folder starts at the top; the scrolling is now saved and
         // would otherwise no longer go away with the emptied list.
         self.list_scroll
@@ -2600,6 +2570,7 @@ impl Mailbox {
             .base_handle
             .set_offset(point(px(0.0), px(0.0)));
         self.selected_folder = Some(id.clone());
+        self.watch_shown_folder();
         self.empty_trash.folder_left();
         self.threads.clear();
         self.list_options.new_folder();
@@ -4013,6 +3984,7 @@ impl Mailbox {
                             .update(cx, |field, cx| field.set_value("", window, cx));
                         // The server may be a different one.
                         this.other_accounts.remove(&id);
+                        this.watches.forget(&id);
                         this.load_accounts(window, cx);
                         this.load_signature(id.clone(), window, cx);
                         // New account or the open one: read the folders
