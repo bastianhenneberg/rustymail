@@ -24,6 +24,8 @@ crates/mail-fetcher  Neue Mails genau einmal weiterreichen, von genau einem Ger�
                      als Entwurf ablegen (für nanohive-mail; ohne Kern und ohne Datenbank)
 crates/mail-texts    Alle Texte, die ein Mensch liest, deutsch und englisch, für alle drei Apps
                      (Abschnitt „Übersetzungen“)
+crates/mail-tasks    Aufgaben aus der Wabe über ihren Socket: Verbindung, Listen, Zustände, ohne Oberfläche
+                     (Desktop; Abschnitt „Aufgaben aus der Wabe“)
 crates/mail-html     Originalansicht für HTML-Mails: Blitz (Stylo, Taffy, Parley),
                      CPU-Raster in Kacheln, ohne Netz (Desktop; Mobil entscheidet später)
 bindings/mail-ffi    UniFFI-Hülle für iOS und Android (staticlib + cdylib)
@@ -271,6 +273,51 @@ nicht die Vorgabe. Die Wahl steht in der Datei `language` im Datenverzeichnis
 (`auto`/`de`/`en`) und wirkt sofort. Fehlt die Datei, gilt
 `language_choice::DEFAULT` (Deutsch). Die Kommandozeile (`konto-einrichten`,
 `konto-passwort`) folgt derselben Wahl.
+
+## Aufgaben aus der Wabe (Desktop)
+
+Ganz links schaltet eine schmale Leiste das ganze Fenster zwischen Mail und Aufgaben um
+(Strg+1, Strg+2). Darüber, was man sieht, entscheidet eine Wahl für beides: „Alle“, „Privat“
+oder „Geschäftlich“. An den Hinweisen auf neue Mails ändert die Wahl nichts: Sie kommen wie bisher
+nur vom gewählten Konto.
+
+Die Aufgaben liegen in der **Wabe**, nicht bei RustyMail. `mail-tasks` spricht mit ihrem Socket;
+die Fassung steht in `Cargo.toml` (öffentlicher Tag, mit Commit). Was eine Wabe kann, sagt sie
+beim Hallo (`features`). RustyMail zeigt nur, was sie kann, und sagt sonst, was fehlt. Fehlt die
+Wabe ganz, geht Mail unverändert weiter.
+
+**Einrichten.** Das Arch-Paket legt die Wabe in `/usr/lib/rustymail/wabe` bei, nicht in den `PATH`.
+Beim Start fragt RustyMail deren `install.sh --check` und richtet sie ohne Klick ein oder hebt sie:
+für diesen Benutzer, ohne Root, nie abwärts. Der Knopf „Installieren“ oder „Aktualisieren“ steht nur
+da, wenn das nicht geklappt hat. Gehört die Wabe der Paketverwaltung, bleibt sie unberührt. Ein Bau
+aus `cargo` hat keine Beilage und ruft nie einen Installer. Anmelden kann nur ein Mensch im
+Terminal: `wabe login`.
+
+**Nie gegen die echte Wabe testen.** Mit `test-support` nimmt RustyMail nur einen Socket und eine
+Beilage unter dem Temp-Ordner. `cargo test` prüft gegen einen Ersatz. Gegen einen echten Dienst der
+gepinnten Fassung, in eigenen Ordnern, prüft ein eigener Lauf, nach jeder Änderung an `mail-tasks`
+oder am Pin:
+
+```sh
+cargo test -p mail-tasks --features real-wabe
+```
+
+Er steht für sich, weil die Kiste `wabe` die Stufe `trace` ausbaut. Im gemeinsamen Lauf wäre der Test
+taub, der im Log nach Passwörtern sucht (`no_secret_in_log`). Für ein Fenster:
+
+```sh
+export TMPDIR=/var/tmp/probe XDG_RUNTIME_DIR=$TMPDIR/run XDG_DATA_HOME=$TMPDIR/data \
+       XDG_STATE_HOME=$TMPDIR/state XDG_CONFIG_HOME=$TMPDIR/conf
+wabe serve &                                  # die eigene, in diesen Ordnern
+RUSTYMAIL_WABE_BUNDLE=$TMPDIR/beilage rustymail   # nur wer die Einrichtung prüft
+```
+
+Wer von einem Agenten gestartet wird, darf die Aufgaben nicht sehen; das gilt auch für RustyMail.
+
+**Paket bauen.** `packaging/arch/bauen.sh` baut die Wabe aus dem gepinnten Commit mit deren eigenem
+Bauskript, damit jedes Paket dieselben Bytes beilegt. Ist sie schon gebaut
+(`bau release <wabe-baum> wabe`), nimmt das Skript das Archiv:
+`RUSTYMAIL_WABE_ARCHIV=…/wabe-<commit>.tar.zst packaging/arch/bauen.sh`.
 
 ## Browser-Anmeldung (Google und Microsoft)
 

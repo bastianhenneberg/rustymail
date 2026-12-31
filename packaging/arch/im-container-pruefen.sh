@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Läuft in einem frischen archlinux:base, aufgerufen von bauen.sh.
 # Installiert /pakete/rustymail-[0-9]*.pkg.tar.zst und prüft, dass die App läuft
-# und nichts von der KI mitkommt. Exit 0 nur, wenn alles stimmt.
+# nichts von der KI mitkommt und die Wabe beiliegt, ohne eingerichtet zu sein.
+# Exit 0 nur, wenn alles stimmt.
 set -euo pipefail
 
 pacman -Syu --noconfirm >/dev/null
@@ -56,8 +57,15 @@ if [ -z "$neu$weg" ]; then
 else
   echo "DA: pacman -U hat polkit-Dateien oder Gruppen angelegt"; fehler=1
 fi
-echo "== Dateien des Pakets außerhalb von bin/applications/icons/licenses"
+echo "== Die Wabe liegt bei, mehr nicht"
+beilage=/usr/lib/rustymail/wabe
+(cd "$beilage" && sha256sum -c wabe.sha256) || { echo "FALSCH: Prüfsumme der Wabe"; fehler=1; }
+[ -x "$beilage/install.sh" ] || { echo "FEHLT: install.sh, ausführbar"; fehler=1; }
+"$beilage/wabe" version --json || { echo "FEHLT: Die Wabe startet nicht"; fehler=1; }
+if command -v wabe >/dev/null; then echo "DA: wabe im PATH"; fehler=1; else echo "fehlt: wabe im PATH"; fi
+echo "== Dateien des Pakets außerhalb von bin/applications/icons/licenses und der Wabe"
 pacman -Qlq rustymail | grep -Ev '^/usr/(bin|share/applications|share/icons|share/licenses/rustymail)(/|$)|^/usr/(share/|share/licenses/)?$' \
+  | grep -Evx '/usr/lib/(rustymail/(wabe/(wabe|wabe\.sha256|install\.sh)?)?)?' \
   && { echo "DA: unerwartete Dateien"; fehler=1; } || echo "keine"
 
 # pactree kommt aus pacman-contrib. Erst nach den Prüfungen oben

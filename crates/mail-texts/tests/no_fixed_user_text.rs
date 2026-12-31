@@ -34,6 +34,7 @@ const CONVERTED: &[&str] = &[
     "crates/mail-proto/src",
     "crates/mail-ai/src",
     "crates/mail-assistant/src",
+    "crates/mail-tasks/src",
     "crates/mail-html/src",
     "crates/mail-sync/src",
     "crates/mail-store/src",

@@ -56,6 +56,7 @@ macro_rules! shortcut {
 mod account_password;
 mod account_setup;
 mod account_sync;
+mod area_switch;
 mod assistant;
 mod assistant_panel;
 mod assistant_settings;
@@ -76,6 +77,8 @@ mod legacy_cleanup;
 mod link;
 mod list_options;
 mod mail_font;
+#[cfg(unix)]
+mod module_rail;
 mod multi_select;
 mod notification;
 mod paging;
@@ -86,10 +89,14 @@ mod sender_avatar;
 mod settings;
 mod sidebar_collapse;
 mod signature;
+#[cfg(unix)]
+mod tasks_view;
 mod text_field;
 mod text_selection;
 mod timeline;
 mod view_panel;
+#[cfg(unix)]
+mod wabe_install;
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -189,7 +196,12 @@ gpui_kit::assets::icon_assets!(
         ChevronRight,
         Lightbulb,
         RefreshCw,
-        Sparkles
+        Sparkles,
+        // The rail and the tasks.
+        ListTodo,
+        List,
+        Pencil,
+        Copy
     ]
 );
 
@@ -280,6 +292,8 @@ fn main() -> std::process::ExitCode {
         // a slash any more. Esc outside a field closes the search just as in
         // the search field (there the field passes it up).
         cx.bind_keys(mailbox_keys());
+        #[cfg(unix)]
+        cx.bind_keys(module_rail::module_keys());
         cx.bind_keys(drafts::compose_keys());
         cx.bind_keys(text_field::field_keys());
         editor::bind_keys(cx);
@@ -1415,6 +1429,14 @@ struct Mailbox {
     _search: Subscription,
     /// Selection, dragging, undo, snooze (`drag.rs`).
     filing: drag::Drag,
+    /// All, private or business: which accounts and lists are shown
+    /// (`area_switch.rs`).
+    area: mail_tasks::AreaFilter,
+    /// Mail or tasks (`module_rail.rs`), and the tasks (`tasks_view.rs`).
+    #[cfg(unix)]
+    module: module_rail::AppModule,
+    #[cfg(unix)]
+    tasks: Entity<tasks_view::TasksView>,
 }
 
 impl Mailbox {
@@ -1453,6 +1475,27 @@ impl Mailbox {
         });
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
+        // A field can vanish with the focus in it, e.g. when the Wabe stops.
+        // Without a focus no shortcut would arrive any more.
+        cx.on_focus_lost(window, |this, window, cx| {
+            window.focus(&this.focus_handle, cx)
+        })
+        .detach();
+
+        let area = area_switch::read_from(&area_switch::file(&data_dir()));
+        #[cfg(unix)]
+        let tasks = cx.new(|cx| {
+            tasks_view::TasksView::new(mail_tasks::link::own_socket(), area, window, cx)
+        });
+        #[cfg(unix)]
+        cx.subscribe_in(&tasks, window, |this, _, event, window, cx| match event {
+            tasks_view::TasksEvent::AreaChosen(filter) => this.choose_area(*filter, window, cx),
+            tasks_view::TasksEvent::OpenSettings => {
+                let account = this.selected_account.clone();
+                this.open_settings(account, window, cx);
+            }
+        })
+        .detach();
 
         let mut mailbox = Self {
             runtime,
@@ -1557,6 +1600,11 @@ impl Mailbox {
             focus_handle,
             _search: search,
             filing: Default::default(),
+            area,
+            #[cfg(unix)]
+            module: module_rail::AppModule::read_from(&module_rail::AppModule::file(&data_dir())),
+            #[cfg(unix)]
+            tasks,
         };
         let itself = cx.weak_entity();
         window.on_window_should_close(cx, move |_window, cx| {
@@ -1923,6 +1971,9 @@ impl Mailbox {
         if self.settings.is_some() {
             self.close_settings(cx);
         }
+        #[cfg(unix)]
+        self.show_module(module_rail::AppModule::Mail, window, cx);
+        self.uncover_account(&notified.account_id, window, cx);
         if self.selected_account.as_deref() != Some(notified.account_id.as_str()) {
             // Another account: selecting it opens its inbox.
             self.collapse_account(&notified.account_id, true, window, cx);
@@ -2393,6 +2444,7 @@ impl Mailbox {
                     if let Some(id) = only {
                         this.choose_account(id, window, cx);
                     }
+                    this.settle_area(window, cx);
                     // Without an account there is nothing else to do.
                     if none && this.settings.is_none() {
                         this.open_settings(None, window, cx);
@@ -4014,10 +4066,25 @@ impl Mailbox {
 impl Render for Mailbox {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.window_width = f32::from(window.viewport_size().width);
-        let root = self.follow_drag(h_flex(), cx);
+        #[cfg(unix)]
+        {
+            self.window_width -= module_rail::WIDTH;
+        }
+        let root = h_flex();
+        #[cfg(unix)]
+        let root = root
+            .key_context(self.module.key_context())
+            .on_action(cx.listener(|this, _: &module_rail::ShowMail, window, cx| {
+                this.show_module(module_rail::AppModule::Mail, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &module_rail::ShowTasks, window, cx| {
+                this.show_module(module_rail::AppModule::Tasks, window, cx)
+            }))
+            .child(self.module_rail(cx));
+        #[cfg(not(unix))]
+        let root = root.key_context("Mailbox");
         root.size_full()
             .track_focus(&self.focus_handle)
-            .key_context("Mailbox")
             .on_action(cx.listener(|this, _: &OpenSearch, window, cx| this.open_search(window, cx)))
             .on_action(cx.listener(|this, _: &Escape, window, cx| {
                 // First Esc closes the prompt before a link.
@@ -4055,29 +4122,39 @@ impl Render for Mailbox {
             )
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            // The settings have their own navigation (#11742).
-            .when(self.settings.is_none(), |row| {
-                row.child(self.column_accounts(cx))
-            })
-            .when(self.settings.is_some(), |row| {
-                row.child(self.column_settings(cx))
-            })
-            .when(self.settings.is_none(), |row| {
-                row.child(self.column_threads(cx))
-                    .child(if self.compose.is_some() {
-                        self.column_compose(cx).into_any_element()
-                    } else if let Some(review) = self.column_folder_review(cx) {
-                        review
-                    } else if self.selected_thread.is_some() {
-                        self.column_thread(window, cx).into_any_element()
-                    } else {
-                        self.column_empty(cx).into_any_element()
-                    })
-            })
+            .child(self.columns(window, cx))
     }
 }
 
 impl Mailbox {
+    /// What stands beside the rail.
+    fn columns(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        #[cfg(unix)]
+        if self.settings.is_none() && self.module == module_rail::AppModule::Tasks {
+            return self.tasks.clone().into_any_element();
+        }
+        let row = pane_widths::follow_drag(h_flex(), self.drags, cx)
+            .flex_1()
+            .min_w_0()
+            .h_full();
+        // The settings have their own navigation (#11742).
+        if self.settings.is_some() {
+            return row.child(self.column_settings(cx)).into_any_element();
+        }
+        row.child(self.column_accounts(cx))
+            .child(self.column_threads(cx))
+            .child(if self.compose.is_some() {
+                self.column_compose(cx).into_any_element()
+            } else if let Some(review) = self.column_folder_review(cx) {
+                review
+            } else if self.selected_thread.is_some() {
+                self.column_thread(window, cx).into_any_element()
+            } else {
+                self.column_empty(cx).into_any_element()
+            })
+            .into_any_element()
+    }
+
     /// The sidebar: "Neue E-Mail" at the top, below it each account's
     /// folders, the settings at the bottom. System folders first and in a
     /// fixed order — an inbox that sits at the top with one provider and
@@ -4091,9 +4168,24 @@ impl Mailbox {
 
         if self.accounts.is_empty() {
             list = list.child(div().px_2().child(quiet(mail_texts::no_account_yet(), cx)));
+        } else if !self
+            .accounts
+            .iter()
+            .any(|account| area_switch::shows(self.area, account))
+        {
+            list = list.child(
+                div()
+                    .px_2()
+                    .child(quiet(mail_texts::no_account_in_area(), cx)),
+            );
         }
 
-        for (index, account) in self.accounts.iter().enumerate() {
+        for (index, account) in self
+            .accounts
+            .iter()
+            .enumerate()
+            .filter(|(_, account)| area_switch::shows(self.area, account))
+        {
             let chosen = self.selected_account.as_deref() == Some(account.id.as_str());
             let id = account.id.clone();
             let log_in = matches!(account.health, Health::LoginRequired { .. });
@@ -4255,6 +4347,14 @@ impl Mailbox {
                 }
             }));
 
+        let mailbox = cx.entity().downgrade();
+        let switch = area_switch::area_switch(
+            self.area,
+            move |filter, window, cx| {
+                let _ = mailbox.update(cx, |this, cx| this.choose_area(filter, window, cx));
+            },
+            cx,
+        );
         let new = Button::new("neue-mail") // i18n: keep — element id
             .primary()
             .w_full()
@@ -4274,7 +4374,7 @@ impl Mailbox {
             .flex_shrink_0()
             .bg(cx.theme().sidebar)
             .text_color(cx.theme().sidebar_foreground)
-            .child(div().p_3().child(new))
+            .child(v_flex().p_3().gap_2().child(switch).child(new))
             .child(
                 div()
                     .id("spalte-konten")
@@ -4289,7 +4389,7 @@ impl Mailbox {
                     .border_color(cx.theme().sidebar_border)
                     .child(settings),
             )
-            .child(self.divider(pane_widths::Edge::Sidebar, cx))
+            .child(pane_widths::divider(pane_widths::Edge::Sidebar, cx))
     }
 
     /// A row of the sidebar: icon, name, the count on the right.
@@ -4455,7 +4555,7 @@ impl Mailbox {
                     &self.hits_scroll,
                 ))
                 .child(self.server_search_bar(cx))
-                .child(self.divider(pane_widths::Edge::List, cx));
+                .child(pane_widths::divider(pane_widths::Edge::List, cx));
         }
 
         let empty = if self.selected_folder.is_none() {
@@ -4516,7 +4616,7 @@ impl Mailbox {
             .children(self.refused_bars(cx))
             .children(self.undo_bar(cx))
             .children(self.folder_review_bar(cx))
-            .child(self.divider(pane_widths::Edge::List, cx))
+            .child(pane_widths::divider(pane_widths::Edge::List, cx))
     }
 
     /// Below the hits: the button for the search on the server, as long as

@@ -97,7 +97,7 @@ impl PaneWidths {
     }
 
     /// While `edge` is dragged, the pointer is at `x` (from the left edge of
-    /// the window). The new width stays within its bounds and leaves the
+    /// the sidebar). The new width stays within its bounds and leaves the
     /// reading view `READING_MIN`, as far as the window allows; the other
     /// column stays as it is.
     pub(crate) fn drag(&mut self, edge: Edge, x: f32, window: f32) {
@@ -184,67 +184,81 @@ impl Render for DragImage {
     }
 }
 
+/// A view with a sidebar and a list, both with a divider.
+pub(crate) trait Paned: Sized + 'static {
+    /// The widths, and whether a divider is being dragged right now.
+    fn panes(&mut self) -> (&mut PaneWidths, &mut bool);
+    /// The dragging is over: save.
+    fn save_pane_widths(&mut self, cx: &mut Context<Self>);
+}
+
+/// The divider at the right edge of a column. The column must carry it as
+/// its last child and has no right border of its own: the hairline of
+/// the divider is its border.
+///
+/// Drawn by gpui-kit (column cursor, hairline, when grabbed the pill in
+/// the colors of the scheme); what dragging changes is handled by the
+/// view itself (`follow_drag`).
+pub(crate) fn divider<V: Paned>(edge: Edge, cx: &mut Context<V>) -> impl IntoElement + use<V> {
+    let id = match edge {
+        Edge::Sidebar => "trennlinie-leiste",
+        Edge::List => "trennlinie-liste",
+    };
+    resize_handle::<Edge, DragImage>(id, Axis::Horizontal)
+        .inside(HandleEdge::Trailing)
+        .on_drag(edge, |_, _, _, cx| cx.new(|_| DragImage))
+        .on_double_click(cx.listener(move |this: &mut V, _, _, cx| {
+            this.panes().0.reset(edge);
+            this.save_pane_widths(cx);
+        }))
+}
+
+/// For the element that holds the columns, the sidebar at its left edge:
+/// follows the pointer while a divider is dragged, and saves the widths on
+/// release — even if the pointer is no longer over any column by then.
+pub(crate) fn follow_drag<V: Paned>(columns: Div, drags: bool, cx: &mut Context<V>) -> Div {
+    let columns = columns.on_drag_move(cx.listener(
+        |this: &mut V, event: &DragMoveEvent<Edge>, _window, cx| {
+            let edge = *event.drag(cx);
+            let x = f32::from(event.event.position.x - event.bounds.left());
+            let (pane_widths, drags) = this.panes();
+            let before = *pane_widths;
+            pane_widths.drag(edge, x, f32::from(event.bounds.size.width));
+            *drags = true;
+            if *pane_widths != before {
+                cx.notify();
+            }
+        },
+    ));
+    if !drags {
+        return columns;
+    }
+    let view = cx.entity().downgrade();
+    columns.cursor_col_resize().child(
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                    if phase.bubble() {
+                        let _ = view.update(cx, |this, cx| this.save_pane_widths(cx));
+                    }
+                });
+            },
+        )
+        .absolute(),
+    )
+}
+
 impl Mailbox {
     /// The widths in the window, as `render` last measured it.
     pub(crate) fn widths(&self) -> Widths {
         self.pane_widths.widths(self.window_width)
     }
+}
 
-    /// The divider at the right edge of a column. The column must carry it as
-    /// its last child and has no right border of its own: the hairline of
-    /// the divider is its border.
-    ///
-    /// Drawn by gpui-kit (column cursor, hairline, when grabbed the pill in
-    /// the colors of the scheme); what dragging changes is handled by the
-    /// `Mailbox` itself (`follow_drag`).
-    pub(crate) fn divider(&self, edge: Edge, cx: &mut Context<Self>) -> impl IntoElement {
-        let id = match edge {
-            Edge::Sidebar => "trennlinie-leiste",
-            Edge::List => "trennlinie-liste",
-        };
-        resize_handle::<Edge, DragImage>(id, Axis::Horizontal)
-            .inside(HandleEdge::Trailing)
-            .on_drag(edge, |_, _, _, cx| cx.new(|_| DragImage))
-            .on_double_click(cx.listener(move |this, _, _, cx| {
-                this.pane_widths.reset(edge);
-                this.save_pane_widths(cx);
-            }))
-    }
-
-    /// For the root of the window: follows the pointer while a divider is
-    /// dragged, and saves the widths on release — even if the pointer is no
-    /// longer over any column by then.
-    pub(crate) fn follow_drag(&self, root: Div, cx: &mut Context<Self>) -> Div {
-        let root = root.on_drag_move(cx.listener(
-            |this, event: &DragMoveEvent<Edge>, _window, cx| {
-                let edge = *event.drag(cx);
-                let x = f32::from(event.event.position.x - event.bounds.left());
-                let before = this.pane_widths;
-                this.pane_widths
-                    .drag(edge, x, f32::from(event.bounds.size.width));
-                this.drags = true;
-                if this.pane_widths != before {
-                    cx.notify();
-                }
-            },
-        ));
-        if !self.drags {
-            return root;
-        }
-        let mailbox = cx.entity().downgrade();
-        root.cursor_col_resize().child(
-            canvas(
-                |_, _, _| {},
-                move |_, _, window, _| {
-                    window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
-                        if phase.bubble() {
-                            let _ = mailbox.update(cx, |this, cx| this.save_pane_widths(cx));
-                        }
-                    });
-                },
-            )
-            .absolute(),
-        )
+impl Paned for Mailbox {
+    fn panes(&mut self) -> (&mut PaneWidths, &mut bool) {
+        (&mut self.pane_widths, &mut self.drags)
     }
 
     fn save_pane_widths(&mut self, cx: &mut Context<Self>) {

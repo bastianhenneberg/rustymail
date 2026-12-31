@@ -1,0 +1,38 @@
+[package]
+name = "mail-tasks"
+description = "The tasks of the Wabe for RustyMail: connection, state and commands. No user interface."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+# A stand-in for the Wabe's socket, and the guard that keeps a test build away
+# from every socket outside the temporary directory.
+test-support = []
+# The tests against the real daemon (`tests/against_the_wabe.rs`), in a run of
+# their own: the `wabe` crate compiles the trace level of `tracing` out, and
+# Cargo joins features over the whole run. Beside it, the test that listens for
+# passwords in the log (`mail-proto`, `no_secret_in_log`) would be deaf.
+real-wabe = ["dep:wabe", "test-support"]
+
+[dependencies]
+mail-texts.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+# The Wabe listens on a Unix socket; Windows has none of this.
+[target.'cfg(unix)'.dependencies]
+wabe-core.workspace = true
+wabe-client.workspace = true
+# Only for `real-wabe`, never in the program.
+wabe = { workspace = true, features = ["test-support"], optional = true }
+
+[target.'cfg(unix)'.dev-dependencies]
+tempfile = "3.27"
+
+[[test]]
+name = "against_the_wabe"
+required-features = ["real-wabe"]

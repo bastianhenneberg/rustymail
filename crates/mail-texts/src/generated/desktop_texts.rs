@@ -241,6 +241,32 @@ pub fn archived_desktop_in(language: Language, count: u64) -> String {
     }
 }
 
+/// Alle
+pub fn area_all() -> &'static str {
+    area_all_in(crate::language())
+}
+
+/// [`area_all`] in a given language.
+pub fn area_all_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Alle",
+        Language::English => "All",
+    }
+}
+
+/// Welche Konten und Aufgaben zu sehen sind
+pub fn area_switch_hint() -> &'static str {
+    area_switch_hint_in(crate::language())
+}
+
+/// [`area_switch_hint`] in a given language.
+pub fn area_switch_hint_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Welche Konten und Aufgaben zu sehen sind",
+        Language::English => "Which accounts and tasks are shown",
+    }
+}
+
 /// Frage Ollama nach seinen Modellen …
 pub fn asking_ollama_models() -> &'static str {
     asking_ollama_models_in(crate::language())
@@ -2622,6 +2648,32 @@ pub fn model_example_field_in(language: Language) -> &'static str {
     }
 }
 
+/// Mail
+pub fn module_mail() -> &'static str {
+    module_mail_in(crate::language())
+}
+
+/// [`module_mail`] in a given language.
+pub fn module_mail_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Mail",
+        Language::English => "Mail",
+    }
+}
+
+/// Aufgaben
+pub fn module_tasks() -> &'static str {
+    module_tasks_in(crate::language())
+}
+
+/// [`module_tasks`] in a given language.
+pub fn module_tasks_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Aufgaben",
+        Language::English => "Tasks",
+    }
+}
+
 /// {month} {year}
 ///
 /// Heading of the snooze calendar.
@@ -2928,6 +2980,19 @@ pub fn newest_hits_in(language: Language, count: u64) -> String {
     match language {
         Language::German => format!("die neuesten {count}", count = count),
         Language::English => format!("the newest {count}", count = count),
+    }
+}
+
+/// Kein Konto in diesem Bereich.
+pub fn no_account_in_area() -> &'static str {
+    no_account_in_area_in(crate::language())
+}
+
+/// [`no_account_in_area`] in a given language.
+pub fn no_account_in_area_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Kein Konto in diesem Bereich.",
+        Language::English => "No account in this area.",
     }
 }
 
@@ -4463,6 +4528,671 @@ pub fn target_switched_on_at_in(language: Language, target: impl std::fmt::Displ
     }
 }
 
+/// Aufschlüsselung
+pub fn task_breakdown() -> &'static str {
+    task_breakdown_in(crate::language())
+}
+
+/// [`task_breakdown`] in a given language.
+pub fn task_breakdown_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Aufschlüsselung",
+        Language::English => "Breakdown",
+    }
+}
+
+/// Fällig
+pub fn task_due() -> &'static str {
+    task_due_in(crate::language())
+}
+
+/// [`task_due`] in a given language.
+pub fn task_due_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Fällig",
+        Language::English => "Due",
+    }
+}
+
+/// TT.MM.JJJJ
+pub fn task_due_format() -> &'static str {
+    task_due_format_in(crate::language())
+}
+
+/// [`task_due_format`] in a given language.
+pub fn task_due_format_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "TT.MM.JJJJ",
+        Language::English => "YYYY-MM-DD",
+    }
+}
+
+/// Das ist kein Datum. Beispiel: 24.12.2027
+pub fn task_due_not_a_date() -> &'static str {
+    task_due_not_a_date_in(crate::language())
+}
+
+/// [`task_due_not_a_date`] in a given language.
+pub fn task_due_not_a_date_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Das ist kein Datum. Beispiel: 24.12.2027",
+        Language::English => "This is not a date. Example: 2027-12-24",
+    }
+}
+
+/// Alter
+pub fn task_factor_age() -> &'static str {
+    task_factor_age_in(crate::language())
+}
+
+/// [`task_factor_age`] in a given language.
+pub fn task_factor_age_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Alter",
+        Language::English => "Age",
+    }
+}
+
+/// Wartet auf eine andere Aufgabe
+pub fn task_factor_blocked() -> &'static str {
+    task_factor_blocked_in(crate::language())
+}
+
+/// [`task_factor_blocked`] in a given language.
+pub fn task_factor_blocked_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Wartet auf eine andere Aufgabe",
+        Language::English => "Waits for another task",
+    }
+}
+
+/// Hält eine andere Aufgabe auf
+pub fn task_factor_blocking() -> &'static str {
+    task_factor_blocking_in(crate::language())
+}
+
+/// [`task_factor_blocking`] in a given language.
+pub fn task_factor_blocking_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Hält eine andere Aufgabe auf",
+        Language::English => "Holds up another task",
+    }
+}
+
+/// Als Nächstes
+pub fn task_factor_next() -> &'static str {
+    task_factor_next_in(crate::language())
+}
+
+/// [`task_factor_next`] in a given language.
+pub fn task_factor_next_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Als Nächstes",
+        Language::English => "Up next",
+    }
+}
+
+/// Eingang
+///
+/// Name of the first list of a space, the word the Wabe's command line uses.
+pub fn task_list_base() -> &'static str {
+    task_list_base_in(crate::language())
+}
+
+/// [`task_list_base`] in a given language.
+pub fn task_list_base_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Eingang",
+        Language::English => "Inbox",
+    }
+}
+
+/// Name der Liste
+pub fn task_list_name() -> &'static str {
+    task_list_name_in(crate::language())
+}
+
+/// [`task_list_name`] in a given language.
+pub fn task_list_name_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Name der Liste",
+        Language::English => "Name of the list",
+    }
+}
+
+/// Neue Liste
+pub fn task_list_new() -> &'static str {
+    task_list_new_in(crate::language())
+}
+
+/// [`task_list_new`] in a given language.
+pub fn task_list_new_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Neue Liste",
+        Language::English => "New list",
+    }
+}
+
+/// Liste umbenennen
+pub fn task_list_rename() -> &'static str {
+    task_list_rename_in(crate::language())
+}
+
+/// [`task_list_rename`] in a given language.
+pub fn task_list_rename_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Liste umbenennen",
+        Language::English => "Rename list",
+    }
+}
+
+/// Privat oder geschäftlich?
+pub fn task_list_which_area() -> &'static str {
+    task_list_which_area_in(crate::language())
+}
+
+/// [`task_list_which_area`] in a given language.
+pub fn task_list_which_area_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Privat oder geschäftlich?",
+        Language::English => "Private or business?",
+    }
+}
+
+/// Neue Aufgabe …
+pub fn task_new() -> &'static str {
+    task_new_in(crate::language())
+}
+
+/// [`task_new`] in a given language.
+pub fn task_new_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Neue Aufgabe …",
+        Language::English => "New task …",
+    }
+}
+
+/// Keine Aufgabe ausgewählt
+pub fn task_none_selected() -> &'static str {
+    task_none_selected_in(crate::language())
+}
+
+/// [`task_none_selected`] in a given language.
+pub fn task_none_selected_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Keine Aufgabe ausgewählt",
+        Language::English => "No task selected",
+    }
+}
+
+/// Notiz
+pub fn task_notes() -> &'static str {
+    task_notes_in(crate::language())
+}
+
+/// [`task_notes`] in a given language.
+pub fn task_notes_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Notiz",
+        Language::English => "Note",
+    }
+}
+
+/// Ordnen
+pub fn task_order() -> &'static str {
+    task_order_in(crate::language())
+}
+
+/// [`task_order`] in a given language.
+pub fn task_order_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Ordnen",
+        Language::English => "Order",
+    }
+}
+
+/// von Hand
+pub fn task_order_manual() -> &'static str {
+    task_order_manual_in(crate::language())
+}
+
+/// [`task_order_manual`] in a given language.
+pub fn task_order_manual_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "von Hand",
+        Language::English => "by hand",
+    }
+}
+
+/// nach Dringlichkeit
+pub fn task_order_urgency() -> &'static str {
+    task_order_urgency_in(crate::language())
+}
+
+/// [`task_order_urgency`] in a given language.
+pub fn task_order_urgency_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "nach Dringlichkeit",
+        Language::English => "by urgency",
+    }
+}
+
+/// Priorität
+pub fn task_priority() -> &'static str {
+    task_priority_in(crate::language())
+}
+
+/// [`task_priority`] in a given language.
+pub fn task_priority_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Priorität",
+        Language::English => "Priority",
+    }
+}
+
+/// Hoch
+pub fn task_priority_high() -> &'static str {
+    task_priority_high_in(crate::language())
+}
+
+/// [`task_priority_high`] in a given language.
+pub fn task_priority_high_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Hoch",
+        Language::English => "High",
+    }
+}
+
+/// Niedrig
+pub fn task_priority_low() -> &'static str {
+    task_priority_low_in(crate::language())
+}
+
+/// [`task_priority_low`] in a given language.
+pub fn task_priority_low_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Niedrig",
+        Language::English => "Low",
+    }
+}
+
+/// Mittel
+pub fn task_priority_medium() -> &'static str {
+    task_priority_medium_in(crate::language())
+}
+
+/// [`task_priority_medium`] in a given language.
+pub fn task_priority_medium_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Mittel",
+        Language::English => "Medium",
+    }
+}
+
+/// Keine
+pub fn task_priority_none() -> &'static str {
+    task_priority_none_in(crate::language())
+}
+
+/// [`task_priority_none`] in a given language.
+pub fn task_priority_none_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Keine",
+        Language::English => "None",
+    }
+}
+
+/// Dringend
+pub fn task_priority_urgent() -> &'static str {
+    task_priority_urgent_in(crate::language())
+}
+
+/// [`task_priority_urgent`] in a given language.
+pub fn task_priority_urgent_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Dringend",
+        Language::English => "Urgent",
+    }
+}
+
+/// Status
+pub fn task_status() -> &'static str {
+    task_status_in(crate::language())
+}
+
+/// [`task_status`] in a given language.
+pub fn task_status_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Status",
+        Language::English => "Status",
+    }
+}
+
+/// Abgebrochen
+pub fn task_status_cancelled() -> &'static str {
+    task_status_cancelled_in(crate::language())
+}
+
+/// [`task_status_cancelled`] in a given language.
+pub fn task_status_cancelled_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Abgebrochen",
+        Language::English => "Cancelled",
+    }
+}
+
+/// Erledigt
+pub fn task_status_done() -> &'static str {
+    task_status_done_in(crate::language())
+}
+
+/// [`task_status_done`] in a given language.
+pub fn task_status_done_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Erledigt",
+        Language::English => "Done",
+    }
+}
+
+/// In Arbeit
+pub fn task_status_in_progress() -> &'static str {
+    task_status_in_progress_in(crate::language())
+}
+
+/// [`task_status_in_progress`] in a given language.
+pub fn task_status_in_progress_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "In Arbeit",
+        Language::English => "In progress",
+    }
+}
+
+/// Offen
+pub fn task_status_open() -> &'static str {
+    task_status_open_in(crate::language())
+}
+
+/// [`task_status_open`] in a given language.
+pub fn task_status_open_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Offen",
+        Language::English => "Open",
+    }
+}
+
+/// Wartet
+pub fn task_status_waiting() -> &'static str {
+    task_status_waiting_in(crate::language())
+}
+
+/// [`task_status_waiting`] in a given language.
+pub fn task_status_waiting_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Wartet",
+        Language::English => "Waiting",
+    }
+}
+
+/// Titel
+pub fn task_title() -> &'static str {
+    task_title_in(crate::language())
+}
+
+/// [`task_title`] in a given language.
+pub fn task_title_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Titel",
+        Language::English => "Title",
+    }
+}
+
+/// Morgen
+pub fn task_tomorrow() -> &'static str {
+    task_tomorrow_in(crate::language())
+}
+
+/// [`task_tomorrow`] in a given language.
+pub fn task_tomorrow_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Morgen",
+        Language::English => "Tomorrow",
+    }
+}
+
+/// Dringlichkeit
+pub fn task_urgency() -> &'static str {
+    task_urgency_in(crate::language())
+}
+
+/// [`task_urgency`] in a given language.
+pub fn task_urgency_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Dringlichkeit",
+        Language::English => "Urgency",
+    }
+}
+
+/// für alle geschäftlichen Listen
+pub fn task_urgency_business() -> &'static str {
+    task_urgency_business_in(crate::language())
+}
+
+/// [`task_urgency_business`] in a given language.
+pub fn task_urgency_business_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "für alle geschäftlichen Listen",
+        Language::English => "for all business lists",
+    }
+}
+
+/// für alle privaten Listen
+pub fn task_urgency_private() -> &'static str {
+    task_urgency_private_in(crate::language())
+}
+
+/// [`task_urgency_private`] in a given language.
+pub fn task_urgency_private_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "für alle privaten Listen",
+        Language::English => "for all private lists",
+    }
+}
+
+/// Geschäftliche Aufgaben brauchen eine neuere Wabe.
+pub fn tasks_business_missing() -> &'static str {
+    tasks_business_missing_in(crate::language())
+}
+
+/// [`tasks_business_missing`] in a given language.
+pub fn tasks_business_missing_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Geschäftliche Aufgaben brauchen eine neuere Wabe.",
+        Language::English => "Business tasks need a newer Wabe.",
+    }
+}
+
+/// Verbindung zur Wabe …
+pub fn tasks_connecting() -> &'static str {
+    tasks_connecting_in(crate::language())
+}
+
+/// [`tasks_connecting`] in a given language.
+pub fn tasks_connecting_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Verbindung zur Wabe …",
+        Language::English => "Connecting to the Wabe …",
+    }
+}
+
+/// Die Aufgaben sind beschädigt. Im Terminal sagt wabe check records, was kaputt ist.
+pub fn tasks_damaged() -> &'static str {
+    tasks_damaged_in(crate::language())
+}
+
+/// [`tasks_damaged`] in a given language.
+pub fn tasks_damaged_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Die Aufgaben sind beschädigt. Im Terminal sagt wabe check records, was kaputt ist.",
+        Language::English => "The tasks are damaged. In a terminal, wabe check records says what is broken.",
+    }
+}
+
+/// Das hat nicht geklappt.
+pub fn tasks_failed() -> &'static str {
+    tasks_failed_in(crate::language())
+}
+
+/// [`tasks_failed`] in a given language.
+pub fn tasks_failed_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Das hat nicht geklappt.",
+        Language::English => "That did not work.",
+    }
+}
+
+/// Das hat nicht geklappt: {reason}
+pub fn tasks_failed_because(reason: impl std::fmt::Display) -> String {
+    tasks_failed_because_in(crate::language(), reason)
+}
+
+/// [`tasks_failed_because`] in a given language.
+pub fn tasks_failed_because_in(language: Language, reason: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("Das hat nicht geklappt: {reason}", reason = reason),
+        Language::English => format!("That did not work: {reason}", reason = reason),
+    }
+}
+
+/// Erledigt ({count})
+pub fn tasks_finished(count: u64) -> String {
+    tasks_finished_in(crate::language(), count)
+}
+
+/// [`tasks_finished`] in a given language.
+pub fn tasks_finished_in(language: Language, count: u64) -> String {
+    match language {
+        Language::German => format!("Erledigt ({count})", count = count),
+        Language::English => format!("Done ({count})", count = count),
+    }
+}
+
+/// RustyMail wurde von einem Agenten gestartet und darf die Aufgaben nicht sehen.
+pub fn tasks_forbidden() -> &'static str {
+    tasks_forbidden_in(crate::language())
+}
+
+/// [`tasks_forbidden`] in a given language.
+pub fn tasks_forbidden_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "RustyMail wurde von einem Agenten gestartet und darf die Aufgaben nicht sehen.",
+        Language::English => "RustyMail was started by an agent and may not see the tasks.",
+    }
+}
+
+/// In der Wabe ist niemand angemeldet. In einem Terminal eingeben:
+pub fn tasks_log_in() -> &'static str {
+    tasks_log_in_in(crate::language())
+}
+
+/// [`tasks_log_in`] in a given language.
+pub fn tasks_log_in_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "In der Wabe ist niemand angemeldet. In einem Terminal eingeben:",
+        Language::English => "Nobody is logged in at the Wabe. Enter in a terminal:",
+    }
+}
+
+/// Für Aufgaben braucht RustyMail die Wabe.
+pub fn tasks_need_wabe() -> &'static str {
+    tasks_need_wabe_in(crate::language())
+}
+
+/// [`tasks_need_wabe`] in a given language.
+pub fn tasks_need_wabe_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Für Aufgaben braucht RustyMail die Wabe.",
+        Language::English => "RustyMail needs the Wabe for tasks.",
+    }
+}
+
+/// Keine offenen Aufgaben
+pub fn tasks_none_open() -> &'static str {
+    tasks_none_open_in(crate::language())
+}
+
+/// [`tasks_none_open`] in a given language.
+pub fn tasks_none_open_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Keine offenen Aufgaben",
+        Language::English => "No open tasks",
+    }
+}
+
+/// Die Wabe antwortet nicht.
+pub fn tasks_not_answering() -> &'static str {
+    tasks_not_answering_in(crate::language())
+}
+
+/// [`tasks_not_answering`] in a given language.
+pub fn tasks_not_answering_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Die Wabe antwortet nicht.",
+        Language::English => "The Wabe does not answer.",
+    }
+}
+
+/// Die Wabe läuft nicht.
+pub fn tasks_not_running() -> &'static str {
+    tasks_not_running_in(crate::language())
+}
+
+/// [`tasks_not_running`] in a given language.
+pub fn tasks_not_running_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Die Wabe läuft nicht.",
+        Language::English => "The Wabe is not running.",
+    }
+}
+
+/// Priorität, Status und Dringlichkeit brauchen eine neuere Wabe.
+pub fn tasks_old_wabe() -> &'static str {
+    tasks_old_wabe_in(crate::language())
+}
+
+/// [`tasks_old_wabe`] in a given language.
+pub fn tasks_old_wabe_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Priorität, Status und Dringlichkeit brauchen eine neuere Wabe.",
+        Language::English => "Priority, status and urgency need a newer Wabe.",
+    }
+}
+
+/// Eine neuere Wabe hat das geschrieben. Hier lässt es sich nur ansehen.
+pub fn tasks_read_only() -> &'static str {
+    tasks_read_only_in(crate::language())
+}
+
+/// [`tasks_read_only`] in a given language.
+pub fn tasks_read_only_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Eine neuere Wabe hat das geschrieben. Hier lässt es sich nur ansehen.",
+        Language::English => "A newer Wabe wrote this. Here it can only be viewed.",
+    }
+}
+
+/// Diese Wabe kennt noch keine Aufgaben.
+pub fn tasks_too_old() -> &'static str {
+    tasks_too_old_in(crate::language())
+}
+
+/// [`tasks_too_old`] in a given language.
+pub fn tasks_too_old_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Diese Wabe kennt noch keine Aufgaben.",
+        Language::English => "This Wabe does not know tasks yet.",
+    }
+}
+
 /// Reihenfolge gilt bis zum Beenden — speichern ging nicht: {error}
 pub fn time_order_not_saved(error: impl std::fmt::Display) -> String {
     time_order_not_saved_in(crate::language(), error)
@@ -4551,6 +5281,71 @@ pub fn username_field_in(language: Language) -> &'static str {
     match language {
         Language::German => "Benutzername (leer = Adresse)",
         Language::English => "User name (empty = address)",
+    }
+}
+
+/// Installieren
+pub fn wabe_install() -> &'static str {
+    wabe_install_in(crate::language())
+}
+
+/// [`wabe_install`] in a given language.
+pub fn wabe_install_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Installieren",
+        Language::English => "Install",
+    }
+}
+
+/// Auf diesem System lässt sich die Wabe nicht einrichten.
+pub fn wabe_not_here() -> &'static str {
+    wabe_not_here_in(crate::language())
+}
+
+/// [`wabe_not_here`] in a given language.
+pub fn wabe_not_here_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Auf diesem System lässt sich die Wabe nicht einrichten.",
+        Language::English => "The Wabe cannot be set up on this system.",
+    }
+}
+
+/// Die Wabe gehört der Paketverwaltung. Bitte dort aktualisieren.
+pub fn wabe_of_package_manager() -> &'static str {
+    wabe_of_package_manager_in(crate::language())
+}
+
+/// [`wabe_of_package_manager`] in a given language.
+pub fn wabe_of_package_manager_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Die Wabe gehört der Paketverwaltung. Bitte dort aktualisieren.",
+        Language::English => "The Wabe belongs to the package manager. Please update it there.",
+    }
+}
+
+/// Wabe wird eingerichtet …
+pub fn wabe_setting_up() -> &'static str {
+    wabe_setting_up_in(crate::language())
+}
+
+/// [`wabe_setting_up`] in a given language.
+pub fn wabe_setting_up_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Wabe wird eingerichtet …",
+        Language::English => "Setting up the Wabe …",
+    }
+}
+
+/// Aktualisieren
+pub fn wabe_update() -> &'static str {
+    wabe_update_in(crate::language())
+}
+
+/// [`wabe_update`] in a given language.
+pub fn wabe_update_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Aktualisieren",
+        Language::English => "Update",
     }
 }
 

@@ -40,6 +40,7 @@ Persisted names stay byte for byte, otherwise existing devices lose their data:
 | `mail-ki` | `mail-ai` | `mail-llm` rejected: Ollama/Anthropic/CLI are all "AI sources" to the user. |
 | `mail-abholer` | `mail-fetcher` | `fetchmail` convention: fetch new mail and hand it on once. |
 | `mail-beweis` | `mail-provenance` | Proves where a mail comes from; `mail-auth` rejected, it would read as login. |
+| Kiste Aufgaben | `mail-tasks` | The tasks of the Wabe, without a user interface. Not `mail_assistant::Task`, see "Tasks (S3)". |
 | `mail-proto`, `mail-store`, `mail-sync`, `mail-crypto`, `mail-html`, `mail-core`, `mail-ffi` | unchanged | already English |
 
 ## Module / file names (R1 crates)
@@ -694,6 +695,38 @@ German; see "What is NOT renamed".
 | Treffer | hits | |
 | offen / zu | is_open / closed | |
 | zuletzt | latest | |
+
+## Tasks (S3)
+
+The tasks lie in the Wabe; RustyMail reads and writes them through its socket (`crates/mail-tasks`).
+Keys that go over the wire are the Wabe's own words and are never translated in code.
+
+| German | English | Note |
+|---|---|---|
+| Aufgabe (in der Wabe) | `TaskView` (from `wabe-core`), task | `mail_assistant::Task` is something else: a to-do the assistant read out of a mail |
+| Modul (Mail, Aufgaben) | `AppModule` (Mail / Tasks), `module_rail.rs` | the whole window switches; always `AppModule`, never bare `module`, that is a Rust module |
+| Aufgabenliste | `TaskList` | on the wire `task_list` |
+| Grundliste (eine je Bereich) | base list, `TaskList::is_base` | the first list of a space, as the Wabe's own command line takes it |
+| Aufgabenansicht | `TasksView`, `tasks_view.rs` | |
+| Stand aller Listen und Aufgaben | `TaskBoard`, `board.rs` | pure state, no input or output |
+| Wabe | Wabe | a proper name, stays |
+| Verbindung zur Wabe | `WabeLink`, `link.rs` | |
+| was diese Wabe kann | `Capabilities` | read from `features` in its hello |
+| Zustand der Aufgaben (Wabe fehlt, läuft nicht …) | `TaskState` | |
+| Bereich der Wabe | `space` | not `area`: an `AccountArea` is mapped to a space |
+| Bereich ohne Plattform (privat, geschäftlich) | `Purpose` (Private / Business) | which space a list belongs to; the word of the Wabe |
+| Bereichsumschalter, Bereichswahl | `area_switch.rs`, `AreaFilter` (All / Private / Business) | one choice for mail and tasks |
+| Leiste (Mail, Aufgaben) | module rail, `module_rail.rs` | at the far left |
+| angemeldet an der Wabe, Lesen und Schreiben | `TaskSession`, `session.rs` | one per space |
+| Hintergrund-Faden für die Wabe | `TaskWorker`, `Request` (in), `Update` (out), `worker.rs` | the window never waits for the socket |
+| Dringlichkeit, Aufschlüsselung | `urgency`, `breakdown` | the Wabe's words |
+| Priorität dringend / hoch / mittel / niedrig | `urgent` / `high` / `medium` / `low` | keys of the Wabe |
+| Status offen / in Arbeit / wartet / erledigt / abgebrochen | `open` / `in_progress` / `waiting` / `done` / `cancelled` | keys of the Wabe |
+| abhaken | complete | sets `done`, never together with `status` |
+| Ordnen nach Dringlichkeit / von Hand | `TaskOrder` (Urgency / Manual) | chosen per list, kept on the device |
+| ziehen (Aufgabe, Liste) | reorder | |
+| Wabe einrichten, heben | set up, lift; `SetUp`, `Outcome`, `wabe_install.rs` | through the Wabe's own `install.sh` |
+| Beilage (die Wabe im Paket) | bundled Wabe | `/usr/lib/rustymail/wabe/` |
 
 ## Database (R5)
 
