@@ -66,9 +66,13 @@ internal fun Nachricht(
     // Eine einzelne Nachricht zuzuklappen liesse nichts zu lesen übrig.
     val zuklappen = { umklappen { it.nachrichtUmklappen(nachricht.id) } }.takeIf { zustand.nachrichten.size > 1 }
     Column(Modifier.fillMaxWidth().background(ownBackground(nachricht))) {
-        Nachrichtenkopf(eintrag, zuklappen, place) {
-            if (options.any) ViewButton(panelOpen, options.shortened) { panelOpen = !panelOpen }
-        }
+        val knopf: (@Composable () -> Unit)? =
+            if (options.any) {
+                { ViewButton(panelOpen, options.shortened) { panelOpen = !panelOpen } }
+            } else {
+                null
+            }
+        Nachrichtenkopf(eintrag, zuklappen, place, knopf)
         AttachmentsAt(AttachmentPlace.ABOVE, nachricht, tools)
         // Über der Mail: Auf dem Grund der App statt auf dem fremden der Mail,
         // und bei langem Verlauf bleibt „Verlauf ausblenden“ in Reichweite.
@@ -100,7 +104,7 @@ private fun Nachrichtenkopf(
     eintrag: Eintrag.Offen,
     zuklappen: (() -> Unit)?,
     place: RailPlace,
-    knopf: @Composable () -> Unit,
+    knopf: (@Composable () -> Unit)?,
 ) {
     val nachricht = eintrag.nachricht
     val antippbar =
@@ -111,13 +115,14 @@ private fun Nachrichtenkopf(
         antippbar
             .fillMaxWidth()
             .rail(railColor(), place.first, place.last, CARD_MIDDLE)
-            .padding(start = 16.dp, end = 4.dp, top = CARD_TOP, bottom = 8.dp),
+            // The button brings its own room around the icon.
+            .padding(start = 16.dp, end = if (knopf == null) 16.dp else 4.dp, top = CARD_TOP, bottom = 8.dp),
     ) {
         Verlaufskreis(nachricht, place.avatar)
         Column(Modifier.padding(start = CONTENT_START - 16.dp - AVATAR).weight(1f)) {
             Kopfzeilen(eintrag, place.timeAbove)
         }
-        knopf()
+        knopf?.invoke()
     }
 }
 

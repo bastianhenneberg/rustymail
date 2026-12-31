@@ -33,6 +33,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
@@ -70,6 +71,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 @RunWith(RobolectricTestRunner::class)
 class GespraechScreenTest {
@@ -676,6 +680,36 @@ class GespraechScreenTest {
         assertEquals(before, sheet())
     }
 
+    /** #2070: Without a button beside it the time stood 4 dp from the edge; now as far as the collapsed rows. */
+    @Test
+    fun the_time_beside_the_sender_keeps_its_distance_from_the_edge() {
+        val first = nachricht("n1", Body.Text("Guten Tag"))
+        val second = nachricht("n2", Body.Text("Danke")).copy(sentAt = first.sentAt + TEN_MINUTES)
+        zeigen(first, second)
+        compose.onNodeWithContentDescription("Anzeige").assertDoesNotExist()
+        val edge = compose.onRoot().getBoundsInRoot().right
+        val time = compose.onNodeWithText(timeOf(second), useUnmergedTree = true).getBoundsInRoot()
+        assertEquals(16f, (edge - time.right).value, 0.5f)
+    }
+
+    /** #2070: With the button the header keeps its 4 dp, the icon inside the button makes the rest. */
+    @Test
+    fun beside_the_button_the_header_stays_as_it_was() {
+        val fold = QuoteFold(null, 0u, "<p>kurz</p>", "Lena Sommer · Werkstatt")
+        val first = nachricht("n1", Body.Text("Guten Tag"))
+        val second =
+            nachricht("n2", Body.Text("Danke")).copy(sentAt = first.sentAt + TEN_MINUTES, quoteFold = fold)
+        zeigen(first, second)
+        val edge = compose.onRoot().getBoundsInRoot().right
+        val button = compose.onNodeWithContentDescription("Anzeige").getBoundsInRoot()
+        val time = compose.onNodeWithText(timeOf(second), useUnmergedTree = true).getBoundsInRoot()
+        assertEquals(4f, (edge - button.right).value, 0.5f)
+        assertEquals(button.left.value, time.right.value, 0.5f)
+    }
+
+    private fun timeOf(message: MessageInfo) =
+        DateTimeFormatter.ofPattern("HH:mm").format(Instant.ofEpochMilli(message.sentAt).atZone(ZoneId.systemDefault()))
+
     /** Jedes Blatt fragt für seine eigene Nachricht: Gleiche `cid:` in zwei Mails sind zwei Bilder. */
     @Test
     fun jedes_blatt_fragt_fuer_seine_nachricht() {
@@ -713,3 +747,6 @@ class GespraechScreenTest {
 
 /** Below the last line of the header, in dp. */
 private const val HEADER_PADDING = 10f
+
+// Two messages of one day in any zone: the second has its time beside the name.
+private const val TEN_MINUTES = 600_000L
