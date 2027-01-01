@@ -9,10 +9,12 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
-use wabe_core::records::{TaskPage, TaskView};
+use wabe_client::Stopper;
+use wabe_core::protocol::ErrorCode;
+use wabe_core::records::{Event, TaskPage, TaskView};
 
-use crate::link::{LinkError, Notice, Stopper};
-use crate::session::{TaskChange, TaskOrder, TaskSession};
+use crate::link::LinkError;
+use crate::session::{Neighbour, TaskChange, TaskOrder, TaskSession};
 use crate::{Capabilities, Purpose, SpaceState, TaskState};
 
 /// The limit for a single step with the Wabe.
@@ -21,8 +23,6 @@ const TIME: Duration = Duration::from_secs(10);
 const AGAIN: Duration = Duration::from_secs(10);
 /// A connection that ended sooner than this is not opened again at once.
 const TOO_SHORT: Duration = Duration::from_secs(1);
-
-const PURPOSES: [Purpose; 2] = [Purpose::Private, Purpose::Business];
 
 /// What the app wants.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +57,11 @@ pub enum Request {
         list_id: String,
         name: String,
     },
+    ReorderList {
+        purpose: Purpose,
+        list_id: String,
+        neighbour: Neighbour,
+    },
     /// The task with the parts of its urgency.
     Explain {
         purpose: Purpose,
@@ -71,7 +76,11 @@ pub enum Request {
 /// What the app hears.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Update {
-    Online(Capabilities),
+    Online {
+        capabilities: Capabilities,
+        /// Purposes of spaces this program does not know.
+        unknown: Vec<String>,
+    },
     /// No tasks at all, and why. The thread tries on by itself.
     Offline(TaskState),
     Space(Purpose, SpaceState),
@@ -268,6 +277,7 @@ impl Run {
             }
             Request::CreateList { .. }
             | Request::RenameList { .. }
+            | Request::ReorderList { .. }
             | Request::SwitchUrgency { .. } => (self.heard)(Update::Failed(why)),
             Request::Explain { .. } | Request::Retry => {}
         }
@@ -285,7 +295,10 @@ impl Run {
             Ok(streams) => streams,
             Err(error) => return End::Lost(error),
         };
-        (self.heard)(Update::Online(session.capabilities()));
+        (self.heard)(Update::Online {
+            capabilities: session.capabilities(),
+            unknown: session.unknown_purposes(),
+        });
         if let Err(error) = self.read(&mut session) {
             return End::Lost(error);
         }
@@ -320,17 +333,19 @@ impl Run {
     /// A thread for each space that waits for changes.
     fn listen(&self, session: &TaskSession) -> Result<Streams, LinkError> {
         let mut streams = Streams(Vec::new());
-        for space in PURPOSES
+        for space in Purpose::ALL
             .into_iter()
             .filter_map(|purpose| session.space(purpose))
         {
-            let mut stream = TaskSession::open(&self.socket, self.time)?.subscribe(space)?;
-            streams.0.push(stream.stopper().map_err(LinkError::Io)?);
+            let events = TaskSession::open(&self.socket, self.time)?.subscribe(space)?;
+            streams.0.push(events.stopper()?);
             let (messages, connection) = (self.messages.clone(), self.connection);
             std::thread::Builder::new()
                 .name("rustymail-tasks-changes".into())
                 .spawn(move || {
-                    while let Ok(Notice::Changed { .. }) = stream.wait() {
+                    // Too slow, someone else logged in, or the Wabe is gone:
+                    // everything else ends the stream.
+                    for _ in events.take_while(|event| matches!(event, Ok(Event::Changed { .. }))) {
                         if messages.send(Message::Changed).is_err() {
                             return;
                         }
@@ -346,7 +361,7 @@ impl Run {
     /// error comes back only if the connection is gone; one space that is
     /// damaged leaves the other.
     fn read(&mut self, session: &mut TaskSession) -> Result<(), LinkError> {
-        for purpose in PURPOSES {
+        for purpose in Purpose::ALL {
             let state = match session.space(purpose).map(str::to_owned) {
                 None => SpaceState::Missing,
                 Some(space) => match read_space(session, purpose, &space) {
@@ -376,7 +391,7 @@ impl Run {
             }),
             Err(error) if is_gone(&error) => return Err(error),
             // The list was thrown away meanwhile; the lists just read say so.
-            Err(error) if error.code() == Some("not_found") => {}
+            Err(error) if error.code() == Some(ErrorCode::NotFound) => {}
             Err(error) => (self.heard)(Update::Failed(TaskState::from(&error))),
         }
         Ok(())
@@ -392,7 +407,16 @@ impl Run {
         match self.try_out(session, &request) {
             Ok(changed) => Ok(changed),
             Err(error) => {
-                self.turn_down(request, TaskState::from(&error));
+                let why = match &error {
+                    // Said of this one task or list: the others are whole, and
+                    // the sentence of the Wabe says so.
+                    LinkError::Refused {
+                        code: ErrorCode::Damaged,
+                        message,
+                    } => TaskState::Failed(message.clone()),
+                    error => TaskState::from(error),
+                };
+                self.turn_down(request, why);
                 if is_gone(&error) {
                     Err(error)
                 } else {
@@ -443,11 +467,7 @@ impl Run {
                 title,
             } => {
                 let space = space(session, *purpose)?;
-                let list_id = match list_id {
-                    Some(id) => id.clone(),
-                    None => session.base_list(&space, mail_texts::task_list_base())?.id,
-                };
-                let task = session.create_task(&space, &list_id, title)?;
+                let task = session.create_task(&space, list_id.as_deref(), title)?;
                 (self.heard)(Update::TaskCreated(Box::new(task)));
             }
             Request::CreateList { purpose, name } => {
@@ -462,6 +482,14 @@ impl Run {
             } => {
                 let space = space(session, *purpose)?;
                 session.rename_list(&space, list_id, name)?;
+            }
+            Request::ReorderList {
+                purpose,
+                list_id,
+                neighbour,
+            } => {
+                let space = space(session, *purpose)?;
+                session.reorder_list(&space, list_id, neighbour.clone())?;
             }
             Request::Explain { purpose, task_id } => {
                 let space = space(session, *purpose)?;
@@ -485,11 +513,7 @@ fn read_space(
 ) -> Result<SpaceState, LinkError> {
     let lists = session.lists(space)?;
     let open: HashMap<String, usize> = session.open_counts(space)?;
-    let urgency = match session.urgency_on(space) {
-        // Settings nobody can read count as switched on.
-        Err(error) if error.code() == Some("settings_unreadable") => Some(true),
-        other => other?,
-    };
+    let urgency = session.urgency_on(space)?;
     Ok(SpaceState::ready(purpose, lists, &open, urgency))
 }
 
@@ -528,7 +552,8 @@ mod tests {
             "updated_at": null, "heads": []})
     }
 
-    /// A Wabe with one list and one task. `more` answers first.
+    /// A Wabe with one list and one task in the private space and nothing in
+    /// the business one. `more` answers first.
     fn wabe(more: impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static) -> FakeWabe {
         FakeWabe::start(move |request| {
             let id = request["id"].clone();
@@ -543,14 +568,23 @@ mod tests {
                     })
                     .collect();
             }
+            let private = request["space"] == "local";
             let ok = match request["op"].as_str().unwrap_or_default() {
                 "login.state" => json!({"logged_in": true, "person_id": null, "name": "Erika",
                     "since": null, "origin": "local", "registered": "Erika"}),
-                "space.list" => json!([{"space": "local", "kind": "local", "agents": "none"}]),
+                "space.list" => json!([
+                    {"space": "local", "kind": "local", "purpose": "private", "agents": "none"},
+                    {"space": "business", "kind": "local", "purpose": "business",
+                        "agents": "none"}]),
+                "task_list.list" if !private => json!({"lists": []}),
                 "task_list.list" => json!({"lists": [{"id": LIST, "name": "Eingang",
-                    "sort_key": "a0", "trashed": false}]}),
+                    "sort_key": "a0", "trashed": false, "base": true}]}),
                 "task_settings.get" => json!({"urgency_enabled": true, "document": "x"}),
-                "task.list" if request["done"] == true => json!({"tasks": [], "next": null}),
+                "task_settings.update" => json!({"settings": {"document": "x",
+                    "urgency_enabled": request["urgency_enabled"]}, "changed": true}),
+                "task.list" if request["done"] == true || !private => {
+                    json!({"tasks": [], "next": null})
+                }
                 "task.list" => json!({"tasks": [task(false)], "next": null, "sort": "urgency"}),
                 "task.update" => json!({"task": task(true), "changed": true}),
                 "events.subscribe" => json!({"seq": 1, "documents": [], "gap": false}),
@@ -617,9 +651,14 @@ mod tests {
         };
         assert_eq!((lists[0].name.as_str(), lists[0].open), ("Eingang", 1));
         assert_eq!(urgency, Some(true));
-        ear.until(|update| {
-            (*update == Update::Space(Purpose::Business, SpaceState::Missing)).then_some(())
+        let business = ear.until(|update| match update {
+            Update::Space(Purpose::Business, state) => Some(state.clone()),
+            _ => None,
         });
+        assert!(
+            matches!(&business, SpaceState::Ready { lists, .. } if lists.is_empty()),
+            "{business:?}"
+        );
         open_list(&worker);
         let title = ear.until(|update| match update {
             Update::Tasks { open, .. } => Some(open.tasks[0].title.clone()),
@@ -648,7 +687,7 @@ mod tests {
         loop {
             match ear.0.recv_timeout(LONG).unwrap() {
                 Update::Offline(_) => said_again += 1,
-                Update::Online(_) => break,
+                Update::Online { .. } => break,
                 _ => {}
             }
         }
@@ -698,7 +737,7 @@ mod tests {
         open_list(&worker);
         ear.until(|update| matches!(update, Update::Tasks { .. }).then_some(()));
         let hellos = wabe.received().iter().filter(|l| l["wabe"] == 2).count();
-        assert_eq!(hellos, 2, "one connection to ask, one for the changes");
+        assert_eq!(hellos, 3, "one to ask, one per space for the changes");
     }
 
     #[test]
@@ -721,39 +760,101 @@ mod tests {
             _ => None,
         });
         assert_eq!(why, TaskState::NotAnswering);
-        ear.until(|update| matches!(update, Update::Online(_)).then_some(()));
+        ear.until(|update| matches!(update, Update::Online { .. }).then_some(()));
         worker.send(tick());
         ear.until(|update| matches!(update, Update::Confirmed { number: 7, .. }).then_some(()));
     }
 
-    #[test]
-    fn a_change_of_another_program_reads_the_open_list_again() {
-        let wabe = wabe(|request| {
-            (request["op"] == "events.subscribe").then(|| {
+    /// The stream of `space` says `line` after its first answer.
+    fn stream_says(space: &'static str, line: Value) -> FakeWabe {
+        wabe(move |request| {
+            (request["op"] == "events.subscribe" && request["space"] == space).then(|| {
                 vec![
                     json!({"ok": {"seq": 1, "documents": [], "gap": false}}),
-                    json!({"event": "records.changed", "space": "local", "seq": 2,
-                        "documents": [TASK]}),
+                    line.clone(),
                 ]
             })
-        });
-        let (_worker, ear) = start(wabe.socket().into());
-        for _ in 0..2 {
-            ear.until(|update| matches!(update, Update::Space(Purpose::Private, _)).then_some(()));
+        })
+    }
+
+    #[test]
+    fn a_change_of_another_program_reads_again_from_either_space() {
+        for space in ["local", "business"] {
+            let changed = json!({"event": "records.changed", "space": space, "seq": 2,
+                "documents": [TASK]});
+            let wabe = stream_says(space, changed);
+            let (_worker, ear) = start(wabe.socket().into());
+            for _ in 0..2 {
+                ear.until(|update| {
+                    matches!(update, Update::Space(Purpose::Private, _)).then_some(())
+                });
+            }
         }
+    }
+
+    #[test]
+    fn a_stream_that_ends_is_opened_again() {
+        for event in ["records.lagged", "records.closed"] {
+            let wabe = stream_says("business", json!({"event": event}));
+            let (_worker, ear) = start(wabe.socket().into());
+            for _ in 0..2 {
+                ear.until(|update| matches!(update, Update::Online { .. }).then_some(()));
+            }
+        }
+    }
+
+    #[test]
+    fn the_switch_for_urgency_goes_to_its_own_space() {
+        let wabe = wabe(|_| None);
+        let (worker, ear) = start(wabe.socket().into());
+        ear.until(|update| matches!(update, Update::Space(Purpose::Business, _)).then_some(()));
+        worker.send(Request::SwitchUrgency {
+            purpose: Purpose::Business,
+            on: false,
+        });
+        ear.until(|update| matches!(update, Update::Space(Purpose::Business, _)).then_some(()));
+        let sent: Vec<Value> = wabe
+            .received()
+            .into_iter()
+            .filter(|request| request["op"] == "task_settings.update")
+            .collect();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["space"], "business");
+        assert_eq!(sent[0]["urgency_enabled"], false);
+    }
+
+    #[test]
+    fn one_unreadable_task_is_not_called_a_broken_file() {
+        let wabe = wabe(|request| {
+            (request["op"] == "task.update")
+                .then(|| vec![json!({"error": {"code": "damaged", "message": "Diese eine"}})])
+        });
+        let (worker, ear) = start(wabe.socket().into());
+        worker.send(tick());
+        let why = ear.until(|update| match update {
+            Update::Refused { why, .. } => Some(why.clone()),
+            _ => None,
+        });
+        assert_eq!(why, TaskState::Failed("Diese eine".into()));
     }
 
     #[test]
     fn one_damaged_space_is_said_at_that_space() {
         let wabe = wabe(|request| {
-            (request["op"] == "task_list.list")
+            (request["op"] == "task_list.list" && request["space"] == "business")
                 .then(|| vec![json!({"error": {"code": "damaged", "message": "Kaputt"}})])
         });
         let (_worker, ear) = start(wabe.socket().into());
-        let state = ear.until(|update| match update {
-            Update::Space(Purpose::Private, state) => Some(state.clone()),
-            _ => None,
-        });
-        assert_eq!(state, SpaceState::Unavailable(TaskState::Damaged));
+        let state = |purpose| {
+            ear.until(|update| match update {
+                Update::Space(of, state) if *of == purpose => Some(state.clone()),
+                _ => None,
+            })
+        };
+        assert!(matches!(state(Purpose::Private), SpaceState::Ready { .. }));
+        assert_eq!(
+            state(Purpose::Business),
+            SpaceState::Unavailable(TaskState::Damaged)
+        );
     }
 }

@@ -22,12 +22,12 @@ mail-ai = { path = "crates/mail-ai" }
 mail-texts = { path = "crates/mail-texts" }
 mail-tasks = { path = "crates/mail-tasks" }
 
-# The Wabe holds the tasks. Pinned to the commit of the public tag v0.14.0, so
+# The Wabe holds the tasks. Pinned to the commit of the public tag v0.15.0, so
 # a moved tag changes nothing. `wabe` itself only for tests (`TestDaemon`): it
 # brings hive-tasks and automerge, which do not belong in the program.
-wabe-core = { git = "https://github.com/bastianhenneberg/wabe", rev = "13f7af9e68fd8382a62c68b11d988d4d10fc6ab3", version = "0.14.0" }
-wabe-client = { git = "https://github.com/bastianhenneberg/wabe", rev = "13f7af9e68fd8382a62c68b11d988d4d10fc6ab3", version = "0.14.0" }
-wabe = { git = "https://github.com/bastianhenneberg/wabe", rev = "13f7af9e68fd8382a62c68b11d988d4d10fc6ab3", version = "0.14.0" }
+wabe-core = { git = "https://github.com/bastianhenneberg/wabe", rev = "9f1ef72b46f175d73f2210986505d3b226fd299c", version = "0.15.0" }
+wabe-client = { git = "https://github.com/bastianhenneberg/wabe", rev = "9f1ef72b46f175d73f2210986505d3b226fd299c", version = "0.15.0" }
+wabe = { git = "https://github.com/bastianhenneberg/wabe", rev = "9f1ef72b46f175d73f2210986505d3b226fd299c", version = "0.15.0" }
 
 # Grundwerkzeug
 async-trait = "0.1.92"

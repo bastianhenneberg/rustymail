@@ -1770,6 +1770,10 @@ en = "Priority, status and urgency need a newer Wabe."
 de = "Geschäftliche Aufgaben brauchen eine neuere Wabe."
 en = "Business tasks need a newer Wabe."
 
+[tasks_unknown_space]
+de = "Diesen Bereich der Wabe kennt RustyMail noch nicht."
+en = "RustyMail does not know this space of the Wabe yet."
+
 [tasks_log_in]
 de = "In der Wabe ist niemand angemeldet. In einem Terminal eingeben:"
 en = "Nobody is logged in at the Wabe. Enter in a terminal:"
@@ -1809,6 +1813,10 @@ en = "Update"
 [wabe_not_here]
 de = "Auf diesem System lässt sich die Wabe nicht einrichten."
 en = "The Wabe cannot be set up on this system."
+
+[wabe_elsewhere]
+de = "Hier läuft schon eine andere Wabe: {path}. Bitte dort aktualisieren."
+en = "Another Wabe is in use here: {path}. Please update it there."
 
 [wabe_of_package_manager]
 de = "Die Wabe gehört der Paketverwaltung. Bitte dort aktualisieren."

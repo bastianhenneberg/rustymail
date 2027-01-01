@@ -7,14 +7,15 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
+use wabe_client::Events;
 use wabe_core::protocol::{Empty, LoginState, Op};
 use wabe_core::records::{
     InSpace, ListCreate, ListQuery, ListUpdate, ListView, ListWritten, OneTask, SettingsUpdate,
-    SettingsView, SettingsWritten, Sort, SpaceView, TaskCreate, TaskPage, TaskQuery, TaskUpdate,
-    TaskView, TaskWritten, TextChange,
+    SettingsView, SettingsWritten, Sort, SpaceView, TaskCreate, TaskMove, TaskPage, TaskQuery,
+    TaskUpdate, TaskView, TaskWritten, TextChange,
 };
 
-use crate::link::{EventStream, LinkError, WabeLink};
+use crate::link::{LinkError, WabeLink};
 use crate::{Capabilities, Purpose};
 
 /// How a list is ordered.
@@ -23,6 +24,24 @@ pub enum TaskOrder {
     #[default]
     Urgency,
     Manual,
+}
+
+/// A place in an order, named by the one beside it. The Wabe finds the key
+/// for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Neighbour {
+    After(String),
+    Before(String),
+}
+
+impl Neighbour {
+    /// The fields `after` and `before`.
+    fn fields(self) -> (Option<String>, Option<String>) {
+        match self {
+            Self::After(id) => (Some(id), None),
+            Self::Before(id) => (None, Some(id)),
+        }
+    }
 }
 
 /// What changes in a task. Only what is set goes out.
@@ -38,6 +57,10 @@ pub enum TaskChange {
     Due(Option<String>),
     /// `None` takes the priority away.
     Priority(Option<String>),
+    /// Another place in its list.
+    Reorder(Neighbour),
+    /// To the end of another list of the same space.
+    ToList(String),
 }
 
 /// A connection to a Wabe that knows tasks, with someone logged in.
@@ -66,21 +89,35 @@ impl TaskSession {
 
     /// The space for private or for business tasks, if this Wabe has one.
     ///
-    /// Up to 0.14.0 there is one space, on this machine only, and it is the
-    /// private one. It is found by its kind, not by its name.
+    /// It is found by its purpose, never by its name: the name says where it
+    /// lies and may change. Up to 0.14.0 no space says a purpose; there is one,
+    /// on this machine only, and it is the private one.
     pub fn space(&self, purpose: Purpose) -> Option<&str> {
-        match purpose {
-            Purpose::Private => self
-                .spaces
-                .iter()
-                .find(|space| space.kind == "local")
-                .map(|space| space.space.as_str()),
-            Purpose::Business => None,
-        }
+        let named = self.capabilities().spaces;
+        self.spaces
+            .iter()
+            .find(|space| match purpose {
+                Purpose::Private if !named => space.kind == "local",
+                Purpose::Business if !named => false,
+                _ => space.purpose == purpose.key(),
+            })
+            .map(|space| space.space.as_str())
+    }
+
+    /// The purposes of spaces this program knows nothing about, in the words
+    /// of the Wabe.
+    pub fn unknown_purposes(&self) -> Vec<String> {
+        self.spaces
+            .iter()
+            .map(|space| &space.purpose)
+            .filter(|purpose| !purpose.is_empty())
+            .filter(|purpose| !Purpose::ALL.iter().any(|known| known.key() == *purpose))
+            .cloned()
+            .collect()
     }
 
     /// Turns the connection into the stream of changes of `space`.
-    pub fn subscribe(self, space: &str) -> Result<EventStream, LinkError> {
+    pub fn subscribe(self, space: &str) -> Result<Events, LinkError> {
         self.link.subscribe(space)
     }
 
@@ -119,17 +156,38 @@ impl TaskSession {
             space: space.into(),
             list_id: list_id.into(),
             name: Some(name.into()),
-            sort_key: None,
+            ..ListUpdate::default()
         }))?;
         Ok(written.list)
     }
 
-    /// The base list: the first one, as the Wabe's own command line takes it.
-    /// If there is none yet, it is made, with `name`.
-    pub fn base_list(&mut self, space: &str, name: &str) -> Result<ListView, LinkError> {
+    /// Puts a list next to another one of the same space.
+    pub fn reorder_list(
+        &mut self,
+        space: &str,
+        list_id: &str,
+        neighbour: Neighbour,
+    ) -> Result<ListView, LinkError> {
+        if !self.capabilities().spaces {
+            return Err(LinkError::NotSupported);
+        }
+        let (after, before) = neighbour.fields();
+        let written: ListWritten = self.link.ask(Op::TaskListUpdate(ListUpdate {
+            space: space.into(),
+            list_id: list_id.into(),
+            after,
+            before,
+            ..ListUpdate::default()
+        }))?;
+        Ok(written.list)
+    }
+
+    /// The first list, as the command line of a Wabe up to 0.14.0 takes it for
+    /// the base list. If there is none yet, it is made.
+    fn first_list(&mut self, space: &str) -> Result<ListView, LinkError> {
         match self.lists(space)?.into_iter().next() {
             Some(first) => Ok(first),
-            None => self.create_list(space, name),
+            None => self.create_list(space, mail_texts::task_list_base()),
         }
     }
 
@@ -207,15 +265,23 @@ impl TaskSession {
         }))
     }
 
+    /// Without a list the task goes into the base list. The Wabe makes that
+    /// one itself if it is missing, so that two programs that write the first
+    /// task at the same moment meet in one list.
     pub fn create_task(
         &mut self,
         space: &str,
-        list_id: &str,
+        list_id: Option<&str>,
         title: &str,
     ) -> Result<TaskView, LinkError> {
+        let list_id = match list_id {
+            Some(id) => Some(id.to_owned()),
+            None if self.capabilities().spaces => None,
+            None => Some(self.first_list(space)?.id),
+        };
         let written: TaskWritten = self.link.ask(Op::TaskCreate(TaskCreate {
             space: space.into(),
-            list_id: list_id.into(),
+            list_id,
             title: title.into(),
             ..TaskCreate::default()
         }))?;
@@ -228,8 +294,15 @@ impl TaskSession {
         task_id: &str,
         change: TaskChange,
     ) -> Result<TaskView, LinkError> {
-        let needs_details = matches!(change, TaskChange::Status(_) | TaskChange::Priority(_));
-        if needs_details && !self.capabilities().details {
+        let can = self.capabilities();
+        let known = match change {
+            TaskChange::Status(_) | TaskChange::Priority(_) => can.details,
+            // An older Wabe wants a finished sort key, and only the Wabe
+            // knows how to reckon one.
+            TaskChange::Reorder(_) | TaskChange::ToList(_) => can.spaces,
+            _ => true,
+        };
+        if !known {
             return Err(LinkError::NotSupported);
         }
         let mut update = TaskUpdate {
@@ -246,8 +319,33 @@ impl TaskSession {
             TaskChange::Notes(notes) => update.notes = Some(notes),
             TaskChange::Due(due) => update.due = set_or_clear(due),
             TaskChange::Priority(priority) => update.priority = set_or_clear(priority),
+            TaskChange::Reorder(neighbour) => {
+                return self.move_task(space, task_id, None, Some(neighbour));
+            }
+            TaskChange::ToList(list_id) => {
+                return self.move_task(space, task_id, Some(list_id), None);
+            }
         }
         let written: TaskWritten = self.link.ask(Op::TaskUpdate(update))?;
+        Ok(written.task)
+    }
+
+    fn move_task(
+        &mut self,
+        space: &str,
+        task_id: &str,
+        list_id: Option<String>,
+        neighbour: Option<Neighbour>,
+    ) -> Result<TaskView, LinkError> {
+        let (after, before) = neighbour.map_or((None, None), Neighbour::fields);
+        let written: TaskWritten = self.link.ask(Op::TaskMove(TaskMove {
+            space: space.into(),
+            task_id: task_id.into(),
+            list_id,
+            sort_key: None,
+            after,
+            before,
+        }))?;
         Ok(written.task)
     }
 
@@ -290,7 +388,7 @@ mod tests {
     const LIST: &str = "01a2bd68-ed68-75cb-8d03-f0e3e0dc1d80";
     const TASK: &str = "01a2bd69-0f3c-7a51-b1a6-5d0c2e4f8a90";
 
-    /// The task of docs/protocol.md 0.14.0, "Status, priority, types and
+    /// The task of docs/protocol.md, "Status, priority, types and
     /// urgency".
     fn task() -> Value {
         json!({"id": TASK, "list_id": LIST, "sort_key": "a1", "title": "Belege holen",
@@ -321,9 +419,7 @@ mod tests {
                     json!({"logged_in": true, "person_id": null, "name": "Erika",
                     "since": null, "origin": "local", "registered": "Erika"}),
                 ),
-                "space.list" => {
-                    Some(json!([{"space": "local", "kind": "local", "agents": "none"}]))
-                }
+                "space.list" => Some(spaces()),
                 _ => None,
             });
             vec![match ok {
@@ -335,11 +431,26 @@ mod tests {
         })
     }
 
+    /// `space.list` of docs/protocol.md 0.15.0.
+    fn spaces() -> Value {
+        json!([{"space": "local", "kind": "local", "purpose": "private", "agents": "none"},
+            {"space": "business", "kind": "local", "purpose": "business", "agents": "none"}])
+    }
+
     const V12: &[&str] = &["connection", "records"];
     const V14: &[&str] = &["connection", "records", "records_2", "records_3"];
+    const V15: &[&str] = &[
+        "connection",
+        "records",
+        "records_2",
+        "records_3",
+        "spaces_2",
+    ];
 
     fn written(request: &Value) -> Option<Value> {
-        (request["op"] == "task.update").then(|| json!({"task": task(), "changed": true}))
+        ["task.update", "task.move"]
+            .contains(&request["op"].as_str()?)
+            .then(|| json!({"task": task(), "changed": true}))
     }
 
     fn last(wabe: &FakeWabe) -> Value {
@@ -368,46 +479,111 @@ mod tests {
     }
 
     #[test]
-    fn the_private_space_is_found_by_its_kind_not_its_name() {
-        let wabe = wabe(V14, |request| {
+    fn a_space_is_found_by_its_purpose_not_its_name() {
+        // The names as they may be once a server joined, the worst case.
+        let wabe = wabe(V15, |request| {
             (request["op"] == "space.list").then(|| {
-                json!([{"space": "team-7", "kind": "team", "agents": "none"},
-                    {"space": "person-3f", "kind": "local", "agents": "none", "mood": "new"}])
+                json!([{"space": "private", "kind": "team", "purpose": "club", "agents": "none"},
+                    {"space": "local", "kind": "local", "purpose": "business", "agents": "none"},
+                    {"space": "business", "kind": "personal", "purpose": "private",
+                        "agents": "none", "mood": "new"}])
             })
         });
         let session = TaskSession::open(wabe.socket(), TIME).unwrap();
-        assert_eq!(session.space(Purpose::Private), Some("person-3f"));
+        assert_eq!(session.space(Purpose::Private), Some("business"));
+        assert_eq!(session.space(Purpose::Business), Some("local"));
+        assert_eq!(session.unknown_purposes(), ["club"], "said, not guessed");
     }
 
     #[test]
     fn up_to_0_14_there_is_no_space_for_business() {
-        let wabe = wabe(V14, |_| None);
+        let wabe = wabe(V14, |request| {
+            (request["op"] == "space.list")
+                .then(|| json!([{"space": "local", "kind": "local", "agents": "none"}]))
+        });
         let session = TaskSession::open(wabe.socket(), TIME).unwrap();
         assert_eq!(session.space(Purpose::Private), Some("local"));
         assert_eq!(session.space(Purpose::Business), None);
+        assert!(session.unknown_purposes().is_empty());
     }
 
-    #[test]
-    fn the_first_list_is_the_base_list_and_none_is_made() {
-        let wabe = wabe(V14, |request| {
-            (request["op"] == "task_list.list").then(|| json!({"lists": [list()]}))
-        });
-        let mut session = TaskSession::open(wabe.socket(), TIME).unwrap();
-        assert_eq!(session.base_list("local", "Neu").unwrap().name, "Eingang");
-        assert_eq!(last(&wabe)["op"], "task_list.list");
-    }
-
-    #[test]
-    fn without_a_list_the_base_list_is_made() {
-        let wabe = wabe(V14, |request| match request["op"].as_str()? {
-            "task_list.list" => Some(json!({"lists": []})),
+    /// What goes out for a task without a list.
+    fn without_a_list(features: &[&str], lists: Value) -> Vec<Value> {
+        let wabe = wabe(features, move |request| match request["op"].as_str()? {
+            "task_list.list" => Some(json!({"lists": lists})),
             "task_list.create" => Some(json!({"list": list(), "changed": true})),
+            "task.create" => Some(json!({"task": task(), "changed": true})),
             _ => None,
         });
         let mut session = TaskSession::open(wabe.socket(), TIME).unwrap();
-        session.base_list("local", "Eingang").unwrap();
-        assert_eq!(last(&wabe)["op"], "task_list.create");
-        assert_eq!(last(&wabe)["name"], "Eingang");
+        let before = wabe.received().len();
+        session.create_task("local", None, "Belege holen").unwrap();
+        wabe.received().split_off(before)
+    }
+
+    #[test]
+    fn the_wabe_itself_knows_the_base_list() {
+        let sent = without_a_list(V15, json!([]));
+        assert_eq!(sent.len(), 1, "never a first list of our own: {sent:?}");
+        assert_eq!(sent[0]["op"], "task.create");
+        assert!(sent[0].get("list_id").is_none(), "{}", sent[0]);
+    }
+
+    #[test]
+    fn for_an_older_wabe_the_first_list_is_the_base_list_or_made() {
+        let sent = without_a_list(V14, json!([list()]));
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[1]["list_id"], LIST);
+
+        let sent = without_a_list(V14, json!([]));
+        assert_eq!(sent[1]["op"], "task_list.create");
+        assert_eq!(sent[1]["name"], "Eingang");
+        assert_eq!(sent[2]["list_id"], LIST);
+    }
+
+    #[test]
+    fn a_dragged_task_names_its_neighbour_and_no_key() {
+        let wabe = wabe(V15, written);
+        let mut session = TaskSession::open(wabe.socket(), TIME).unwrap();
+        let mut sent = |change| {
+            session.change_task("business", TASK, change).unwrap();
+            last(&wabe)
+        };
+        let after = sent(TaskChange::Reorder(Neighbour::After("n".into())));
+        assert_eq!(after["op"], "task.move");
+        assert_eq!(after["space"], "business");
+        assert_eq!(after["after"], "n");
+        for field in ["before", "sort_key", "list_id"] {
+            assert!(after.get(field).is_none(), "{after}");
+        }
+        let before = sent(TaskChange::Reorder(Neighbour::Before("n".into())));
+        assert_eq!(before["before"], "n");
+        assert!(before.get("after").is_none(), "{before}");
+        let away = sent(TaskChange::ToList("l".into()));
+        assert_eq!(away["list_id"], "l");
+        for field in ["before", "after", "sort_key"] {
+            assert!(away.get(field).is_none(), "{away}");
+        }
+    }
+
+    #[test]
+    fn a_dragged_list_names_its_neighbour_alone() {
+        let wabe = wabe(V15, |request| {
+            (request["op"] == "task_list.update").then(|| json!({"list": list(), "changed": true}))
+        });
+        let mut session = TaskSession::open(wabe.socket(), TIME).unwrap();
+        session
+            .reorder_list("local", LIST, Neighbour::Before("n".into()))
+            .unwrap();
+        let sent = last(&wabe);
+        assert_eq!(
+            (&sent["list_id"], &sent["before"]),
+            (&json!(LIST), &json!("n"))
+        );
+        assert!(
+            sent.get("name").is_none() && sent.get("after").is_none(),
+            "{sent}"
+        );
     }
 
     #[test]
@@ -425,6 +601,19 @@ mod tests {
                 .err(),
             session
                 .change_task("local", TASK, TaskChange::Priority(None))
+                .err(),
+            session
+                .change_task("local", TASK, TaskChange::ToList(LIST.into()))
+                .err(),
+            session
+                .change_task(
+                    "local",
+                    TASK,
+                    TaskChange::Reorder(Neighbour::After("n".into())),
+                )
+                .err(),
+            session
+                .reorder_list("local", LIST, Neighbour::After("n".into()))
                 .err(),
         ];
         for error in refused {

@@ -1,5 +1,7 @@
 //! Why there are tasks to see, or why not. The app has a sentence for each.
 
+use wabe_core::protocol::ErrorCode;
+
 use crate::link::LinkError;
 
 /// Where the tasks stand as a whole. The mail works in every one of them.
@@ -28,11 +30,11 @@ impl From<&LinkError> for TaskState {
             LinkError::NotAnswering => Self::NotAnswering,
             LinkError::TooOld => Self::TooOld,
             LinkError::NotLoggedIn => Self::NotLoggedIn,
-            LinkError::Refused { code, message } => match code.as_str() {
-                "forbidden" => Self::Forbidden,
-                "read_only" => Self::ReadOnly,
-                "damaged" => Self::Damaged,
-                "busy" | "timeout" | "internal" => Self::NotAnswering,
+            LinkError::Refused { code, message } => match code {
+                ErrorCode::Forbidden => Self::Forbidden,
+                ErrorCode::ReadOnly => Self::ReadOnly,
+                ErrorCode::Damaged => Self::Damaged,
+                ErrorCode::Busy | ErrorCode::Timeout | ErrorCode::Intern => Self::NotAnswering,
                 _ => Self::Failed(message.clone()),
             },
             LinkError::NotSupported
@@ -47,27 +49,27 @@ impl From<&LinkError> for TaskState {
 mod tests {
     use super::*;
 
-    fn refused(code: &str) -> TaskState {
+    fn refused(code: ErrorCode) -> TaskState {
         TaskState::from(&LinkError::Refused {
-            code: code.into(),
+            code,
             message: "Satz der Wabe".into(),
         })
     }
 
     #[test]
     fn every_code_of_the_wabe_finds_its_state() {
-        assert_eq!(refused("forbidden"), TaskState::Forbidden);
-        assert_eq!(refused("read_only"), TaskState::ReadOnly);
-        assert_eq!(refused("damaged"), TaskState::Damaged);
-        for code in ["busy", "timeout", "internal"] {
-            assert_eq!(refused(code), TaskState::NotAnswering, "{code}");
+        assert_eq!(refused(ErrorCode::Forbidden), TaskState::Forbidden);
+        assert_eq!(refused(ErrorCode::ReadOnly), TaskState::ReadOnly);
+        assert_eq!(refused(ErrorCode::Damaged), TaskState::Damaged);
+        for code in [ErrorCode::Busy, ErrorCode::Timeout, ErrorCode::Intern] {
+            assert_eq!(refused(code), TaskState::NotAnswering, "{code:?}");
         }
     }
 
     #[test]
-    fn an_unknown_code_keeps_the_sentence_of_the_wabe() {
+    fn any_other_code_keeps_the_sentence_of_the_wabe() {
         assert_eq!(
-            refused("on_holiday"),
+            refused(ErrorCode::NotFound),
             TaskState::Failed("Satz der Wabe".into())
         );
     }

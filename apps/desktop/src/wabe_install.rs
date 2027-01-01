@@ -1,8 +1,9 @@
 //! Sets up the Wabe that comes with the package, or lifts an older one.
 //!
 //! The Wabe's own `install.sh` does it, without root, for this user alone. It
-//! only goes upwards. RustyMail asks `--check` first and touches nothing if the
-//! answer is "current".
+//! only goes upwards, and it places none beside one that came another way.
+//! RustyMail asks `--check` first and touches nothing if the answer is
+//! "current". The codes stand in `docs/install.md` of the Wabe.
 //!
 //! It happens only where the package has put the Wabe ([`bundle`]). A build
 //! from `cargo` has none, so no developer and no test ever runs the real
@@ -10,17 +11,16 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
 
 /// Where the package puts `wabe`, `wabe.sha256` and `install.sh`.
 const BUNDLE: &str = "/usr/lib/rustymail/wabe";
-/// How long another package gets that is installing the Wabe right now.
-const OTHER_RUN: Duration = Duration::from_secs(5);
+/// How many seconds another program gets that is installing the Wabe right now.
+const OTHER_RUN: &str = "60"; // i18n: keep — argument of the installer
 
 /// What the installer said.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Outcome {
-    /// There, current and answering.
+    /// There, current or newer, and answering.
     Ready,
     Missing,
     Outdated,
@@ -30,6 +30,9 @@ pub(crate) enum Outcome {
     NotHere,
     /// Belongs to the package manager; RustyMail leaves it alone.
     OfPackageManager,
+    /// Another Wabe is in use here, from this path. RustyMail uses it and
+    /// leaves it alone.
+    Foreign(String),
     /// In the words of the installer. Empty if it had none.
     Failed(String),
 }
@@ -64,33 +67,19 @@ fn test_bundle(named: Option<PathBuf>) -> Option<PathBuf> {
 
 /// Checks, and installs or lifts if needed. Blocks until it is over.
 pub(crate) fn set_up(bundle: &Path) -> SetUp {
-    set_up_with(|check| run(bundle, check), OTHER_RUN)
+    set_up_with(|check| run(bundle, check))
 }
 
-fn set_up_with(run: impl Fn(bool) -> Outcome, other_run: Duration) -> SetUp {
+fn set_up_with(run: impl Fn(bool) -> Outcome) -> SetUp {
     let found = run(true);
     let update = found == Outcome::Outdated;
     // A check fails for instance after a run that was cut off (logged out while
     // it installed): the next run takes that one back first. It refuses to
     // replace a newer Wabe by itself, so asking it does no harm.
-    if !matches!(
-        found,
-        Outcome::Missing | Outcome::Outdated | Outcome::Failed(_)
-    ) {
-        return SetUp::Over {
-            outcome: found,
-            update,
-        };
-    }
-    let mut outcome = run(false);
-    if matches!(outcome, Outcome::Failed(_)) {
-        // Another package may have been faster, or still be at it: the
-        // installer lets only one run at a time.
-        std::thread::sleep(other_run);
-        if run(true) == Outcome::Ready {
-            outcome = Outcome::Ready;
-        }
-    }
+    let outcome = match found {
+        Outcome::Missing | Outcome::Outdated | Outcome::Failed(_) => run(false),
+        found => found,
+    };
     SetUp::Over { outcome, update }
 }
 
@@ -102,6 +91,7 @@ fn run(bundle: &Path, check: bool) -> Outcome {
     let result = command
         .arg("--from")
         .arg(bundle)
+        .args(["--wait", OTHER_RUN]) // i18n: keep — argument of the installer
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output();
@@ -122,26 +112,35 @@ fn run(bundle: &Path, check: bool) -> Outcome {
 }
 
 /// The code decides; the JSON line only adds which of two things 12 means,
-/// and the sentence of a failure.
+/// where another Wabe lies, and the sentence of a failure.
 fn outcome(code: Option<i32>, stdout: &str) -> Outcome {
     #[derive(Default, serde::Deserialize)]
     #[serde(default)]
     struct Line {
         result: String,
         message: String,
+        path: Option<String>,
+        same_bytes: Option<bool>,
     }
     let line: Line = stdout
         .lines()
         .rev()
         .find_map(|line| serde_json::from_str(line).ok())
         .unwrap_or_default();
+    if line.same_bytes == Some(false) {
+        // Every copy of a version comes out of the same build script.
+        tracing::warn!("the bundled Wabe is another build of the installed version");
+    }
     match code {
-        Some(0 | 10 | 11) => Outcome::Ready,
+        // 14: a newer one than ours, from another package. It can do all that
+        // ours can.
+        Some(0 | 10 | 11 | 14) => Outcome::Ready,
         Some(12) if line.result == "missing" => Outcome::Missing,
         Some(12) => Outcome::Outdated,
         Some(13) => Outcome::NotAnswering,
         Some(20) => Outcome::NotHere,
         Some(21) => Outcome::OfPackageManager,
+        Some(22) => Outcome::Foreign(line.path.unwrap_or_default()),
         _ => Outcome::Failed(line.message),
     }
 }
@@ -151,9 +150,11 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
+    /// The line of `docs/install.md` of 0.15.0.
     fn json(result: &str, code: i32) -> String {
+        let path = if code == 22 { r#""/opt/wabe""# } else { "null" };
         format!(
-            r#"{{"result":"{result}","code":{code},"version":"0.14.0","previous":null,"message":"Satz"}}"#
+            r#"{{"result":"{result}","code":{code},"version":"0.15.0","previous":null,"installed":null,"path":{path},"same_bytes":null,"message":"Satz"}}"#
         )
     }
 
@@ -161,13 +162,10 @@ mod tests {
     fn play(outcomes: &[Outcome]) -> (SetUp, Vec<bool>) {
         let left = RefCell::new(outcomes.to_vec());
         let calls = RefCell::new(Vec::new());
-        let over = set_up_with(
-            |check| {
-                calls.borrow_mut().push(check);
-                left.borrow_mut().remove(0)
-            },
-            Duration::ZERO,
-        );
+        let over = set_up_with(|check| {
+            calls.borrow_mut().push(check);
+            left.borrow_mut().remove(0)
+        });
         (over, calls.into_inner())
     }
 
@@ -184,8 +182,11 @@ mod tests {
             (12, "missing", Outcome::Missing),
             (12, "outdated", Outcome::Outdated),
             (13, "no_answer", Outcome::NotAnswering),
+            (14, "newer", Outcome::Ready),
+            (15, "busy", Outcome::Failed("Satz".into())),
             (20, "not_here", Outcome::NotHere),
             (21, "package", Outcome::OfPackageManager),
+            (22, "foreign", Outcome::Foreign("/opt/wabe".into())),
             (1, "failed", Outcome::Failed("Satz".into())),
         ] {
             assert_eq!(outcome(Some(code), &json(result, code)), expected, "{code}");
@@ -206,9 +207,10 @@ mod tests {
     }
 
     #[test]
-    fn the_package_manager_and_a_silent_daemon_are_left_alone() {
+    fn what_came_another_way_and_a_silent_daemon_are_left_alone() {
         for found in [
             Outcome::OfPackageManager,
+            Outcome::Foreign("/opt/wabe".into()),
             Outcome::NotAnswering,
             Outcome::NotHere,
         ] {
@@ -223,11 +225,7 @@ mod tests {
         let (end, calls) = play(&[Outcome::Missing, Outcome::Ready]);
         assert_eq!(end, over(Outcome::Ready, false));
         assert_eq!(calls, [true, false]);
-        let (end, _) = play(&[
-            Outcome::Outdated,
-            Outcome::Failed("x".into()),
-            Outcome::Outdated,
-        ]);
+        let (end, _) = play(&[Outcome::Outdated, Outcome::Failed("x".into())]);
         assert_eq!(end, over(Outcome::Failed("x".into()), true));
     }
 
@@ -237,17 +235,6 @@ mod tests {
         let (end, calls) = play(&[cut_off, Outcome::Ready]);
         assert_eq!(end, over(Outcome::Ready, false));
         assert_eq!(calls, [true, false]);
-    }
-
-    #[test]
-    fn another_package_that_was_faster_is_no_failure() {
-        let (end, calls) = play(&[
-            Outcome::Missing,
-            Outcome::Failed("läuft hier schon".into()),
-            Outcome::Ready,
-        ]);
-        assert_eq!(end, over(Outcome::Ready, false));
-        assert_eq!(calls, [true, false, true]);
     }
 
     #[test]
@@ -275,7 +262,10 @@ mod tests {
         assert_eq!(set_up(&dir), over(Outcome::Ready, false));
         let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
         let from = dir.display();
-        assert_eq!(calls, format!("--check --from {from}\n--from {from}\n"));
+        assert_eq!(
+            calls,
+            format!("--check --from {from} --wait 60\n--from {from} --wait 60\n")
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

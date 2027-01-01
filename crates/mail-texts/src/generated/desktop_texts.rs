@@ -5193,6 +5193,19 @@ pub fn tasks_too_old_in(language: Language) -> &'static str {
     }
 }
 
+/// Diesen Bereich der Wabe kennt RustyMail noch nicht.
+pub fn tasks_unknown_space() -> &'static str {
+    tasks_unknown_space_in(crate::language())
+}
+
+/// [`tasks_unknown_space`] in a given language.
+pub fn tasks_unknown_space_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Diesen Bereich der Wabe kennt RustyMail noch nicht.",
+        Language::English => "RustyMail does not know this space of the Wabe yet.",
+    }
+}
+
 /// Reihenfolge gilt bis zum Beenden — speichern ging nicht: {error}
 pub fn time_order_not_saved(error: impl std::fmt::Display) -> String {
     time_order_not_saved_in(crate::language(), error)
@@ -5281,6 +5294,19 @@ pub fn username_field_in(language: Language) -> &'static str {
     match language {
         Language::German => "Benutzername (leer = Adresse)",
         Language::English => "User name (empty = address)",
+    }
+}
+
+/// Hier läuft schon eine andere Wabe: {path}. Bitte dort aktualisieren.
+pub fn wabe_elsewhere(path: impl std::fmt::Display) -> String {
+    wabe_elsewhere_in(crate::language(), path)
+}
+
+/// [`wabe_elsewhere`] in a given language.
+pub fn wabe_elsewhere_in(language: Language, path: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("Hier läuft schon eine andere Wabe: {path}. Bitte dort aktualisieren.", path = path),
+        Language::English => format!("Another Wabe is in use here: {path}. Please update it there.", path = path),
     }
 }
 

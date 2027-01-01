@@ -1,20 +1,22 @@
 //! The way to the Wabe: the one place the rest of this crate talks through.
 //!
-//! [`WabeLink`], [`EventStream`] and [`LinkError`] are all of it. What carries
-//! the lines stands behind them in `interim.rs`, and only until the Wabe's own
-//! client can do both things needed here (`features` and the lines of
-//! `events.subscribe`, promised for 0.15.0). Then `interim.rs` goes, and
-//! nothing outside this file changes.
+//! The Wabe's own client (`wabe-client`) carries the lines. Here it gets the
+//! name of this program, the guard for tests, and its errors become the few
+//! this program tells apart.
 
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
-use wabe_core::protocol::Op;
+use wabe_client::{Client, ClientError, Events};
+use wabe_core::language::Language;
+use wabe_core::protocol::{ErrorCode, Op};
 
 use crate::Capabilities;
-use crate::interim;
+
+/// The name RustyMail gives itself in the hello.
+const PROGRAM: &str = "rustymail";
 
 /// Why an answer did not come.
 #[derive(Debug, thiserror::Error)]
@@ -25,13 +27,13 @@ pub enum LinkError {
     /// It listens, but does not answer in time or closed the line.
     #[error("the Wabe does not answer")]
     NotAnswering,
-    /// It speaks only protocol 1 (0.7.4 and older).
+    /// It speaks only protocol 1 (0.7.4 and older), or knows no tasks.
     #[error("the Wabe is too old")]
     TooOld,
-    /// It answered with an error. `code` is the Wabe's word for it, `message`
-    /// its sentence, which never repeats what was sent.
-    #[error("{code}: {message}")]
-    Refused { code: String, message: String },
+    /// It answered with an error. `message` is its sentence, which never
+    /// repeats what was sent.
+    #[error("{code:?}: {message}")]
+    Refused { code: ErrorCode, message: String },
     /// Nobody is logged in at the Wabe, so nobody's tasks are there.
     #[error("nobody is logged in at the Wabe")]
     NotLoggedIn,
@@ -49,47 +51,57 @@ pub enum LinkError {
 }
 
 impl LinkError {
-    pub(crate) fn from_io(error: io::Error) -> Self {
-        use io::ErrorKind::{
-            BrokenPipe, ConnectionRefused, ConnectionReset, NotFound, TimedOut, UnexpectedEof,
-            WouldBlock,
-        };
-        match error.kind() {
-            NotFound | ConnectionRefused => Self::NotRunning,
-            TimedOut | WouldBlock | BrokenPipe | ConnectionReset | UnexpectedEof => {
-                Self::NotAnswering
-            }
-            _ => Self::Io(error),
-        }
-    }
-
     /// The Wabe's code, if it was the Wabe that refused.
-    pub fn code(&self) -> Option<&str> {
+    pub fn code(&self) -> Option<ErrorCode> {
         match self {
-            Self::Refused { code, .. } => Some(code),
+            Self::Refused { code, .. } => Some(*code),
             _ => None,
         }
     }
 }
 
+impl From<ClientError> for LinkError {
+    fn from(error: ClientError) -> Self {
+        use io::ErrorKind::{
+            BrokenPipe, ConnectionRefused, ConnectionReset, NotFound, TimedOut, UnexpectedEof,
+            WouldBlock,
+        };
+        match error {
+            ClientError::Connection(error) | ClientError::Io(error) => match error.kind() {
+                NotFound | ConnectionRefused => Self::NotRunning,
+                TimedOut | WouldBlock | BrokenPipe | ConnectionReset | UnexpectedEof => {
+                    Self::NotAnswering
+                }
+                _ => Self::Io(error),
+            },
+            ClientError::NotAccepted(_) | ClientError::HelloTooLate => Self::NotAnswering,
+            ClientError::Form | ClientError::TooLarge => Self::NotUnderstood,
+            ClientError::OnlyProtocol1 => Self::TooOld,
+            ClientError::Daemon(error) => Self::Refused {
+                code: error.code,
+                message: error.text,
+            },
+        }
+    }
+}
+
 /// A connection that asks and gets answers.
-pub struct WabeLink(interim::Connection);
+pub struct WabeLink(Client);
 
 impl WabeLink {
     /// Connects and says hello. `time` is the limit for each single step.
     pub fn connect(socket: &Path, time: Duration) -> Result<Self, LinkError> {
         guard(socket)?;
-        interim::Connection::open(socket, time).map(Self)
+        // The hello names it, and the Wabe writes its sentences in it.
+        wabe_core::language::set(match mail_texts::language() {
+            mail_texts::Language::German => Language::German,
+            mail_texts::Language::English => Language::English,
+        });
+        Ok(Self(Client::connect(socket, PROGRAM, time)?))
     }
 
     pub fn capabilities(&self) -> Capabilities {
-        self.0.capabilities()
-    }
-
-    /// The version the Wabe names, for the log. What it can do is said by
-    /// [`WabeLink::capabilities`].
-    pub fn version(&self) -> &str {
-        self.0.version()
+        Capabilities::from_features(self.0.features())
     }
 
     /// Sends one request and reads its answer.
@@ -100,51 +112,9 @@ impl WabeLink {
 
     /// Turns this connection into the stream of changes of one space. From
     /// then on it carries nothing else.
-    pub fn subscribe(self, space: &str) -> Result<EventStream, LinkError> {
-        self.0.subscribe(space).map(EventStream)
-    }
-}
-
-/// What a stream says.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Notice {
-    /// These documents changed; `seq` is the count after it.
-    Changed { seq: u64, documents: Vec<String> },
-    /// This program was too slow and missed some. The stream is over: read
-    /// everything again, then subscribe again.
-    Lagged,
-    /// Someone else logged in, nobody is, or the rights of agents changed. The
-    /// stream is over: subscribe again.
-    Closed,
-}
-
-/// The changes of one space, one after the other.
-pub struct EventStream(interim::Stream);
-
-impl EventStream {
-    /// The count of changes when the stream began.
-    pub fn seq(&self) -> u64 {
-        self.0.seq()
-    }
-
-    /// Waits for the next notice. An event of a kind this program does not
-    /// know is passed over.
-    pub fn wait(&mut self) -> Result<Notice, LinkError> {
-        self.0.wait()
-    }
-
-    /// A handle that ends [`EventStream::wait`] from another thread.
-    pub fn stopper(&self) -> io::Result<Stopper> {
-        self.0.stopper().map(Stopper)
-    }
-}
-
-/// Ends the stream it came from.
-pub struct Stopper(interim::StreamStop);
-
-impl Stopper {
-    pub fn stop(&self) {
-        self.0.stop();
+    pub fn subscribe(self, space: &str) -> Result<Events, LinkError> {
+        let (_, events) = self.0.subscribe(space)?;
+        Ok(events)
     }
 }
 
@@ -191,7 +161,6 @@ mod tests {
     use super::*;
     use crate::fake::FakeWabe;
     use serde_json::{Value, json};
-    use wabe_core::protocol::Empty;
     use wabe_core::records::{ListQuery, ListView};
 
     const TIME: Duration = Duration::from_secs(5);
@@ -209,21 +178,11 @@ mod tests {
     fn the_hello_names_rustymail_and_reads_the_features() {
         let wabe = FakeWabe::start(|_| vec![]);
         let link = WabeLink::connect(wabe.socket(), TIME).unwrap();
-        assert_eq!(link.version(), "0.14.0");
-        assert!(link.capabilities().details);
+        assert!(link.capabilities().spaces);
         let hello = &wabe.received()[0];
         assert_eq!(hello["program"], "rustymail");
         assert_eq!(hello["wabe"], 2);
-    }
-
-    #[test]
-    fn a_hello_with_a_new_field_is_still_a_hello() {
-        let wabe = FakeWabe::with_hello(
-            r#"{"wabe":2,"daemon":"9.0.0","features":["records"],"mood":"good"}"#,
-            |_| vec![],
-        );
-        let link = WabeLink::connect(wabe.socket(), TIME).unwrap();
-        assert!(link.capabilities().tasks);
+        assert_eq!(hello["language"], "de");
     }
 
     #[test]
@@ -288,20 +247,6 @@ mod tests {
     }
 
     #[test]
-    fn an_error_code_nobody_knows_yet_keeps_its_word() {
-        let wabe = FakeWabe::start(|request| {
-            vec![
-                json!({"id": request["id"], "error": {"code": "on_holiday", "message": "Später"}})
-                    .to_string(),
-            ]
-        });
-        let mut link = WabeLink::connect(wabe.socket(), TIME).unwrap();
-        let error = link.ask::<Value>(Op::LoginState(Empty {})).unwrap_err();
-        assert_eq!(error.code(), Some("on_holiday"));
-        assert_eq!(error.to_string(), "on_holiday: Später");
-    }
-
-    #[test]
     fn the_answer_to_another_question_is_not_taken() {
         let wabe = FakeWabe::start(|_| vec![r#"{"id":99,"ok":[]}"#.into()]);
         let mut link = WabeLink::connect(wabe.socket(), TIME).unwrap();
@@ -309,49 +254,18 @@ mod tests {
         assert!(matches!(error, Some(LinkError::NotUnderstood)), "{error:?}");
     }
 
-    // The lines are those of docs/protocol.md 0.14.0, "Following changes".
     #[test]
-    fn a_stream_tells_changes_and_passes_over_what_it_does_not_know() {
+    fn a_refusal_keeps_the_sentence_of_the_wabe() {
         let wabe = FakeWabe::start(|request| {
             vec![
-                json!({"id": request["id"], "ok": {"seq": 19, "documents": [], "gap": false}})
-                    .to_string(),
-                r#"{"event":"records.sang","space":"local"}"#.into(),
-                r#"{"event":"records.changed","space":"local","seq":20,"documents":["01a2bd69-0f3c-7a51-b1a6-5d0c2e4f8a90"]}"#.into(),
-                r#"{"event":"records.lagged"}"#.into(),
-                r#"{"event":"records.closed"}"#.into(),
-                FakeWabe::CLOSE.into(),
-            ]
-        });
-        let link = WabeLink::connect(wabe.socket(), TIME).unwrap();
-        let mut stream = link.subscribe("local").unwrap();
-        assert_eq!(stream.seq(), 19);
-        assert_eq!(
-            stream.wait().unwrap(),
-            Notice::Changed {
-                seq: 20,
-                documents: vec!["01a2bd69-0f3c-7a51-b1a6-5d0c2e4f8a90".into()]
-            }
-        );
-        assert_eq!(stream.wait().unwrap(), Notice::Lagged);
-        assert_eq!(stream.wait().unwrap(), Notice::Closed);
-        assert!(matches!(stream.wait(), Err(LinkError::NotAnswering)));
-    }
-
-    #[test]
-    fn a_stopper_ends_a_waiting_stream() {
-        let wabe = FakeWabe::start(|request| {
-            vec![
-                json!({"id": request["id"], "ok": {"seq": 0, "documents": [], "gap": false}})
+                json!({"id": request["id"], "error": {"code": "read_only", "message": "Zu neu"}})
                     .to_string(),
             ]
         });
-        let link = WabeLink::connect(wabe.socket(), TIME).unwrap();
-        let mut stream = link.subscribe("local").unwrap();
-        let stopper = stream.stopper().unwrap();
-        let waiting = std::thread::spawn(move || stream.wait().is_err());
-        stopper.stop();
-        assert!(waiting.join().unwrap());
+        let mut link = WabeLink::connect(wabe.socket(), TIME).unwrap();
+        let error = link.ask::<Value>(lists()).unwrap_err();
+        assert_eq!(error.code(), Some(ErrorCode::ReadOnly));
+        assert_eq!(error.to_string(), "ReadOnly: Zu neu");
     }
 
     #[test]

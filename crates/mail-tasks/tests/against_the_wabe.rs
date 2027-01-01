@@ -11,11 +11,12 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use mail_tasks::{LinkError, Notice, Purpose, TaskChange, TaskOrder, TaskSession};
+use mail_tasks::{LinkError, Neighbour, Purpose, TaskChange, TaskOrder, TaskSession, TaskView};
 use wabe::daemon::Limits;
 use wabe::paths::Paths;
 use wabe::test_support::{TestDaemon, as_human};
-use wabe_core::protocol::{Login, Op};
+use wabe_core::protocol::{ErrorCode, Login, Op};
+use wabe_core::records::{Event, Sort};
 
 const TIME: Duration = Duration::from_secs(10);
 const DONE: &str = "scene played to its end";
@@ -53,6 +54,16 @@ fn the_switch_for_urgency() {
 }
 
 #[test]
+fn two_spaces_that_share_nothing() {
+    play("spaces");
+}
+
+#[test]
+fn a_dragged_task_and_a_dragged_list_stay_where_they_were_dropped() {
+    play("drag");
+}
+
+#[test]
 fn a_change_of_another_program_is_heard() {
     play("events");
 }
@@ -81,6 +92,8 @@ fn the_person() {
     match scene.to_str().unwrap() {
         "task" => task(session),
         "urgency" => urgency(session),
+        "spaces" => spaces(session),
+        "drag" => drag(session),
         "events" => events(session, socket),
         other => panic!("no scene {other}"),
     }
@@ -90,19 +103,19 @@ fn the_person() {
 fn task(mut session: TaskSession) {
     assert!(session.capabilities().details);
     let space = session.space(Purpose::Private).unwrap().to_owned();
-    assert!(session.space(Purpose::Business).is_none());
     assert!(session.lists(&space).unwrap().is_empty());
 
-    let base = session.base_list(&space, "Eingang").unwrap();
-    let again = session.base_list(&space, "Eingang").unwrap();
-    assert_eq!(base.id, again.id, "the base list is made once");
+    let made = session.create_task(&space, None, "Belege holen").unwrap();
+    session.create_task(&space, None, "Steuer").unwrap();
+    let lists = session.lists(&space).unwrap();
+    assert_eq!(lists.len(), 1, "the base list is made once");
+    let base = &lists[0];
+    assert!(base.base && base.name == "Eingang", "{base:?}");
+    assert_eq!(made.list_id.as_ref(), Some(&base.id));
     let list = session.create_list(&space, "Haus").unwrap();
     let list = session.rename_list(&space, &list.id, "Haushalt").unwrap();
     assert_eq!(list.name, "Haushalt");
 
-    let made = session
-        .create_task(&space, &base.id, "Belege holen")
-        .unwrap();
     let mut change = |change| session.change_task(&space, &made.id, change).unwrap();
     assert_eq!(
         change(TaskChange::Due(Some("2027-01-04".into())))
@@ -136,17 +149,82 @@ fn task(mut session: TaskSession) {
     let open = session
         .all_tasks(&space, &base.id, false, TaskOrder::Urgency)
         .unwrap();
-    assert!(open.tasks.is_empty());
+    assert_eq!(titles(&open.tasks), ["Steuer"]);
     let finished = session
         .all_tasks(&space, &base.id, true, TaskOrder::Urgency)
         .unwrap();
     assert_eq!(finished.tasks[0].title, "Belege holen");
 }
 
+fn titles(tasks: &[TaskView]) -> Vec<&str> {
+    tasks.iter().map(|task| task.title.as_str()).collect()
+}
+
+fn spaces(mut session: TaskSession) {
+    let [private, business] =
+        Purpose::ALL.map(|purpose| session.space(purpose).unwrap().to_owned());
+    assert!(session.unknown_purposes().is_empty());
+    let offer = session.create_task(&business, None, "Angebot").unwrap();
+    assert!(
+        session.lists(&private).unwrap().is_empty(),
+        "nothing of it is in the private one"
+    );
+    let bread = session.create_task(&private, None, "Brot").unwrap();
+    assert!(session.switch_urgency(&private, true).unwrap());
+    assert!(!session.switch_urgency(&business, false).unwrap());
+    assert_eq!(session.urgency_on(&private).unwrap(), Some(true));
+    assert_eq!(session.urgency_on(&business).unwrap(), Some(false));
+
+    // Nothing goes from one to the other.
+    let there = offer.list_id.unwrap();
+    let error = session
+        .change_task(&private, &bread.id, TaskChange::ToList(there))
+        .unwrap_err();
+    assert_eq!(error.code(), Some(ErrorCode::NotFound));
+}
+
+fn drag(mut session: TaskSession) {
+    let space = session.space(Purpose::Business).unwrap().to_owned();
+    let made = ["a", "b", "c"].map(|title| session.create_task(&space, None, title).unwrap());
+    let [a, b, c] = made.map(|task| task.id);
+    let base = session.lists(&space).unwrap().remove(0).id;
+    let order = |session: &mut TaskSession| {
+        let page = session
+            .all_tasks(&space, &base, false, TaskOrder::Manual)
+            .unwrap();
+        titles(&page.tasks).concat()
+    };
+    assert_eq!(order(&mut session), "abc");
+    for (task, neighbour, expected) in [
+        (&a, Neighbour::After(c.clone()), "bca"),
+        (&a, Neighbour::Before(c.clone()), "bac"),
+        (&c, Neighbour::Before(b.clone()), "cba"),
+    ] {
+        session
+            .change_task(&space, task, TaskChange::Reorder(neighbour))
+            .unwrap();
+        assert_eq!(order(&mut session), expected);
+    }
+
+    let other = session.create_list(&space, "Später").unwrap();
+    let moved = session
+        .change_task(&space, &b, TaskChange::ToList(other.id.clone()))
+        .unwrap();
+    assert_eq!(moved.list_id.as_ref(), Some(&other.id));
+    assert_eq!(order(&mut session), "ca");
+
+    session
+        .reorder_list(&space, &other.id, Neighbour::Before(base.clone()))
+        .unwrap();
+    let lists = session.lists(&space).unwrap();
+    assert_eq!([&lists[0].id, &lists[1].id], [&other.id, &base]);
+    assert!(lists[1].base, "it stays the base list wherever it stands");
+}
+
 fn urgency(mut session: TaskSession) {
     let space = session.space(Purpose::Private).unwrap().to_owned();
-    let list = session.base_list(&space, "Eingang").unwrap();
-    let task = session.create_task(&space, &list.id, "Steuer").unwrap();
+    let task = session.create_task(&space, None, "Steuer").unwrap();
+    let list = task.list_id.clone().unwrap();
     session
         .change_task(
             &space,
@@ -171,24 +249,24 @@ fn urgency(mut session: TaskSession) {
     let shown = session.task(&space, &task.id).unwrap();
     assert!(shown.urgency.is_none() && shown.breakdown.is_none());
     let page = session
-        .all_tasks(&space, &list.id, false, TaskOrder::Urgency)
+        .all_tasks(&space, &list, false, TaskOrder::Urgency)
         .unwrap();
-    assert_eq!(page.sort, wabe_core::records::Sort::Manual);
+    assert_eq!(page.sort, Sort::Manual);
 }
 
 fn events(mut session: TaskSession, socket: &Path) {
-    let space = session.space(Purpose::Private).unwrap().to_owned();
-    let list = session.base_list(&space, "Eingang").unwrap();
-    let mut stream = TaskSession::open(socket, TIME)
+    let [private, business] =
+        Purpose::ALL.map(|purpose| session.space(purpose).unwrap().to_owned());
+    let mut events = TaskSession::open(socket, TIME)
         .unwrap()
-        .subscribe(&space)
+        .subscribe(&business)
         .unwrap();
-    let task = session
-        .create_task(&space, &list.id, "Von nebenan")
-        .unwrap();
-    let heard = stream.wait().unwrap();
+    session.create_task(&private, None, "Zu Hause").unwrap();
+    let task = session.create_task(&business, None, "Von nebenan").unwrap();
+    let heard = events.next().unwrap().unwrap();
     assert!(
-        matches!(&heard, Notice::Changed { documents, .. } if documents.contains(&task.id)),
-        "{heard:?}"
+        matches!(&heard, Event::Changed { space, documents, .. }
+            if *space == business && documents.contains(&task.id)),
+        "the first thing heard is of its own space: {heard:?}"
     );
 }

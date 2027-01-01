@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use wabe_core::records::{ListView, Sort, TaskPage, TaskView};
 
-use crate::session::{TaskChange, TaskOrder};
+use crate::session::{Neighbour, TaskChange, TaskOrder};
 use crate::{AreaFilter, Purpose, TaskState};
 
 /// A list in the sidebar.
@@ -38,13 +38,15 @@ pub enum SpaceState {
 }
 
 impl SpaceState {
-    /// `lists` in the order of the Wabe: the first one is the base list.
+    /// `lists` in the order of the Wabe. It marks the base list; up to 0.14.0
+    /// it does not, and the first one is it.
     pub fn ready(
         purpose: Purpose,
         lists: Vec<ListView>,
         open: &HashMap<String, usize>,
         urgency: Option<bool>,
     ) -> Self {
+        let marked = lists.iter().any(|list| list.base);
         let lists = lists
             .into_iter()
             .enumerate()
@@ -53,7 +55,7 @@ impl SpaceState {
                 id: list.id,
                 name: list.name,
                 purpose,
-                is_base: position == 0,
+                is_base: if marked { list.base } else { position == 0 },
             })
             .collect();
         Self::Ready { lists, urgency }
@@ -72,6 +74,17 @@ impl SpaceState {
 struct Pending {
     number: u64,
     before: TaskView,
+    /// For one that was dragged.
+    dragged: Option<Dragged>,
+}
+
+/// Where a dragged task went and came from.
+#[derive(Clone, Debug)]
+struct Dragged {
+    /// [`TaskChange::Reorder`] or [`TaskChange::ToList`].
+    to: TaskChange,
+    /// The task it stood behind. `None`: it was the first.
+    behind: Option<String>,
 }
 
 #[derive(Debug)]
@@ -197,6 +210,22 @@ impl TaskBoard {
         for task in shown {
             self.replace(task);
         }
+        // The same for the places of dragged tasks, in the order they were
+        // dragged.
+        let mut dragged: Vec<(u64, String, TaskChange)> = self
+            .pending
+            .iter()
+            .flat_map(|(id, changes)| {
+                changes.iter().filter_map(|change| {
+                    let to = change.dragged.as_ref()?.to.clone();
+                    Some((change.number, id.clone(), to))
+                })
+            })
+            .collect();
+        dragged.sort_by_key(|(number, ..)| *number);
+        for (_, id, to) in dragged {
+            self.drag(&id, &to);
+        }
         let there: Vec<String> = self.tasks().map(|task| task.id.clone()).collect();
         self.refused.retain(|id, _| there.contains(id));
         if self
@@ -250,6 +279,19 @@ impl TaskBoard {
         if before.read_only {
             return None;
         }
+        let dragged = match change {
+            TaskChange::Reorder(_) | TaskChange::ToList(_) => {
+                // Finished ones are not ordered by anyone.
+                let place = self.open.iter().position(|task| task.id == task_id)?;
+                Some(Dragged {
+                    to: change.clone(),
+                    behind: place
+                        .checked_sub(1)
+                        .map(|above| self.open[above].id.clone()),
+                })
+            }
+            _ => None,
+        };
         let mut after = before.clone();
         apply(&mut after, change);
         let number = self.next_number;
@@ -258,9 +300,74 @@ impl TaskBoard {
         self.pending
             .entry(task_id.to_owned())
             .or_default()
-            .push(Pending { number, before });
+            .push(Pending {
+                number,
+                before,
+                dragged,
+            });
         self.replace(after);
+        self.drag(task_id, change);
         Some(number)
+    }
+
+    /// The neighbour a task gets that is dropped on the row of another one: it
+    /// takes that place, and the other one makes room towards where it came
+    /// from. `None`: nothing would change, or one of them is not here.
+    pub fn neighbour(&self, task_id: &str, dropped_on: &str) -> Option<Neighbour> {
+        neighbour(self.open.iter().map(|task| &task.id), task_id, dropped_on)
+    }
+
+    /// The same for a list among those of its space.
+    pub fn list_neighbour(&self, list_id: &str, dropped_on: &str) -> Option<Neighbour> {
+        [&self.private, &self.business]
+            .into_iter()
+            .find_map(|space| {
+                neighbour(
+                    space.lists().iter().map(|list| &list.id),
+                    list_id,
+                    dropped_on,
+                )
+            })
+    }
+
+    /// Moves the row of a dragged task; the other changes move none.
+    fn drag(&mut self, task_id: &str, change: &TaskChange) {
+        let Some(from) = self.open.iter().position(|task| task.id == task_id) else {
+            return;
+        };
+        match change {
+            TaskChange::ToList(list) if self.selected_list.as_ref() != Some(list) => {
+                self.open.remove(from);
+            }
+            TaskChange::Reorder(neighbour) => {
+                let task = self.open.remove(from);
+                let place = |id: &String| self.open.iter().position(|task| task.id == *id);
+                let to = match neighbour {
+                    Neighbour::After(id) => place(id).map(|above| above + 1),
+                    Neighbour::Before(id) => place(id),
+                };
+                self.open.insert(to.unwrap_or(from), task);
+            }
+            _ => {}
+        }
+    }
+
+    /// Takes a drag back: the row returns behind the one it stood behind.
+    fn put_back(&mut self, task: TaskView, behind: Option<&str>) {
+        let task = match self.open.iter().position(|known| known.id == task.id) {
+            // As it looks now: a change after the drag may be under way.
+            Some(here) => self.open.remove(here),
+            None => task,
+        };
+        let to = match behind {
+            None => 0,
+            Some(behind) => self
+                .open
+                .iter()
+                .position(|known| known.id == behind)
+                .map_or(self.open.len(), |above| above + 1),
+        };
+        self.open.insert(to, task);
     }
 
     /// The Wabe took it: `task` is how it stands there now. While a later
@@ -282,15 +389,30 @@ impl TaskBoard {
         }
     }
 
-    /// The Wabe refused it: the task goes back to how it was before.
-    pub fn refuse(&mut self, number: u64, task_id: &str, why: TaskState) {
+    /// The Wabe refused it: the task goes back to how it was before, and to
+    /// where it stood. `false`: it is not in sight any more, because another
+    /// list is open, so nobody reads the reason at its row.
+    pub fn refuse(&mut self, number: u64, task_id: &str, why: TaskState) -> bool {
         let Some(changes) = self.pending.get_mut(task_id) else {
-            return;
+            return false;
         };
         let Some(position) = changes.iter().position(|change| change.number == number) else {
-            return;
+            return false;
         };
         let failed = changes.remove(position);
+        // A later drag stays; if that one fails, it goes back to this start.
+        let back = failed.dragged.and_then(|dragged| {
+            let later = changes[position..]
+                .iter_mut()
+                .find_map(|change| change.dragged.as_mut());
+            match later {
+                Some(later) => {
+                    later.behind = dragged.behind;
+                    None
+                }
+                None => Some((failed.before.clone(), dragged.behind)),
+            }
+        });
         if let Some(later) = changes.get_mut(position) {
             later.before = failed.before;
         } else {
@@ -299,7 +421,11 @@ impl TaskBoard {
             }
             self.replace(failed.before);
         }
+        if let Some((task, behind)) = back {
+            self.put_back(task, behind.as_deref());
+        }
         self.refused.insert(task_id.to_owned(), why);
+        true
     }
 
     /// Whether anything waits for an answer.
@@ -325,6 +451,20 @@ impl TaskBoard {
     }
 }
 
+fn neighbour<'a>(
+    mut ids: impl Iterator<Item = &'a String>,
+    dragged: &str,
+    dropped_on: &str,
+) -> Option<Neighbour> {
+    let first = ids.find(|id| *id == dragged || *id == dropped_on)?;
+    let second = ids.find(|id| *id == dragged || *id == dropped_on)?;
+    Some(if first == dragged {
+        Neighbour::After(second.clone())
+    } else {
+        Neighbour::Before(first.clone())
+    })
+}
+
 /// What the Wabe makes of a change, as far as it is certain here. The urgency
 /// is reckoned there alone and comes with the answer.
 fn apply(task: &mut TaskView, change: &TaskChange) {
@@ -341,6 +481,9 @@ fn apply(task: &mut TaskView, change: &TaskChange) {
         TaskChange::Notes(notes) => task.notes.clone_from(notes),
         TaskChange::Due(due) => task.due.clone_from(due),
         TaskChange::Priority(priority) => task.priority.clone_from(priority),
+        TaskChange::ToList(list) => task.list_id = Some(list.clone()),
+        // Only the Wabe knows the key of a place.
+        TaskChange::Reorder(_) => {}
     }
 }
 
@@ -354,6 +497,7 @@ mod tests {
             name: id.to_uppercase(),
             sort_key: String::new(),
             trashed: false,
+            base: false,
         }
     }
 
@@ -422,7 +566,16 @@ mod tests {
     }
 
     #[test]
-    fn the_first_list_of_each_space_is_its_base_list() {
+    fn the_wabe_says_which_list_is_the_base_list() {
+        let mut lists = vec![list("p1"), list("p2")];
+        lists[1].base = true;
+        let space = SpaceState::ready(Purpose::Private, lists, &HashMap::new(), None);
+        let base: Vec<bool> = space.lists().iter().map(|list| list.is_base).collect();
+        assert_eq!(base, [false, true], "also where someone dragged it down");
+    }
+
+    #[test]
+    fn of_an_older_wabe_the_first_list_of_each_space_is_its_base_list() {
         let board = board();
         let base: Vec<&str> = board
             .visible_lists()
@@ -528,6 +681,127 @@ mod tests {
         assert_eq!(board.open_tasks()[0].title, "Zwei");
         board.refuse(second, "a", why());
         assert_eq!(board.open_tasks()[0].title, "Eins");
+    }
+
+    /// Open is p1 with the tasks a, b, c and d, ordered by hand.
+    fn by_hand() -> TaskBoard {
+        let mut board = board();
+        board.set_tasks("p1", four(), page(vec![]));
+        board
+    }
+
+    fn four() -> TaskPage {
+        let mut four = page(["a", "b", "c", "d"].map(task).to_vec());
+        four.sort = Sort::Manual;
+        four
+    }
+
+    /// Drops `dragged` on the row of `on`, as the window does.
+    fn drop_on(board: &mut TaskBoard, dragged: &str, on: &str) -> u64 {
+        let neighbour = board.neighbour(dragged, on).unwrap();
+        board
+            .begin(dragged, &TaskChange::Reorder(neighbour))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_dropped_task_takes_the_place_it_was_dropped_on() {
+        for (dragged, on, expected) in [
+            ("a", "c", ["b", "c", "a", "d"]),
+            ("a", "d", ["b", "c", "d", "a"]),
+            ("d", "a", ["d", "a", "b", "c"]),
+            ("c", "b", ["a", "c", "b", "d"]),
+        ] {
+            let mut board = by_hand();
+            drop_on(&mut board, dragged, on);
+            assert_eq!(ids(board.open_tasks()), expected, "{dragged} on {on}");
+        }
+        assert_eq!(by_hand().neighbour("a", "a"), None);
+        assert_eq!(by_hand().neighbour("a", "elsewhere"), None);
+    }
+
+    #[test]
+    fn a_refused_drag_puts_the_task_back_where_it_was() {
+        for (dragged, on) in [("a", "c"), ("d", "a"), ("b", "d")] {
+            let mut board = by_hand();
+            let number = drop_on(&mut board, dragged, on);
+            assert!(board.refuse(number, dragged, why()));
+            assert_eq!(ids(board.open_tasks()), ["a", "b", "c", "d"], "{dragged}");
+            assert_eq!(board.refusal(dragged), Some(&why()));
+            assert!(!board.is_waiting());
+        }
+    }
+
+    #[test]
+    fn an_old_reading_does_not_undo_a_drag() {
+        let mut board = by_hand();
+        let number = drop_on(&mut board, "a", "c");
+        board.set_tasks("p1", four(), page(vec![]));
+        assert_eq!(ids(board.open_tasks()), ["b", "c", "a", "d"]);
+        board.confirm(number, task("a"));
+        assert_eq!(ids(board.open_tasks()), ["b", "c", "a", "d"]);
+        board.set_tasks("p1", four(), page(vec![]));
+        assert_eq!(
+            ids(board.open_tasks()),
+            ["a", "b", "c", "d"],
+            "now the Wabe says it"
+        );
+    }
+
+    #[test]
+    fn of_two_drags_that_fail_the_second_goes_back_to_the_very_start() {
+        let mut board = by_hand();
+        let first = drop_on(&mut board, "a", "b");
+        let second = drop_on(&mut board, "a", "d");
+        board.refuse(first, "a", why());
+        assert_eq!(ids(board.open_tasks()), ["b", "c", "d", "a"]);
+        board.refuse(second, "a", why());
+        assert_eq!(ids(board.open_tasks()), ["a", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn a_drag_that_fails_leaves_a_title_typed_after_it() {
+        let mut board = by_hand();
+        let drag = drop_on(&mut board, "a", "c");
+        board.begin("a", &TaskChange::Title("Neu".into())).unwrap();
+        board.refuse(drag, "a", why());
+        assert_eq!(ids(board.open_tasks()), ["a", "b", "c", "d"]);
+        assert_eq!(board.open_tasks()[0].title, "Neu");
+    }
+
+    #[test]
+    fn a_task_dragged_to_another_list_leaves_and_comes_back_if_refused() {
+        let mut board = by_hand();
+        let away = TaskChange::ToList("p2".into());
+        let number = board.begin("b", &away).unwrap();
+        assert_eq!(ids(board.open_tasks()), ["a", "c", "d"]);
+        board.set_tasks("p1", four(), page(vec![]));
+        assert_eq!(ids(board.open_tasks()), ["a", "c", "d"], "an old reading");
+        board.refuse(number, "b", why());
+        assert_eq!(ids(board.open_tasks()), ["a", "b", "c", "d"]);
+        assert!(board.open_tasks()[1].list_id.is_none(), "as it was");
+    }
+
+    #[test]
+    fn a_refusal_nobody_can_see_at_its_row_is_said() {
+        let mut board = by_hand();
+        let number = board.begin("b", &TaskChange::ToList("p2".into())).unwrap();
+        board.select_list("p2");
+        assert!(!board.refuse(number, "b", why()));
+    }
+
+    #[test]
+    fn a_list_takes_its_place_among_those_of_its_space() {
+        let board = board();
+        assert_eq!(
+            board.list_neighbour("p1", "p2"),
+            Some(Neighbour::After("p2".into()))
+        );
+        assert_eq!(
+            board.list_neighbour("p2", "p1"),
+            Some(Neighbour::Before("p1".into()))
+        );
+        assert_eq!(board.list_neighbour("p1", "b1"), None, "the other space");
     }
 
     #[test]

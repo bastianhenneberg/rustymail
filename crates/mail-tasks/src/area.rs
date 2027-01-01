@@ -9,6 +9,18 @@ pub enum Purpose {
     Business,
 }
 
+impl Purpose {
+    pub const ALL: [Self; 2] = [Self::Private, Self::Business];
+
+    /// The Wabe's word for it.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Private => "private",
+            Self::Business => "business",
+        }
+    }
+}
+
 /// Which areas are shown, in the mail and in the tasks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AreaFilter {

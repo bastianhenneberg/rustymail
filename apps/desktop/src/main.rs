@@ -91,6 +91,8 @@ mod settings;
 mod sidebar_collapse;
 mod signature;
 #[cfg(unix)]
+mod task_drag;
+#[cfg(unix)]
 mod tasks_view;
 mod text_field;
 mod text_selection;

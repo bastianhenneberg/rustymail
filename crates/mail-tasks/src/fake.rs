@@ -12,9 +12,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::Value;
 
-/// The hello of 0.14.0, `docs/protocol.md`.
-pub const HELLO_0_14: &str =
-    r#"{"wabe":2,"daemon":"0.14.0","features":["connection","records","records_2","records_3"]}"#;
+/// The hello of 0.15.0, `docs/protocol.md`.
+pub const HELLO: &str = r#"{"wabe":2,"daemon":"0.15.0","features":["connection","records","records_2","records_3","spaces_2"]}"#;
 
 type Answers = dyn Fn(&Value) -> Vec<String> + Send + Sync;
 
@@ -30,9 +29,9 @@ impl FakeWabe {
     /// Among the lines of an answer: closes the connection.
     pub const CLOSE: &'static str = "<close>";
 
-    /// A Wabe 0.14.0. `answers` gives the lines for each request.
+    /// A Wabe 0.15.0. `answers` gives the lines for each request.
     pub fn start(answers: impl Fn(&Value) -> Vec<String> + Send + Sync + 'static) -> Self {
-        Self::with_hello(HELLO_0_14, answers)
+        Self::with_hello(HELLO, answers)
     }
 
     /// Like [`FakeWabe::start`], with another first line.

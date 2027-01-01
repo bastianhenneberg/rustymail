@@ -4067,6 +4067,7 @@ dependencies = [
  "hive-sync",
  "icalendar",
  "jiff 1.1.1",
+ "serde_json",
  "sha2 0.11.3",
  "thiserror 2.0.21",
  "uuid",
@@ -4096,6 +4097,8 @@ dependencies = [
  "hive-time",
  "icalendar",
  "jiff 1.1.1",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 
@@ -9644,8 +9647,8 @@ dependencies = [
 
 [[package]]
 name = "wabe"
-version = "0.14.0"
-source = "git+https://github.com/bastianhenneberg/wabe?rev=13f7af9e68fd8382a62c68b11d988d4d10fc6ab3#13f7af9e68fd8382a62c68b11d988d4d10fc6ab3"
+version = "0.15.0"
+source = "git+https://github.com/bastianhenneberg/wabe?rev=9f1ef72b46f175d73f2210986505d3b226fd299c#9f1ef72b46f175d73f2210986505d3b226fd299c"
 dependencies = [
  "clap",
  "jiff 1.1.1",
@@ -9665,8 +9668,8 @@ dependencies = [
 
 [[package]]
 name = "wabe-client"
-version = "0.14.0"
-source = "git+https://github.com/bastianhenneberg/wabe?rev=13f7af9e68fd8382a62c68b11d988d4d10fc6ab3#13f7af9e68fd8382a62c68b11d988d4d10fc6ab3"
+version = "0.15.0"
+source = "git+https://github.com/bastianhenneberg/wabe?rev=9f1ef72b46f175d73f2210986505d3b226fd299c#9f1ef72b46f175d73f2210986505d3b226fd299c"
 dependencies = [
  "jiff 1.1.1",
  "serde_json",
@@ -9677,8 +9680,8 @@ dependencies = [
 
 [[package]]
 name = "wabe-core"
-version = "0.14.0"
-source = "git+https://github.com/bastianhenneberg/wabe?rev=13f7af9e68fd8382a62c68b11d988d4d10fc6ab3#13f7af9e68fd8382a62c68b11d988d4d10fc6ab3"
+version = "0.15.0"
+source = "git+https://github.com/bastianhenneberg/wabe?rev=9f1ef72b46f175d73f2210986505d3b226fd299c#9f1ef72b46f175d73f2210986505d3b226fd299c"
 dependencies = [
  "jiff 1.1.1",
  "serde",
@@ -9690,10 +9693,11 @@ dependencies = [
 
 [[package]]
 name = "wabe-records"
-version = "0.14.0"
-source = "git+https://github.com/bastianhenneberg/wabe?rev=13f7af9e68fd8382a62c68b11d988d4d10fc6ab3#13f7af9e68fd8382a62c68b11d988d4d10fc6ab3"
+version = "0.15.0"
+source = "git+https://github.com/bastianhenneberg/wabe?rev=9f1ef72b46f175d73f2210986505d3b226fd299c#9f1ef72b46f175d73f2210986505d3b226fd299c"
 dependencies = [
  "getrandom 0.4.4",
+ "hive-record",
  "hive-sync",
  "hive-tasks",
  "jiff 1.1.1",
@@ -9709,8 +9713,8 @@ dependencies = [
 
 [[package]]
 name = "wabe-sqlite"
-version = "0.14.0"
-source = "git+https://github.com/bastianhenneberg/wabe?rev=13f7af9e68fd8382a62c68b11d988d4d10fc6ab3#13f7af9e68fd8382a62c68b11d988d4d10fc6ab3"
+version = "0.15.0"
+source = "git+https://github.com/bastianhenneberg/wabe?rev=9f1ef72b46f175d73f2210986505d3b226fd299c#9f1ef72b46f175d73f2210986505d3b226fd299c"
 dependencies = [
  "rusqlite",
  "thiserror 2.0.21",

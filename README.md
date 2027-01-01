@@ -286,10 +286,18 @@ die Fassung steht in `Cargo.toml` (öffentlicher Tag, mit Commit). Was eine Wabe
 beim Hallo (`features`). RustyMail zeigt nur, was sie kann, und sagt sonst, was fehlt. Fehlt die
 Wabe ganz, geht Mail unverändert weiter.
 
+Ab Wabe 0.15.0 (`spaces_2`) gibt es zwei getrennte Bereiche, privat und geschäftlich, jeder mit
+eigenen Listen und eigenem Schalter „Dringlichkeit“. RustyMail findet sie über ihren Zweck
+(`purpose`), nie über den Namen. Eine Aufgabe ohne Liste kommt in die Grundliste des Bereichs; die
+legt die Wabe selbst an. Aufgaben und Listen lassen sich ziehen: in der Liste, wenn sie von Hand
+geordnet ist, und auf eine andere Liste desselben Bereichs. Den Platz rechnet die Wabe aus. Über
+die Grenze der Bereiche geht nichts. Mit 0.14.0 gibt es nur die privaten Aufgaben, ohne Ziehen.
+
 **Einrichten.** Das Arch-Paket legt die Wabe in `/usr/lib/rustymail/wabe` bei, nicht in den `PATH`.
 Beim Start fragt RustyMail deren `install.sh --check` und richtet sie ohne Klick ein oder hebt sie:
 für diesen Benutzer, ohne Root, nie abwärts. Der Knopf „Installieren“ oder „Aktualisieren“ steht nur
-da, wenn das nicht geklappt hat. Gehört die Wabe der Paketverwaltung, bleibt sie unberührt. Ein Bau
+da, wenn das nicht geklappt hat. Gehört die Wabe der Paketverwaltung, läuft schon eine neuere oder
+eine von anderswo (etwa aus `~/.cargo/bin`), bleibt sie unberührt, und RustyMail nutzt sie. Ein Bau
 aus `cargo` hat keine Beilage und ruft nie einen Installer. Anmelden kann nur ein Mensch im
 Terminal: `wabe login`.
 

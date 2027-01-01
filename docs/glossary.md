@@ -706,7 +706,7 @@ Keys that go over the wire are the Wabe's own words and are never translated in 
 | Aufgabe (in der Wabe) | `TaskView` (from `wabe-core`), task | `mail_assistant::Task` is something else: a to-do the assistant read out of a mail |
 | Modul (Mail, Aufgaben) | `AppModule` (Mail / Tasks), `module_rail.rs` | the whole window switches; always `AppModule`, never bare `module`, that is a Rust module |
 | Aufgabenliste | `TaskList` | on the wire `task_list` |
-| Grundliste (eine je Bereich) | base list, `TaskList::is_base` | the first list of a space, as the Wabe's own command line takes it |
+| Grundliste (eine je Bereich) | base list, `TaskList::is_base` | where a task without a list goes; the Wabe marks it (`base`), up to 0.14.0 it is the first one |
 | Aufgabenansicht | `TasksView`, `tasks_view.rs` | |
 | Stand aller Listen und Aufgaben | `TaskBoard`, `board.rs` | pure state, no input or output |
 | Wabe | Wabe | a proper name, stays |
@@ -714,7 +714,7 @@ Keys that go over the wire are the Wabe's own words and are never translated in 
 | was diese Wabe kann | `Capabilities` | read from `features` in its hello |
 | Zustand der Aufgaben (Wabe fehlt, läuft nicht …) | `TaskState` | |
 | Bereich der Wabe | `space` | not `area`: an `AccountArea` is mapped to a space |
-| Bereich ohne Plattform (privat, geschäftlich) | `Purpose` (Private / Business) | which space a list belongs to; the word of the Wabe |
+| Bereich ohne Plattform (privat, geschäftlich) | `Purpose` (Private / Business) | which space a list belongs to; the word of the Wabe, and the only way a space is found |
 | Bereichsumschalter, Bereichswahl | `area_switch.rs`, `AreaFilter` (All / Private / Business) | one choice for mail and tasks |
 | Leiste (Mail, Aufgaben) | module rail, `module_rail.rs` | at the far left |
 | angemeldet an der Wabe, Lesen und Schreiben | `TaskSession`, `session.rs` | one per space |
@@ -724,8 +724,10 @@ Keys that go over the wire are the Wabe's own words and are never translated in 
 | Status offen / in Arbeit / wartet / erledigt / abgebrochen | `open` / `in_progress` / `waiting` / `done` / `cancelled` | keys of the Wabe |
 | abhaken | complete | sets `done`, never together with `status` |
 | Ordnen nach Dringlichkeit / von Hand | `TaskOrder` (Urgency / Manual) | chosen per list, kept on the device |
-| ziehen (Aufgabe, Liste) | reorder | |
+| ziehen (Aufgabe, Liste) | reorder, `TaskChange::Reorder` / `TaskChange::ToList`, `task_drag.rs` | `drag.rs` files mail |
+| Nachbar (beim Ziehen) | `Neighbour` (After / Before) | the Wabe finds the key for the place |
 | Wabe einrichten, heben | set up, lift; `SetUp`, `Outcome`, `wabe_install.rs` | through the Wabe's own `install.sh` |
+| eine andere Wabe (nicht von hier eingerichtet) | `Outcome::Foreign` | the installer's word, code 22; it is used, never touched |
 | Beilage (die Wabe im Paket) | bundled Wabe | `/usr/lib/rustymail/wabe/` |
 
 ## Database (R5)

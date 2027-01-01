@@ -66,9 +66,11 @@ enum ListForm {
 }
 
 pub(crate) struct TasksView {
-    worker: TaskWorker,
-    board: TaskBoard,
+    pub(crate) worker: TaskWorker,
+    pub(crate) board: TaskBoard,
     connection: Connection,
+    /// Spaces of a newer Wabe, by their purpose: named, not guessed at.
+    unknown_spaces: Vec<String>,
     set_up: SetUp,
     /// The lists ordered by hand; every other one is ordered by urgency.
     by_hand: BTreeSet<String>,
@@ -248,7 +250,13 @@ fn offline(state: &TaskState, set_up: &SetUp) -> (String, Option<Way>) {
             Outcome::OfPackageManager if *state == TaskState::TooOld => {
                 return (mail_texts::wabe_of_package_manager().into(), retry);
             }
-            Outcome::OfPackageManager | Outcome::NotAnswering | Outcome::Ready => {}
+            Outcome::Foreign(path) if *state == TaskState::TooOld => {
+                return (mail_texts::wabe_elsewhere(path), retry);
+            }
+            Outcome::OfPackageManager
+            | Outcome::Foreign(_)
+            | Outcome::NotAnswering
+            | Outcome::Ready => {}
         }
     }
     let way = match state {
@@ -266,6 +274,26 @@ fn offline(state: &TaskState, set_up: &SetUp) -> (String, Option<Way>) {
         _ => labels::state(state),
     };
     (sentence, way)
+}
+
+/// Sentence in the place of the business lists of a Wabe up to 0.14.0, and
+/// whether a button can update it.
+fn no_business(set_up: &SetUp) -> (String, bool) {
+    let missing = || mail_texts::tasks_business_missing().to_owned();
+    match set_up {
+        SetUp::Running => (mail_texts::wabe_setting_up().to_owned(), false),
+        SetUp::NoBundle => (missing(), false),
+        SetUp::Over { outcome, .. } => match outcome {
+            Outcome::OfPackageManager => (mail_texts::wabe_of_package_manager().to_owned(), false),
+            Outcome::Foreign(path) => (mail_texts::wabe_elsewhere(path), false),
+            Outcome::Ready | Outcome::NotHere => (missing(), false),
+            Outcome::Missing | Outcome::Outdated | Outcome::NotAnswering => (missing(), true),
+            Outcome::Failed(reason) => {
+                let why = labels::state(&TaskState::Failed(reason.clone()));
+                (format!("{}\n{why}", missing()), true)
+            }
+        },
+    }
 }
 
 impl TasksView {
@@ -337,6 +365,7 @@ impl TasksView {
             worker,
             board,
             connection: Connection::Connecting,
+            unknown_spaces: Vec::new(),
             set_up: SetUp::NoBundle,
             by_hand: read_orders(&orders_file(&data_dir())),
             asked: None,
@@ -390,8 +419,12 @@ impl TasksView {
 
     fn hear(&mut self, update: Update, window: &mut Window, cx: &mut Context<Self>) {
         match update {
-            Update::Online(capabilities) => {
+            Update::Online {
+                capabilities,
+                unknown,
+            } => {
                 self.connection = Connection::Online(capabilities);
+                self.unknown_spaces = unknown;
                 self.hint = None;
             }
             Update::Offline(state) => self.connection = Connection::Offline(state),
@@ -419,7 +452,10 @@ impl TasksView {
                 task_id,
                 why,
             } => {
-                self.board.refuse(number, &task_id, why);
+                let sentence = labels::state(&why);
+                if !self.board.refuse(number, &task_id, why) {
+                    self.hint = Some(sentence);
+                }
                 // What was typed stays in the fields, and counts as typed.
                 if let Some(task) = self.board.selected_task()
                     && task.id == task_id
@@ -443,7 +479,7 @@ impl TasksView {
         cx.notify();
     }
 
-    fn capabilities(&self) -> Capabilities {
+    pub(crate) fn capabilities(&self) -> Capabilities {
         match self.connection {
             Connection::Online(capabilities) => capabilities,
             _ => Capabilities::default(),
@@ -517,7 +553,7 @@ impl TasksView {
         cx.notify();
     }
 
-    fn change(&mut self, task_id: &str, change: TaskChange, cx: &mut Context<Self>) {
+    pub(crate) fn change(&mut self, task_id: &str, change: TaskChange, cx: &mut Context<Self>) {
         let Some(purpose) = self.board.selected_list().map(|list| list.purpose) else {
             return;
         };
@@ -769,10 +805,16 @@ impl TasksView {
                 this.open_list_form(ListForm::WhichArea, window, cx)
             }));
         let mut groups = v_flex().gap_4().px_2().pb_3();
-        for purpose in [Purpose::Private, Purpose::Business] {
+        for purpose in Purpose::ALL {
             if online && self.board.filter.shows(purpose) {
                 groups = groups.child(self.group(purpose, cx));
             }
+        }
+        if online && self.board.filter == AreaFilter::All {
+            groups = groups.children(self.unknown_spaces.iter().map(|purpose| {
+                let sentence = quiet(mail_texts::tasks_unknown_space(), cx);
+                group_heading(purpose.clone(), cx).child(sentence.px_2().whitespace_normal())
+            }));
         }
         let settings = h_flex()
             .id("task-settings") // i18n: keep — element id
@@ -820,18 +862,12 @@ impl TasksView {
 
     /// Heading and lists of one space, or why there are none.
     fn group(&self, purpose: Purpose, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let group = v_flex().gap_px().child(
-            div()
-                .px_2()
-                .pb_1()
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(cx.theme().muted_foreground)
-                .child(match purpose {
-                    Purpose::Private => mail_texts::area_private(),
-                    Purpose::Business => mail_texts::area_business(),
-                }),
-        );
+        let name = match purpose {
+            Purpose::Private => mail_texts::area_private(),
+            Purpose::Business => mail_texts::area_business(),
+        };
+        let group = group_heading(name, cx);
+        let mut update = false;
         let sentence = match self.board.space(purpose) {
             SpaceState::Ready { .. } => {
                 let lists: Vec<TaskList> = self
@@ -841,25 +877,52 @@ impl TasksView {
                     .cloned()
                     .collect();
                 if !lists.is_empty() {
-                    return group.children(lists.into_iter().map(|list| self.list_row(list, cx)));
+                    return group.children(
+                        lists
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, list)| self.list_row(index, list, cx)),
+                    );
                 }
                 // The first task makes the base list.
                 mail_texts::tasks_none_open().to_owned()
             }
-            SpaceState::Missing => mail_texts::tasks_business_missing().to_owned(),
+            SpaceState::Missing => {
+                let (sentence, button) = no_business(&self.set_up);
+                update = button;
+                sentence
+            }
             SpaceState::Unavailable(state) => labels::state(state),
         };
-        group.child(quiet(sentence, cx).px_2().whitespace_normal())
+        group
+            .child(quiet(sentence, cx).px_2().whitespace_normal())
+            .when(update, |group| {
+                group.child(
+                    h_flex().px_2().pt_1().child(
+                        Button::new("tasks-update-wabe") // i18n: keep — element id
+                            .outline()
+                            .xsmall()
+                            .icon(Symbol::Download)
+                            .label(mail_texts::wabe_update())
+                            .on_click(cx.listener(|this, _, _, cx| this.set_up_wabe(cx))),
+                    ),
+                )
+            })
     }
 
-    fn list_row(&self, list: TaskList, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn list_row(
+        &self,
+        index: usize,
+        list: TaskList,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let chosen = self
             .board
             .selected_list()
             .is_some_and(|open| open.id == list.id);
         let id = list.id.clone();
-        h_flex()
+        let row = h_flex()
             .id(SharedString::from(format!("task-list-{id}")))
             .role(Role::Button)
             .aria_label(list.name.clone())
@@ -910,7 +973,8 @@ impl TasksView {
                         .child(list.open.to_string()),
                 )
             })
-            .on_click(cx.listener(move |this, _, window, cx| this.select_list(&id, window, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| this.select_list(&id, window, cx)));
+        self.draggable_list(row, index, &list, cx)
     }
 
     fn list_form(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -1206,7 +1270,8 @@ impl TasksView {
                 .child(text)
         };
         let (click, tick) = (task.id.clone(), task.id.clone());
-        line.cursor_pointer()
+        let line = line
+            .cursor_pointer()
             .when(chosen, |row| row.bg(theme.list_active))
             .when(!chosen, |row| row.hover(|style| style.bg(theme.list_hover)))
             .child(
@@ -1268,7 +1333,8 @@ impl TasksView {
             })
             .on_click(
                 cx.listener(move |this, _, window, cx| this.select_task(click.clone(), window, cx)),
-            )
+            );
+        self.draggable_task(line, index, task, cx)
             .into_any_element()
     }
 
@@ -1544,6 +1610,19 @@ impl TasksView {
     }
 }
 
+/// A group in the sidebar with its heading.
+fn group_heading(name: impl Into<SharedString>, cx: &App) -> Div {
+    v_flex().gap_px().child(
+        div()
+            .px_2()
+            .pb_1()
+            .text_xs()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(cx.theme().muted_foreground)
+            .child(name.into()),
+    )
+}
+
 impl Paned for TasksView {
     fn panes(&mut self) -> (&mut PaneWidths, &mut bool) {
         (&mut self.pane_widths, &mut self.drags)
@@ -1709,6 +1788,34 @@ mod tests {
         assert!(sentence.contains("Paketverwaltung"), "{sentence}");
         let (sentence, _) = offline(&TaskState::NotRunning, &set_up);
         assert_eq!(sentence, "Die Wabe läuft nicht.");
+    }
+
+    #[test]
+    fn a_wabe_from_elsewhere_is_named_only_if_it_is_too_old() {
+        let set_up = over(Outcome::Foreign("/opt/wabe".into()), false);
+        let (sentence, way) = offline(&TaskState::TooOld, &set_up);
+        assert!(sentence.contains("/opt/wabe"), "{sentence}");
+        assert_eq!(way, Some(Way::Retry), "nothing here can update it");
+        let (sentence, _) = offline(&TaskState::NotRunning, &set_up);
+        assert_eq!(sentence, "Die Wabe läuft nicht.");
+    }
+
+    #[test]
+    fn business_tasks_offer_an_update_only_where_one_can_help() {
+        let missing = "Geschäftliche Aufgaben brauchen eine neuere Wabe.";
+        for (set_up, expected, button) in [
+            (SetUp::NoBundle, missing, false),
+            (SetUp::Running, "Wabe wird eingerichtet …", false),
+            (over(Outcome::NotAnswering, true), missing, true),
+            (over(Outcome::Ready, false), missing, false),
+        ] {
+            assert_eq!(no_business(&set_up), (expected.to_owned(), button));
+        }
+        let (sentence, button) = no_business(&over(Outcome::Foreign("/opt/wabe".into()), false));
+        assert!(sentence.contains("/opt/wabe") && !button, "{sentence}");
+        let (sentence, button) = no_business(&over(Outcome::Failed("Platte voll".into()), true));
+        assert!(sentence.starts_with(missing) && button, "{sentence}");
+        assert!(sentence.ends_with("Platte voll"), "{sentence}");
     }
 
     #[test]

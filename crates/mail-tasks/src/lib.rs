@@ -20,8 +20,6 @@ pub mod capabilities;
 #[cfg(all(unix, any(test, feature = "test-support")))]
 pub mod fake;
 #[cfg(unix)]
-mod interim;
-#[cfg(unix)]
 pub mod labels;
 #[cfg(unix)]
 pub mod link;
@@ -37,9 +35,9 @@ pub use area::{AreaFilter, Purpose};
 pub use board::{SpaceState, TaskBoard, TaskList};
 pub use capabilities::Capabilities;
 #[cfg(unix)]
-pub use link::{EventStream, LinkError, Notice, WabeLink};
+pub use link::{LinkError, WabeLink};
 #[cfg(unix)]
-pub use session::{TaskChange, TaskOrder, TaskSession};
+pub use session::{Neighbour, TaskChange, TaskOrder, TaskSession};
 #[cfg(unix)]
 pub use state::TaskState;
 #[cfg(unix)]
