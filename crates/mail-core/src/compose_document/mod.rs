@@ -32,6 +32,11 @@ mod own_text;
 mod revision;
 
 pub use edit::*;
+#[allow(unused_imports)]
+pub(crate) use html::{FORMATTED_MARKER, blocks_as_html, html_frame};
+pub use html::{
+    Insertion, as_html, as_html_body, compose_document_insert, from_html, insert_from_html,
+};
 pub use link_suggestion::suggest_link;
 pub use own_text::{
     DocumentGap, DocumentRange, OwnText, RevisedDocument, document_gaps, own_text, revise_document,
@@ -39,11 +44,6 @@ pub use own_text::{
 pub use revision::{
     DiffKind, DiffPiece, RevisionLine, RevisionPlan, apply_revision, gaps, own_text_end,
     plan_revision, revision_lines, text_diff,
-};
-#[allow(unused_imports)]
-pub(crate) use html::{FORMATTED_MARKER, blocks_as_html, html_frame};
-pub use html::{
-    Insertion, as_html, as_html_body, compose_document_insert, from_html, insert_from_html,
 };
 
 /// This is how the content IDs of images in the own text begin. Signature

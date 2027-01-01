@@ -25,9 +25,9 @@ mod validation;
 mod year_archive;
 
 pub use markdown::plain_text;
+pub use request::year as utc_year;
 pub use request::{MAX_MAIL_TEXT_CHARS, MAX_OWN_TEXT_CHARS, Request, request};
 pub use schema::{NO_FOLDER, schema};
 pub use shape::{Action, ActionKind, Appointment, MailContent, Message, Suggestion, Task, Tone};
 pub use validation::{MAX_REPLY_BYTES, MAX_SUMMARY_CHARS, ShapeError, sanitize, validate};
-pub use request::year as utc_year;
 pub use year_archive::{YearArchive, is_year_name};

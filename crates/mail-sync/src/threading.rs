@@ -358,9 +358,10 @@ mod tests {
     #[test]
     fn a_reply_lands_in_the_thread_of_the_original() {
         let mut memory = Memory::default();
-        memory
-            .by_id
-            .insert("erste@beispiel.example".into(), "erste@beispiel.example".into());
+        memory.by_id.insert(
+            "erste@beispiel.example".into(),
+            "erste@beispiel.example".into(),
+        );
 
         let assignment = assign(
             Some("<zweite@beispiel.example>"),
@@ -378,7 +379,9 @@ mod tests {
         // brackets and the other without. Without cleaning, two threads
         // arise, and the cause is invisible.
         let mut memory = Memory::default();
-        memory.by_id.insert("erste@beispiel.example".into(), "G1".into());
+        memory
+            .by_id
+            .insert("erste@beispiel.example".into(), "G1".into());
 
         let assignment = assign(None, Some("erste@beispiel.example"), &[], "Re: X", &memory);
         assert_eq!(assignment.key, "G1");
@@ -430,10 +433,7 @@ mod tests {
         let backward = group(&[reply, first], &Memory::default());
 
         assert_eq!(forward.key[0], forward.key[1], "one thread");
-        assert_eq!(
-            backward.key[0], backward.key[1],
-            "one thread backwards too"
-        );
+        assert_eq!(backward.key[0], backward.key[1], "one thread backwards too");
         // And the SAME one, not just any.
         assert_eq!(forward.key[0], backward.key[0]);
         assert_eq!(forward.key[0], "erste@x", "the root gives the name");

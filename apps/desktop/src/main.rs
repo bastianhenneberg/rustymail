@@ -70,8 +70,8 @@ mod drag;
 mod editor;
 mod empty_trash;
 mod folder_review;
-mod formatted_copy;
 mod folder_tree;
+mod formatted_copy;
 mod keyring_store;
 mod language_choice;
 mod legacy_cleanup;
@@ -1485,9 +1485,8 @@ impl Mailbox {
 
         let area = area_switch::read_from(&area_switch::file(&data_dir()));
         #[cfg(unix)]
-        let tasks = cx.new(|cx| {
-            tasks_view::TasksView::new(mail_tasks::link::own_socket(), area, window, cx)
-        });
+        let tasks = cx
+            .new(|cx| tasks_view::TasksView::new(mail_tasks::link::own_socket(), area, window, cx));
         #[cfg(unix)]
         cx.subscribe_in(&tasks, window, |this, _, event, window, cx| match event {
             tasks_view::TasksEvent::AreaChosen(filter) => this.choose_area(*filter, window, cx),
@@ -4454,15 +4453,13 @@ impl Mailbox {
             .py_2()
             .border_b_1()
             .border_color(cx.theme().border)
-            .child(
-                text_field::text_field(
-                    &self.search_field,
-                    Input::new(&self.search_field)
-                        .small()
-                        .prefix(Icon::new(Symbol::Search).xsmall())
-                        .cleanable(true),
-                ),
-            );
+            .child(text_field::text_field(
+                &self.search_field,
+                Input::new(&self.search_field)
+                    .small()
+                    .prefix(Icon::new(Symbol::Search).xsmall())
+                    .cleanable(true),
+            ));
 
         if let Some(result) = &self.search_result {
             let count = result.hits.len();

@@ -400,7 +400,9 @@ mod tests {
         );
         assert_eq!(find(&store, "archive").as_deref(), Some("k1/A"));
 
-        store.save_folder_roles("k1", &[role("k1/B", "archive")]).expect("write");
+        store
+            .save_folder_roles("k1", &[role("k1/B", "archive")])
+            .expect("write");
         assert_eq!(store.folder_role("k1/A").expect("read"), None);
         assert_eq!(find(&store, "archive").as_deref(), Some("k1/B"));
         assert_eq!(find(&store, "trash"), None);
@@ -515,11 +517,7 @@ mod tests {
 
         let threads = store.threads("k1/INBOX", None, 10).expect("read");
 
-        assert_eq!(
-            threads.len(),
-            2,
-            "three messages become two threads"
-        );
+        assert_eq!(threads.len(), 2, "three messages become two threads");
         // Newest first.
         assert_eq!(threads[0].thread_key, "t1");
         assert_eq!(threads[0].count, 2);
@@ -546,7 +544,11 @@ mod tests {
 
         let missing = store.without_body("k1/INBOX", 10).expect("read");
         let remote_ids: Vec<&str> = missing.iter().map(|(_, k)| k.as_str()).collect();
-        assert_eq!(remote_ids, ["2", "1"], "fetched ones are missing, newest first");
+        assert_eq!(
+            remote_ids,
+            ["2", "1"],
+            "fetched ones are missing, newest first"
+        );
 
         let one = store.without_body("k1/INBOX", 1).expect("read");
         assert_eq!(one.len(), 1);
@@ -561,9 +563,7 @@ mod tests {
         second.seen = false;
         let mut third = row("3", "t2", "Rechnung", 3_000);
         third.seen = false;
-        store
-            .write_messages(&[seen, second, third])
-            .expect("write");
+        store.write_messages(&[seen, second, third]).expect("write");
 
         let per_folder = store.unread_per_folder("k1").expect("count");
         assert_eq!(per_folder.get("k1/INBOX"), Some(&2));
@@ -589,10 +589,7 @@ mod tests {
 
         store.write_messages(&[seen, second]).expect("write");
         let threads = store.threads("k1/INBOX", None, 10).expect("read");
-        assert!(
-            !threads[0].unread,
-            "all seen, still reported unread"
-        );
+        assert!(!threads[0].unread, "all seen, still reported unread");
         assert!(threads[0].flagged);
         assert!(threads[0].has_attachment);
 
@@ -618,10 +615,7 @@ mod tests {
 
         let threads = store.threads("k1/INBOX", None, 10).expect("read");
         assert_eq!(threads.len(), 1);
-        assert_eq!(
-            threads[0].count, 1,
-            "the message is in the table twice"
-        );
+        assert_eq!(threads[0].count, 1, "the message is in the table twice");
         assert!(!threads[0].unread, "the flag was not updated");
     }
 
@@ -765,7 +759,9 @@ mod tests {
             .expect("write");
 
         assert_eq!(
-            store.thread_by_message_id("1@beispiel.example").expect("search"),
+            store
+                .thread_by_message_id("1@beispiel.example")
+                .expect("search"),
             Some("t1".to_owned())
         );
         assert_eq!(

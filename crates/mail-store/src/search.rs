@@ -797,9 +797,7 @@ mod tests {
 
         let pending = store.bodies_pending_search(10).expect("pending");
         assert_eq!(pending.len(), 1);
-        store
-            .set_search_without_body("k1/INBOX/1")
-            .expect("mark");
+        store.set_search_without_body("k1/INBOX/1").expect("mark");
         assert!(store.bodies_pending_search(10).expect("pending").is_empty());
     }
 
@@ -873,11 +871,7 @@ mod tests {
         // the search form.
         assert_eq!(subjects("Micha"), ["Michael"], "same as without folding");
         assert_eq!(subjects("Fur"), ["Fuer"], "'fur' is 'für'");
-        assert_eq!(
-            subjects("Mus"),
-            ["Muesli"],
-            "'mus' is the start of 'müsli'"
-        );
+        assert_eq!(subjects("Mus"), ["Muesli"], "'mus' is the start of 'müsli'");
         assert_eq!(
             subjects("Pot"),
             ["Poet"],

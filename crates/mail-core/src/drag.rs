@@ -756,7 +756,10 @@ mod tests {
             .await
             .expect("receipt despite the failure");
         assert_eq!(receipt.threads, 2);
-        assert_eq!(receipt.message_ids, ["a@beispiel.example", "b@beispiel.example"]);
+        assert_eq!(
+            receipt.message_ids,
+            ["a@beispiel.example", "b@beispiel.example"]
+        );
         let failure = receipt.failure.clone().expect("the reason");
         assert!(failure.contains("disk full"), "{failure}");
         assert_eq!(setup.server.moved.lock().unwrap().len(), 2);

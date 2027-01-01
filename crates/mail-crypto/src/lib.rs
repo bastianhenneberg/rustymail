@@ -19,10 +19,16 @@ pub enum CryptoError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verification {
     /// Validly signed, and the key belongs to the sender.
-    Valid { signer: String },
+    Valid {
+        signer: String,
+    },
     /// Signature mathematically valid, but the key is not trusted.
-    UnknownKey { signer: String },
-    Invalid { reason: String },
+    UnknownKey {
+        signer: String,
+    },
+    Invalid {
+        reason: String,
+    },
     /// No signature present — the normal case, and not a finding.
     Unsigned,
 }
