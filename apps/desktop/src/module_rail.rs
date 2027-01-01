@@ -11,8 +11,8 @@ use gpui_kit::*;
 
 use crate::{Mailbox, Symbol, color_scheme, data_dir};
 
-/// As wide as the word below the icon needs.
-pub(crate) const WIDTH: f32 = 72.0;
+/// As wide as an icon with its margin needs; the name is in the tooltip.
+pub(crate) const WIDTH: f32 = 48.0;
 
 actions!(rustymail, [ShowMail, ShowTasks]);
 
@@ -86,11 +86,9 @@ impl Mailbox {
                 .aria_label(name)
                 .w_full()
                 .py_2()
-                .gap_1()
                 .items_center()
                 .rounded_md()
                 .cursor_pointer()
-                .text_xs()
                 .when(chosen, |entry| {
                     entry.bg(theme.list_active).text_color(theme.foreground)
                 })
@@ -102,7 +100,6 @@ impl Mailbox {
                 .child(Icon::new(symbol).when(chosen, |icon| {
                     icon.text_color(color_scheme::accent_text(theme))
                 }))
-                .child(name)
                 .tooltip(move |window, cx| {
                     Tooltip::new(format!("{name} ({keys})")).build(window, cx)
                 })
