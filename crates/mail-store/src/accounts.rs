@@ -301,10 +301,7 @@ mod tests {
             .connection()
             .query_row("SELECT count(*) FROM folders", [], |z| z.get(0))
             .expect("count");
-        assert_eq!(
-            folder, 1,
-            "replacing the account row deleted the folders"
-        );
+        assert_eq!(folder, 1, "replacing the account row deleted the folders");
     }
 
     #[test]
@@ -357,9 +354,6 @@ mod tests {
             .connection()
             .query_row("SELECT count(*) FROM messages", [], |z| z.get(0))
             .expect("count");
-        assert_eq!(
-            leftover, 0,
-            "messages of a deleted account stay behind"
-        );
+        assert_eq!(leftover, 0, "messages of a deleted account stay behind");
     }
 }

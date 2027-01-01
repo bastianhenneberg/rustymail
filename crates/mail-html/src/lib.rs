@@ -3152,7 +3152,11 @@ mod tests {
             );
             assert_eq!(hits.len(), 1, "{name}");
             let children = &page.document.get_node(hits[0]).unwrap().children;
-            assert!(children.is_empty(), "{name} has {} children", children.len());
+            assert!(
+                children.is_empty(),
+                "{name} has {} children",
+                children.len()
+            );
         }
     }
 
@@ -3222,7 +3226,10 @@ mod tests {
             300.0,
         );
         let [r, g, b, _] = pixel(&rendering, 100, 0);
-        assert!(r < 230 && r == g && g == b, "no border at the top: {r} {g} {b}");
+        assert!(
+            r < 230 && r == g && g == b,
+            "no border at the top: {r} {g} {b}"
+        );
         assert_eq!(pixel(&rendering, 100, 50), [255, 255, 255, 255]);
         let [r, _, _, _] = pixel(&rendering, 199, 50);
         assert!(r < 230, "no border on the right");
@@ -3839,7 +3846,11 @@ mod tests {
         let full = render(&html("100%"), 400.0);
         assert_eq!(full.width, 400.0);
         assert_eq!(pixel(&full, 200, 10), [255, 0, 0, 255]);
-        assert_eq!(pixel(&full, 200, 28), [255, 255, 255, 255], "spacing missing");
+        assert_eq!(
+            pixel(&full, 200, 28),
+            [255, 255, 255, 255],
+            "spacing missing"
+        );
         assert_eq!(pixel(&full, 200, 40), [0, 0, 255, 255]);
         let (page, _) = render_with(&html("100"), 400.0, HashMap::new());
         assert_eq!(cells(&page)[1].0, 100.0, "no longer beside it");

@@ -146,9 +146,7 @@ mod tests {
     #[test]
     fn jobs_come_back_in_the_order_they_were_created() {
         let store = store();
-        let first = store
-            .create_job("k1", "verschieben", "{}")
-            .expect("create");
+        let first = store.create_job("k1", "verschieben", "{}").expect("create");
         let then = store.create_job("k1", "flagge", "{}").expect("create");
 
         let pending = store.jobs("k1", 10).expect("read");
@@ -173,9 +171,7 @@ mod tests {
 
         for _ in 0..MAX_ATTEMPTS {
             assert_eq!(store.jobs("k1", 10).expect("read").len(), 1);
-            store
-                .job_failed(id, "nicht erreichbar")
-                .expect("failed");
+            store.job_failed(id, "nicht erreichbar").expect("failed");
         }
 
         // Now it is out of circulation, but not gone.

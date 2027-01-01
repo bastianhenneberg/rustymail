@@ -1177,10 +1177,7 @@ mod tests {
     #[test]
     fn the_signature_survives_an_account_change() {
         let s = store();
-        assert!(
-            s.write_signature("k1", Some("Viele Grüße"))
-                .expect("set")
-        );
+        assert!(s.write_signature("k1", Some("Viele Grüße")).expect("set"));
         assert!(!s.write_signature("gibtesnicht", Some("x")).expect("set"));
         let mut account = s.account("k1").expect("read").expect("present");
         account.label = "Umbenannt".into();

@@ -176,7 +176,9 @@ mod tests {
                     .execute("INSERT INTO wanderungen VALUES (?1, 0)", [name])
                     .expect("record");
             }
-            connection.execute_batch(EXISTING_DATA).expect("existing data");
+            connection
+                .execute_batch(EXISTING_DATA)
+                .expect("existing data");
         }
 
         let s = Store::open(&path).expect("migrate");
@@ -188,7 +190,11 @@ mod tests {
             RecipientRow::default()
         );
         let pending = s.without_recipients(10).expect("pending");
-        assert_eq!(pending.len(), 1, "without a raw message there is nothing to fill in");
+        assert_eq!(
+            pending.len(),
+            1,
+            "without a raw message there is nothing to fill in"
+        );
         assert_eq!(pending[0].0, "geholt");
         assert_eq!(pending[0].2, b"To: eva@beispiel.example");
 
@@ -201,7 +207,11 @@ mod tests {
 
         let s = Store::open(&path).expect("open again");
         let row = s.recipients_of_newest("k/Sent", "t1").expect("read");
-        assert_eq!(row.recipients.as_deref(), Some("[[],[]]"), "the first one counts");
+        assert_eq!(
+            row.recipients.as_deref(),
+            Some("[[],[]]"),
+            "the first one counts"
+        );
         assert_eq!(row.header, None, "the raw message is no longer read");
         drop(s);
         let _ = std::fs::remove_dir_all(&dir);
