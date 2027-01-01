@@ -68,10 +68,10 @@ mod tests {
 
     #[test]
     fn any_other_code_keeps_the_sentence_of_the_wabe() {
-        assert_eq!(
-            refused(ErrorCode::NotFound),
-            TaskState::Failed("Satz der Wabe".into())
-        );
+        // `Other`: a code of a later Wabe that this one does not know.
+        for code in [ErrorCode::NotFound, ErrorCode::Other] {
+            assert_eq!(refused(code), TaskState::Failed("Satz der Wabe".into()));
+        }
     }
 
     #[test]

@@ -10,11 +10,6 @@ license.workspace = true
 # A stand-in for the Wabe's socket, and the guard that keeps a test build away
 # from every socket outside the temporary directory.
 test-support = []
-# The tests against the real daemon (`tests/against_the_wabe.rs`), in a run of
-# their own: the `wabe` crate compiles the trace level of `tracing` out, and
-# Cargo joins features over the whole run. Beside it, the test that listens for
-# passwords in the log (`mail-proto`, `no_secret_in_log`) would be deaf.
-real-wabe = ["dep:wabe", "test-support"]
 
 [dependencies]
 mail-texts.workspace = true
@@ -27,12 +22,12 @@ tracing.workspace = true
 [target.'cfg(unix)'.dependencies]
 wabe-core.workspace = true
 wabe-client.workspace = true
-# Only for `real-wabe`, never in the program.
-wabe = { workspace = true, features = ["test-support"], optional = true }
+
+[dev-dependencies]
+# Every test build of this crate has the guard of `src/link.rs`.
+mail-tasks = { path = ".", features = ["test-support"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 tempfile = "3.27"
-
-[[test]]
-name = "against_the_wabe"
-required-features = ["real-wabe"]
+# The real daemon (`tests/against_the_wabe.rs`), never in the program.
+wabe = { workspace = true, features = ["test-support"] }

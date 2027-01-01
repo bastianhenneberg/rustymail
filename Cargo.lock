@@ -5397,6 +5397,7 @@ dependencies = [
 name = "mail-tasks"
 version = "0.1.0"
 dependencies = [
+ "mail-tasks",
  "mail-texts",
  "serde",
  "serde_json",
@@ -9647,8 +9648,8 @@ dependencies = [
 
 [[package]]
 name = "wabe"
-version = "0.15.0"
-source = "git+https://github.com/bastianhenneberg/wabe?rev=9f1ef72b46f175d73f2210986505d3b226fd299c#9f1ef72b46f175d73f2210986505d3b226fd299c"
+version = "0.16.0"
+source = "git+https://github.com/bastianhenneberg/wabe?rev=fd4dce4ab7214ea46b34626fa3f6f1d26e60e8a6#fd4dce4ab7214ea46b34626fa3f6f1d26e60e8a6"
 dependencies = [
  "clap",
  "jiff 1.1.1",
@@ -9668,8 +9669,8 @@ dependencies = [
 
 [[package]]
 name = "wabe-client"
-version = "0.15.0"
-source = "git+https://github.com/bastianhenneberg/wabe?rev=9f1ef72b46f175d73f2210986505d3b226fd299c#9f1ef72b46f175d73f2210986505d3b226fd299c"
+version = "0.16.0"
+source = "git+https://github.com/bastianhenneberg/wabe?rev=fd4dce4ab7214ea46b34626fa3f6f1d26e60e8a6#fd4dce4ab7214ea46b34626fa3f6f1d26e60e8a6"
 dependencies = [
  "jiff 1.1.1",
  "serde_json",
@@ -9680,8 +9681,8 @@ dependencies = [
 
 [[package]]
 name = "wabe-core"
-version = "0.15.0"
-source = "git+https://github.com/bastianhenneberg/wabe?rev=9f1ef72b46f175d73f2210986505d3b226fd299c#9f1ef72b46f175d73f2210986505d3b226fd299c"
+version = "0.16.0"
+source = "git+https://github.com/bastianhenneberg/wabe?rev=fd4dce4ab7214ea46b34626fa3f6f1d26e60e8a6#fd4dce4ab7214ea46b34626fa3f6f1d26e60e8a6"
 dependencies = [
  "jiff 1.1.1",
  "serde",
@@ -9693,8 +9694,8 @@ dependencies = [
 
 [[package]]
 name = "wabe-records"
-version = "0.15.0"
-source = "git+https://github.com/bastianhenneberg/wabe?rev=9f1ef72b46f175d73f2210986505d3b226fd299c#9f1ef72b46f175d73f2210986505d3b226fd299c"
+version = "0.16.0"
+source = "git+https://github.com/bastianhenneberg/wabe?rev=fd4dce4ab7214ea46b34626fa3f6f1d26e60e8a6#fd4dce4ab7214ea46b34626fa3f6f1d26e60e8a6"
 dependencies = [
  "getrandom 0.4.4",
  "hive-record",
@@ -9713,8 +9714,8 @@ dependencies = [
 
 [[package]]
 name = "wabe-sqlite"
-version = "0.15.0"
-source = "git+https://github.com/bastianhenneberg/wabe?rev=9f1ef72b46f175d73f2210986505d3b226fd299c#9f1ef72b46f175d73f2210986505d3b226fd299c"
+version = "0.16.0"
+source = "git+https://github.com/bastianhenneberg/wabe?rev=fd4dce4ab7214ea46b34626fa3f6f1d26e60e8a6#fd4dce4ab7214ea46b34626fa3f6f1d26e60e8a6"
 dependencies = [
  "rusqlite",
  "thiserror 2.0.21",
