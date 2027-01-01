@@ -56,6 +56,7 @@ impl Dragged {
 /// The image at the mouse pointer while dragging.
 pub(crate) struct DragImage {
     label: SharedString,
+    symbol: Symbol,
     /// Where in the row it was grabbed. GPUI places the image so that this
     /// point stays under the pointer — without compensating, it would hang
     /// out of the list to the left.
@@ -64,8 +65,13 @@ pub(crate) struct DragImage {
 
 impl DragImage {
     pub(crate) fn for_drag(dragged: &Dragged, handle: Point<Pixels>) -> Self {
+        Self::new(dragged.label.clone(), Symbol::Mail, handle)
+    }
+
+    pub(crate) fn new(label: SharedString, symbol: Symbol, handle: Point<Pixels>) -> Self {
         Self {
-            label: dragged.label.clone(),
+            label,
+            symbol,
             handle,
         }
     }
@@ -88,7 +94,7 @@ impl Render for DragImage {
                     .bg(theme.primary)
                     .text_color(theme.primary_foreground)
                     .text_sm()
-                    .child(Icon::new(Symbol::Mail).small())
+                    .child(Icon::new(self.symbol).small())
                     .child(div().truncate().child(self.label.clone())),
             )
     }

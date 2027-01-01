@@ -1564,3 +1564,260 @@ en = "Fr"
 [weekday_short_6]
 de = "Sa"
 en = "Sa"
+
+# ---------------------------------------------------------------- Mail / Tasks, private / business (S3)
+
+[module_mail]
+de = "Mail"
+en = "Mail"
+
+[module_tasks]
+de = "Aufgaben"
+en = "Tasks"
+
+[area_all]
+de = "Alle"
+en = "All"
+
+[area_switch_hint]
+de = "Welche Konten und Aufgaben zu sehen sind"
+en = "Which accounts and tasks are shown"
+
+[no_account_in_area]
+de = "Kein Konto in diesem Bereich."
+en = "No account in this area."
+
+# ---------------------------------------------------------------- Tasks (S3)
+
+[task_list_base]
+de = "Eingang"
+en = "Inbox"
+note = "Name of the first list of a space, the word the Wabe's command line uses."
+
+[task_list_new]
+de = "Neue Liste"
+en = "New list"
+
+[task_list_which_area]
+de = "Privat oder geschäftlich?"
+en = "Private or business?"
+
+[task_list_name]
+de = "Name der Liste"
+en = "Name of the list"
+
+[task_list_rename]
+de = "Liste umbenennen"
+en = "Rename list"
+
+[task_new]
+de = "Neue Aufgabe …"
+en = "New task …"
+
+[task_order]
+de = "Ordnen"
+en = "Order"
+
+[task_order_urgency]
+de = "nach Dringlichkeit"
+en = "by urgency"
+
+[task_order_manual]
+de = "von Hand"
+en = "by hand"
+
+[task_urgency]
+de = "Dringlichkeit"
+en = "Urgency"
+
+[task_urgency_private]
+de = "für alle privaten Listen"
+en = "for all private lists"
+
+[task_urgency_business]
+de = "für alle geschäftlichen Listen"
+en = "for all business lists"
+
+[tasks_finished]
+de = "Erledigt ({count:n})"
+en = "Done ({count:n})"
+
+[tasks_none_open]
+de = "Keine offenen Aufgaben"
+en = "No open tasks"
+
+[task_none_selected]
+de = "Keine Aufgabe ausgewählt"
+en = "No task selected"
+
+[task_title]
+de = "Titel"
+en = "Title"
+
+[task_notes]
+de = "Notiz"
+en = "Note"
+
+[task_due]
+de = "Fällig"
+en = "Due"
+
+[task_due_format]
+de = "TT.MM.JJJJ"
+en = "YYYY-MM-DD"
+
+[task_due_not_a_date]
+de = "Das ist kein Datum. Beispiel: 24.12.2027"
+en = "This is not a date. Example: 2027-12-24"
+
+[task_tomorrow]
+de = "Morgen"
+en = "Tomorrow"
+
+[task_priority]
+de = "Priorität"
+en = "Priority"
+
+[task_priority_none]
+de = "Keine"
+en = "None"
+
+[task_priority_urgent]
+de = "Dringend"
+en = "Urgent"
+
+[task_priority_high]
+de = "Hoch"
+en = "High"
+
+[task_priority_medium]
+de = "Mittel"
+en = "Medium"
+
+[task_priority_low]
+de = "Niedrig"
+en = "Low"
+
+[task_status]
+de = "Status"
+en = "Status"
+
+[task_status_open]
+de = "Offen"
+en = "Open"
+
+[task_status_in_progress]
+de = "In Arbeit"
+en = "In progress"
+
+[task_status_waiting]
+de = "Wartet"
+en = "Waiting"
+
+[task_status_done]
+de = "Erledigt"
+en = "Done"
+
+[task_status_cancelled]
+de = "Abgebrochen"
+en = "Cancelled"
+
+[task_breakdown]
+de = "Aufschlüsselung"
+en = "Breakdown"
+
+[task_factor_age]
+de = "Alter"
+en = "Age"
+
+[task_factor_next]
+de = "Als Nächstes"
+en = "Up next"
+
+[task_factor_blocked]
+de = "Wartet auf eine andere Aufgabe"
+en = "Waits for another task"
+
+[task_factor_blocking]
+de = "Hält eine andere Aufgabe auf"
+en = "Holds up another task"
+
+[tasks_connecting]
+de = "Verbindung zur Wabe …"
+en = "Connecting to the Wabe …"
+
+[tasks_need_wabe]
+de = "Für Aufgaben braucht RustyMail die Wabe."
+en = "RustyMail needs the Wabe for tasks."
+
+[tasks_not_running]
+de = "Die Wabe läuft nicht."
+en = "The Wabe is not running."
+
+[tasks_not_answering]
+de = "Die Wabe antwortet nicht."
+en = "The Wabe does not answer."
+
+[tasks_too_old]
+de = "Diese Wabe kennt noch keine Aufgaben."
+en = "This Wabe does not know tasks yet."
+
+[tasks_old_wabe]
+de = "Priorität, Status und Dringlichkeit brauchen eine neuere Wabe."
+en = "Priority, status and urgency need a newer Wabe."
+
+[tasks_business_missing]
+de = "Geschäftliche Aufgaben brauchen eine neuere Wabe."
+en = "Business tasks need a newer Wabe."
+
+[tasks_unknown_space]
+de = "Diesen Bereich der Wabe kennt RustyMail noch nicht."
+en = "RustyMail does not know this space of the Wabe yet."
+
+[tasks_log_in]
+de = "In der Wabe ist niemand angemeldet. In einem Terminal eingeben:"
+en = "Nobody is logged in at the Wabe. Enter in a terminal:"
+
+[tasks_forbidden]
+de = "RustyMail wurde von einem Agenten gestartet und darf die Aufgaben nicht sehen."
+en = "RustyMail was started by an agent and may not see the tasks."
+
+[tasks_read_only]
+de = "Eine neuere Wabe hat das geschrieben. Hier lässt es sich nur ansehen."
+en = "A newer Wabe wrote this. Here it can only be viewed."
+
+[tasks_damaged]
+de = "Die Aufgaben sind beschädigt. Im Terminal sagt wabe check records, was kaputt ist."
+en = "The tasks are damaged. In a terminal, wabe check records says what is broken."
+
+[tasks_failed]
+de = "Das hat nicht geklappt."
+en = "That did not work."
+
+[tasks_failed_because]
+de = "Das hat nicht geklappt: {reason}"
+en = "That did not work: {reason}"
+
+[wabe_setting_up]
+de = "Wabe wird eingerichtet …"
+en = "Setting up the Wabe …"
+
+[wabe_install]
+de = "Installieren"
+en = "Install"
+
+[wabe_update]
+de = "Aktualisieren"
+en = "Update"
+
+[wabe_not_here]
+de = "Auf diesem System lässt sich die Wabe nicht einrichten."
+en = "The Wabe cannot be set up on this system."
+
+[wabe_elsewhere]
+de = "Hier läuft schon eine andere Wabe: {path}. Bitte dort aktualisieren."
+en = "Another Wabe is in use here: {path}. Please update it there."
+
+[wabe_of_package_manager]
+de = "Die Wabe gehört der Paketverwaltung. Bitte dort aktualisieren."
+en = "The Wabe belongs to the package manager. Please update it there."

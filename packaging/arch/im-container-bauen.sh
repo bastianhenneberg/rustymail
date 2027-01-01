@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Läuft in archlinux:base-devel, aufgerufen von bauen.sh (als root, keep-id).
-# Erwartet /ablage/arbeit/{PKGBUILD,rustymail-src.tar}, schreibt Pakete nach
+# Erwartet /ablage/arbeit/{PKGBUILD,rustymail-src.tar,wabe-beilage.tar},
+# schreibt Pakete nach
 # /ablage/pakete und Protokolle nach /ablage/protokoll.
 set -euo pipefail
 
@@ -24,6 +25,7 @@ cd /ablage/arbeit
 set +e
 runuser -u "$benutzer" -- env \
   HOME=/ablage/tmp TMPDIR=/ablage/tmp CARGO_HOME=/cargo-home \
+  CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" \
   PKGDEST=/ablage/pakete SRCDEST=/ablage/arbeit \
   makepkg --noconfirm --cleanbuild 2>&1 | tee /ablage/protokoll/makepkg.log
 rc=${PIPESTATUS[0]}

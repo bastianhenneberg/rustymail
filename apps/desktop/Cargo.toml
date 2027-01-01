@@ -14,7 +14,7 @@ path = "src/main.rs"
 default = []
 # Laesst den Kern einem selbst ausgestellten Zertifikat glauben — nur fuer
 # einen Testserver auf diesem Rechner. Niemals in einem Release-Build.
-test-support = ["mail-core/test-support"]
+test-support = ["mail-core/test-support", "mail-tasks/test-support"]
 
 [dependencies]
 # Die Originalansicht für HTML-Mails (Blitz, ohne Netz). Eigene Crate, damit
@@ -28,6 +28,12 @@ image = { version = "0.25", default-features = false }
 mail-core.workspace = true
 # Every text the app shows, German and English (`crates/mail-texts`).
 mail-texts.workspace = true
+# The tasks of the Wabe, and the choice between private and business. What
+# needs the Wabe's Unix socket is left out on Windows by the crate itself.
+mail-tasks.workspace = true
+# The one line of JSON the installer of the Wabe answers (`wabe_install.rs`).
+serde.workspace = true
+serde_json.workspace = true
 # The system's list of preferred languages, on Linux, macOS and Windows.
 # Already in the tree through cosmic-text and gpui.
 sys-locale = "0.3"
@@ -93,3 +99,5 @@ gpui-pre-apple = { version = "=0.3.16", features = ["runtime_shaders"] }
 [dev-dependencies]
 # The test net guard: no test reaches a foreign machine.
 mail-core = { workspace = true, features = ["test-support"] }
+# No test reaches the Wabe of the person who runs it; a stand-in answers.
+mail-tasks = { workspace = true, features = ["test-support"] }

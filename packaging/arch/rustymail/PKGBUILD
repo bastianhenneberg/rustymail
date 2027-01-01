@@ -8,6 +8,10 @@
 # Dieses Paket bringt kein Podman, kein runsc, keine polkit-Regel und keine
 # Gruppe nanohive-app mit, und dabei bleibt es: Auf Arbeitsplätzen läuft
 # RustyMail allein, ohne lokales nanohive (Bastian, 22.12.2026).
+#
+# Die Wabe liegt bei (Bastian, 31.12.2026), in /usr/lib/rustymail/wabe und nicht
+# im PATH. Das Paket richtet sie nicht ein: Root kann den Dienst eines Benutzers
+# nicht starten. Das tut RustyMail beim Start, ohne Root und ohne Klick.
 
 pkgname=rustymail
 # Wird von pkgver() aus der Cargo.toml des gebauten Commits überschrieben.
@@ -33,18 +37,22 @@ depends=(
   'vulkan-icd-loader'
   'mesa'
   'hicolor-icon-theme'
+  'bash' # install.sh der beigelegten Wabe
 )
 optdepends=(
   'gnome-keyring: Secret Service für die Kontogeheimnisse (oder ein anderer Anbieter von org.freedesktop.secrets)'
   'xdg-desktop-portal: Dateiauswahl für Anhänge'
 )
-makedepends=('rust' 'pkgconf' 'cmake' 'clang')
+# git: cargo holt die Wabe damit aus ihrem Repo.
+makedepends=('rust' 'pkgconf' 'cmake' 'clang' 'git')
 # Die Kontogeheimnisse liegen im Schlüsselbund; LTO kostet beim Bauen viel
-# und bringt hier wenig. Strippen bleibt an (Vorgabe von makepkg); ein
-# eigenes Paket rustymail-debug mit den Debug-Symbolen bauen wir nicht.
-options=('!lto' '!debug')
-source=('rustymail-src.tar')
-sha256sums=('SKIP')
+# und bringt hier wenig. Ein eigenes Paket rustymail-debug mit den
+# Debug-Symbolen bauen wir nicht.
+# Strippen tut package() selbst, nur bei rustymail: Die Wabe ist schon gestrippt,
+# und noch einmal angefasst stimmte ihre Prüfsumme nicht mehr.
+options=('!lto' '!debug' '!strip')
+source=('rustymail-src.tar' 'wabe-beilage.tar')
+sha256sums=('SKIP' 'SKIP')
 
 # Der Typname des Zertifikatsprüfers, der jedem Zertifikat glaubt. Es gibt
 # ihn nur mit dem Feature `test-support` (crates/mail-proto/src/tls.rs). Als
@@ -81,11 +89,15 @@ check() {
     return 1
   fi
   echo "Ohne test-support: '$_testbau_merkmal' kommt im Binary nicht vor."
+  (cd "$srcdir/wabe" && sha256sum -c wabe.sha256)
 }
 
 package() {
   cd "$srcdir/rustymail"
   install -Dm755 "$srcdir/target/release/rustymail" "$pkgdir/usr/bin/rustymail"
+  strip --strip-all "$pkgdir/usr/bin/rustymail"
+  install -Dm755 -t "$pkgdir/usr/lib/rustymail/wabe/" "$srcdir/wabe/wabe" "$srcdir/wabe/install.sh"
+  install -Dm644 -t "$pkgdir/usr/lib/rustymail/wabe/" "$srcdir/wabe/wabe.sha256"
   install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname/" LICENSE-MIT LICENSE-APACHE
   install -Dm644 apps/desktop/linux/rustymail.desktop \
     "$pkgdir/usr/share/applications/rustymail.desktop"
