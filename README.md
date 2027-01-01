@@ -302,16 +302,8 @@ aus `cargo` hat keine Beilage und ruft nie einen Installer. Anmelden kann nur ei
 Terminal: `wabe login`.
 
 **Nie gegen die echte Wabe testen.** Mit `test-support` nimmt RustyMail nur einen Socket und eine
-Beilage unter dem Temp-Ordner. `cargo test` prüft gegen einen Ersatz. Gegen einen echten Dienst der
-gepinnten Fassung, in eigenen Ordnern, prüft ein eigener Lauf, nach jeder Änderung an `mail-tasks`
-oder am Pin:
-
-```sh
-cargo test -p mail-tasks --features real-wabe
-```
-
-Er steht für sich, weil die Kiste `wabe` die Stufe `trace` ausbaut. Im gemeinsamen Lauf wäre der Test
-taub, der im Log nach Passwörtern sucht (`no_secret_in_log`). Für ein Fenster:
+Beilage unter dem Temp-Ordner. `cargo test` prüft gegen einen Ersatz und gegen einen echten Dienst der
+gepinnten Fassung in eigenen Ordnern (`crates/mail-tasks/tests/against_the_wabe.rs`). Für ein Fenster:
 
 ```sh
 export TMPDIR=/var/tmp/probe XDG_RUNTIME_DIR=$TMPDIR/run XDG_DATA_HOME=$TMPDIR/data \
