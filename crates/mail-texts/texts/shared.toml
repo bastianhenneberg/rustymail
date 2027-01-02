@@ -1003,6 +1003,17 @@ de = "Wofür du dieses Konto benutzt. An den Mails ändert das nichts."
 en = "What you use this account for. It changes nothing about the mails."
 on = ["desktop", "android", "ios"]
 
+[area_all]
+de = "Alle"
+en = "All"
+note = "The first of three buttons: All, Private, Business. They choose whose accounts are shown."
+on = ["desktop", "android", "ios"]
+
+[no_account_in_area]
+de = "Kein Konto in diesem Bereich."
+en = "No account in this area."
+on = ["desktop", "android", "ios"]
+
 [remove_account]
 de = "Konto entfernen"
 en = "Remove account"

@@ -269,6 +269,21 @@ pub fn area_in(language: Language) -> &'static str {
     }
 }
 
+/// Alle
+///
+/// The first of three buttons: All, Private, Business. They choose whose accounts are shown.
+pub fn area_all() -> &'static str {
+    area_all_in(crate::language())
+}
+
+/// [`area_all`] in a given language.
+pub fn area_all_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Alle",
+        Language::English => "All",
+    }
+}
+
 /// Geschäftlich
 pub fn area_business() -> &'static str {
     area_business_in(crate::language())
@@ -1504,6 +1519,19 @@ pub fn next_week_in(language: Language) -> &'static str {
     match language {
         Language::German => "Nächste Woche",
         Language::English => "Next week",
+    }
+}
+
+/// Kein Konto in diesem Bereich.
+pub fn no_account_in_area() -> &'static str {
+    no_account_in_area_in(crate::language())
+}
+
+/// [`no_account_in_area`] in a given language.
+pub fn no_account_in_area_in(language: Language) -> &'static str {
+    match language {
+        Language::German => "Kein Konto in diesem Bereich.",
+        Language::English => "No account in this area.",
     }
 }
 

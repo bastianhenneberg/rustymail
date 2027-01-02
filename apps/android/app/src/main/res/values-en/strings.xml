@@ -37,6 +37,7 @@
     <string name="archive">Archive</string>
     <string name="archived">archived</string>
     <string name="area">Area</string>
+    <string name="area_all">All</string>
     <string name="area_business">Business</string>
     <string name="area_explained">What you use this account for. It changes nothing about the mails.</string>
     <string name="area_private">Private</string>
@@ -229,6 +230,7 @@
     <string name="new_version">New version %1$s</string>
     <string name="newest_message_on_top">Newest message on top</string>
     <string name="next_week">Next week</string>
+    <string name="no_account_in_area">No account in this area.</string>
     <string name="no_account_yet">No account set up yet.</string>
     <string name="no_app_opens_file">No app on this device opens “%1$s”. Use “Share” to send it to another one.</string>
     <string name="no_approved_sender">No sender yet. In a mail with blocked images: “Always load from …”.</string>

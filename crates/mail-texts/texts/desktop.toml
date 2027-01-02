@@ -1575,17 +1575,9 @@ en = "Mail"
 de = "Aufgaben"
 en = "Tasks"
 
-[area_all]
-de = "Alle"
-en = "All"
-
 [area_switch_hint]
 de = "Welche Konten und Aufgaben zu sehen sind"
 en = "Which accounts and tasks are shown"
-
-[no_account_in_area]
-de = "Kein Konto in diesem Bereich."
-en = "No account in this area."
 
 # ---------------------------------------------------------------- Tasks (S3)
 

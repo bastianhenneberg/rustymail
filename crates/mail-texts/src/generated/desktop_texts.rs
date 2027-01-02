@@ -241,19 +241,6 @@ pub fn archived_desktop_in(language: Language, count: u64) -> String {
     }
 }
 
-/// Alle
-pub fn area_all() -> &'static str {
-    area_all_in(crate::language())
-}
-
-/// [`area_all`] in a given language.
-pub fn area_all_in(language: Language) -> &'static str {
-    match language {
-        Language::German => "Alle",
-        Language::English => "All",
-    }
-}
-
 /// Welche Konten und Aufgaben zu sehen sind
 pub fn area_switch_hint() -> &'static str {
     area_switch_hint_in(crate::language())
@@ -2980,19 +2967,6 @@ pub fn newest_hits_in(language: Language, count: u64) -> String {
     match language {
         Language::German => format!("die neuesten {count}", count = count),
         Language::English => format!("the newest {count}", count = count),
-    }
-}
-
-/// Kein Konto in diesem Bereich.
-pub fn no_account_in_area() -> &'static str {
-    no_account_in_area_in(crate::language())
-}
-
-/// [`no_account_in_area`] in a given language.
-pub fn no_account_in_area_in(language: Language) -> &'static str {
-    match language {
-        Language::German => "Kein Konto in diesem Bereich.",
-        Language::English => "No account in this area.",
     }
 }
 

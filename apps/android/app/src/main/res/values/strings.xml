@@ -37,6 +37,7 @@
     <string name="archive">Archivieren</string>
     <string name="archived">archiviert</string>
     <string name="area">Bereich</string>
+    <string name="area_all">Alle</string>
     <string name="area_business">Geschäftlich</string>
     <string name="area_explained">Wofür du dieses Konto benutzt. An den Mails ändert das nichts.</string>
     <string name="area_private">Privat</string>
@@ -229,6 +230,7 @@
     <string name="new_version">Neue Version %1$s</string>
     <string name="newest_message_on_top">Neueste Nachricht oben</string>
     <string name="next_week">Nächste Woche</string>
+    <string name="no_account_in_area">Kein Konto in diesem Bereich.</string>
     <string name="no_account_yet">Noch kein Konto eingerichtet.</string>
     <string name="no_app_opens_file">Keine App auf dem Gerät öffnet „%1$s“. Über „Teilen“ geht es an eine andere.</string>
     <string name="no_approved_sender">Noch kein Absender. In einer Mail mit gesperrten Bildern: „Immer von … laden“.</string>

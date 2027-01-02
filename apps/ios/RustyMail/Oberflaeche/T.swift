@@ -56,6 +56,8 @@ enum T {
     static var archive: String { NSLocalizedString("archive", comment: "") }
     /// Bereich
     static var area: String { NSLocalizedString("area", comment: "") }
+    /// Alle
+    static var areaAll: String { NSLocalizedString("area_all", comment: "") }
     /// Geschäftlich
     static var areaBusiness: String { NSLocalizedString("area_business", comment: "") }
     /// Wofür du dieses Konto benutzt. An den Mails ändert das nichts.
@@ -422,6 +424,8 @@ enum T {
     static var newPasswordKeep: String { NSLocalizedString("new_password_keep", comment: "") }
     /// Nächste Woche
     static var nextWeek: String { NSLocalizedString("next_week", comment: "") }
+    /// Kein Konto in diesem Bereich.
+    static var noAccountInArea: String { NSLocalizedString("no_account_in_area", comment: "") }
     /// Noch kein Konto eingerichtet.
     static var noAccountYet: String { NSLocalizedString("no_account_yet", comment: "") }
     /// Noch kein Absender. In einer Mail mit gesperrten Bildern: „Immer von … laden“.
