@@ -300,7 +300,13 @@ private fun Schublade(
     schliessen: () -> Unit,
 ) {
     // Nur Konten und Ordner rollen: „Einstellungen“ bleibt auch mit vielen Ordnern in Sicht (#11623).
+    // The area switch above them stays in sight as well (#12120).
     Column(Modifier.fillMaxHeight()) {
+        AreaSwitch(
+            zustand.area,
+            aktionen::chooseArea,
+            Modifier.padding(start = 12.dp, top = 12.dp, end = 12.dp),
+        )
         KontenUndOrdner(zustand, aktionen, schliessen, Modifier.weight(1f))
         HorizontalDivider()
         Schubladenfuss(aktionen, schliessen)
@@ -315,7 +321,14 @@ private fun KontenUndOrdner(
     modifier: Modifier,
 ) {
     Column(modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
-        zustand.konten.forEach { konto ->
+        if (zustand.noAccountInArea) {
+            Text(
+                stringResource(R.string.no_account_in_area),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 28.dp, vertical = 16.dp),
+            )
+        }
+        zustand.shownAccounts.forEach { konto ->
             NavigationDrawerItem(
                 label = { Kontozeile(konto, zustand.syncFailures[konto.id]) },
                 badge = {

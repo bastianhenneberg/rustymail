@@ -715,7 +715,7 @@ Keys that go over the wire are the Wabe's own words and are never translated in 
 | Zustand der Aufgaben (Wabe fehlt, läuft nicht …) | `TaskState` | |
 | Bereich der Wabe | `space` | not `area`: an `AccountArea` is mapped to a space |
 | Bereich ohne Plattform (privat, geschäftlich) | `Purpose` (Private / Business) | which space a list belongs to; the word of the Wabe, and the only way a space is found |
-| Bereichsumschalter, Bereichswahl | `area_switch.rs`, `AreaFilter` (All / Private / Business) | one choice for mail and tasks |
+| Bereichsumschalter, Bereichswahl | `area_switch.rs`, `AreaFilter` (All / Private / Business); Android and iOS: `AreaSwitch`, `AreaFilter` | one choice for mail and tasks, on the phones for the mail |
 | Leiste (Mail, Aufgaben) | module rail, `module_rail.rs` | at the far left |
 | angemeldet an der Wabe, Lesen und Schreiben | `TaskSession`, `session.rs` | one per space |
 | Hintergrund-Faden für die Wabe | `TaskWorker`, `Request` (in), `Update` (out), `worker.rs` | the window never waits for the socket |

@@ -15,28 +15,34 @@ struct OrdnerBlatt: View {
                     // A single account too: its button to sync is here.
                     if !modell.konten.isEmpty {
                         Section(T.accounts) {
-                            ForEach(modell.konten, id: \.id, content: accountRow)
+                            if modell.noAccountInArea {
+                                Text(T.noAccountInArea).foregroundStyle(.secondary)
+                            }
+                            ForEach(modell.shownAccounts, id: \.id, content: accountRow)
                         }
                     }
-                    Section(modell.gewaehltesKonto?.label ?? T.folders) {
-                        ForEach(folderTree(modell.ordner), id: \.folder.id) { entry in
-                            let ordner = entry.folder
-                            Button {
-                                schliessen()
-                                Task { await modell.ordnerWaehlen(ordner.id) }
-                            } label: {
-                                HStack {
-                                    Label(ordner.label, systemImage: symbol(ordner.role))
-                                        // A subfolder one step in under its parent.
-                                        .padding(.leading, CGFloat(entry.level) * 20)
-                                    Spacer()
-                                    if ordner.unread > 0 {
-                                        Zaehler(anzahl: ordner.unread)
+                    // No account, no folders, and no heading above nothing.
+                    if !modell.noAccountInArea {
+                        Section(modell.gewaehltesKonto?.label ?? T.folders) {
+                            ForEach(folderTree(modell.ordner), id: \.folder.id) { entry in
+                                let ordner = entry.folder
+                                Button {
+                                    schliessen()
+                                    Task { await modell.ordnerWaehlen(ordner.id) }
+                                } label: {
+                                    HStack {
+                                        Label(ordner.label, systemImage: symbol(ordner.role))
+                                            // A subfolder one step in under its parent.
+                                            .padding(.leading, CGFloat(entry.level) * 20)
+                                        Spacer()
+                                        if ordner.unread > 0 {
+                                            Zaehler(anzahl: ordner.unread)
+                                        }
                                     }
+                                    .fontWeight(ordner.id == modell.ordnerId ? .semibold : .regular)
                                 }
-                                .fontWeight(ordner.id == modell.ordnerId ? .semibold : .regular)
+                                .accessibilityIdentifier("ordner-\(ordner.label)")
                             }
-                            .accessibilityIdentifier("ordner-\(ordner.label)")
                         }
                     }
                     Section {
@@ -50,6 +56,7 @@ struct OrdnerBlatt: View {
                 .listRowSeparatorTint(farben.linie)
             }
             .schemagrund(farben.formgrund)
+            .safeAreaInset(edge: .top, spacing: 0) { AreaSwitch(modell: modell) }
             .navigationTitle(T.mailboxes)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

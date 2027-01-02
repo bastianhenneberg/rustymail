@@ -2,6 +2,7 @@ package de.rustymail.app.postfach
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import de.rustymail.app.kern.AreaFilter
 import de.rustymail.app.kern.KernQuelle
 import de.rustymail.app.kern.Quittung
 import de.rustymail.app.kern.quittung
@@ -25,7 +26,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class PostfachZustand(
+    /** All of them; the drawer lists [shownAccounts]. */
     val konten: List<AccountInfo> = emptyList(),
+    val area: AreaFilter = AreaFilter.ALL,
     val kontoId: String? = null,
     val ordner: List<FolderInfo> = emptyList(),
     val ordnerId: String? = null,
@@ -94,6 +97,7 @@ data class PostfachZustand(
  * [zeigen] sagt der Wache, welcher Ordner auf dem Schirm ist: Er wird im
  * kurzen Takt nachgefragt.
  */
+@Suppress("LongParameterList") // Tests replace what needs the core's native library, and the files.
 class PostfachViewModel(
     private val quelle: KernQuelle,
     ereignisse: Flow<Event>,
@@ -103,9 +107,15 @@ class PostfachViewModel(
     private val folderForRole: (List<FolderInfo>, FolderRole) -> FolderInfo? = { _, _ -> null },
     /** What the bars say (receipts, discarded drafts), folder names and the core's error sentences. */
     private val texts: Texts,
+    /** The area chosen last on this device. */
+    areaAtStart: AreaFilter = AreaFilter.ALL,
+    rememberArea: (AreaFilter) -> Unit = {},
 ) : ViewModel() {
-    private val zustandFluss = MutableStateFlow(PostfachZustand())
+    private val zustandFluss = MutableStateFlow(PostfachZustand(area = areaAtStart))
     val zustand: StateFlow<PostfachZustand> = zustandFluss.asStateFlow()
+
+    /** "Alle · Privat · Geschäftlich" above the accounts. */
+    val area = AreaSelection(zustandFluss, rememberArea, ::kontoWaehlen)
 
     /** Auswahl, Wegräumen, Verschieben, Schlummern, Rückgängig. */
     val umzug =
@@ -176,7 +186,7 @@ class PostfachViewModel(
                 val konten = quelle.kern().accounts()
                 zustandFluss.update { it.copy(konten = konten) }
                 // Ein Druck auf eine Benachrichtigung kann schon ein Konto gewählt haben.
-                if (zustandFluss.value.kontoId == null) konten.firstOrNull()?.let { kontoWaehlen(it.id) }
+                if (zustandFluss.value.kontoId == null) area.settle()
             }
         }
     }
@@ -196,6 +206,8 @@ class PostfachViewModel(
         viewModelScope.launch {
             versuchen {
                 val ordner = quelle.kern().benannteOrdner(kontoId, texts::folderName)
+                // Another account, or none, chosen meanwhile: these folders are not its own.
+                if (zustandFluss.value.kontoId != kontoId) return@versuchen
                 zustandFluss.update { it.withFolders(ordner, folderForRole) }
                 (ordner.firstOrNull { it.role == FolderRole.INBOX } ?: ordner.firstOrNull())
                     ?.let { ordnerWaehlen(it.id) }
@@ -242,18 +254,12 @@ class PostfachViewModel(
         viewModelScope.launch {
             versuchen {
                 val konten = quelle.kern().accounts()
-                val vorher = zustandFluss.value
-                zustandFluss.update { it.copy(konten = konten) }
-                val gewaehlt = konten.firstOrNull { it.id == vorher.kontoId }
-                when {
-                    gewaehlt == null -> {
-                        konten.firstOrNull()?.let { kontoWaehlen(it.id) }
-                    }
-
-                    else -> {
-                        lokalLesen()
-                        zaehlen()
-                    }
+                val vorher = zustandFluss.value.kontoId
+                area.reread(konten)
+                // Another account opens by itself, and without one there is nothing to read.
+                if (zustandFluss.value.kontoId == vorher && konten.any { it.id == vorher }) {
+                    lokalLesen()
+                    zaehlen()
                 }
             }
         }
