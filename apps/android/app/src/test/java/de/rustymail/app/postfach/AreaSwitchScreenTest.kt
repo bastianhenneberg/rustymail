@@ -62,6 +62,14 @@ class AreaSwitchScreenTest {
         compose.onAllNodesWithText("work@localhost").assertCountEquals(0)
     }
 
+    /** A notification opened the only account, and it is hidden: its mails are there, the list of accounts is empty. */
+    @Test
+    fun the_drawer_says_so_while_a_hidden_account_is_open() {
+        openDrawer(state.copy(konten = listOf(konto("home")), area = AreaFilter.BUSINESS))
+        compose.onNodeWithText("Kein Konto in diesem Bereich.").assertIsDisplayed()
+        compose.onNodeWithText("Projekt 2").assertExists()
+    }
+
     /** Once in the drawer, once where the mails would be; nothing to write or search with. */
     @Test
     fun an_empty_area_says_so() {

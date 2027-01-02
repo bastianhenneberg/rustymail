@@ -321,7 +321,8 @@ private fun KontenUndOrdner(
     modifier: Modifier,
 ) {
     Column(modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
-        if (zustand.noAccountInArea) {
+        // Also while a notification holds a hidden account open.
+        if (zustand.konten.isNotEmpty() && zustand.shownAccounts.isEmpty()) {
             Text(
                 stringResource(R.string.no_account_in_area),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
