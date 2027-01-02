@@ -1485,12 +1485,13 @@ impl Core {
             if rest.with_attachment > 0 {
                 self.listener.on_event(crate::event::Event::SyncFinished {
                     account_id,
-                    folder_id,
+                    folder_id: folder_id.clone(),
                     new_ones: 0,
                     changed: true,
                 });
             }
         }
+        self.fill_in_arrivals(&*backend, &folder_id, &path).await;
 
         Ok(false)
     }

@@ -50,6 +50,9 @@ pub(crate) struct FolderServer {
     /// The server does not know mail 7; every tenth has an attachment.
     structures: Mutex<Vec<usize>>,
     structures_fail: Mutex<bool>,
+    /// How many mails were asked about per `headers_of`.
+    asked_headers: Mutex<Vec<usize>>,
+    headers_of_fail: Mutex<bool>,
     /// The folder list; every folder holds the same `mails`.
     pub(crate) listed: Mutex<Vec<mail_proto::Folder>>,
     /// What was asked, in order: "read <path>" and "flag <id>".
@@ -210,6 +213,23 @@ impl AccountBackend for FolderServer {
         let known = ids.iter().filter(|uid| *uid != "7");
         Ok(known.map(|uid| (uid.clone(), uid.ends_with('0'))).collect())
     }
+    async fn headers_of(
+        &self,
+        _: &str,
+        uidvalidity: Option<u32>,
+        ids: &[String],
+    ) -> mail_proto::Result<Option<Vec<Headers>>> {
+        self.asked_headers.lock().unwrap().push(ids.len());
+        if *self.headers_of_fail.lock().unwrap() {
+            return Err(mail_proto::ProtocolError::Unexpected("Test".into()));
+        }
+        if uidvalidity != self.state().uidvalidity {
+            return Ok(None);
+        }
+        let mut headers = self.descending();
+        headers.retain(|mail| ids.contains(&mail.id));
+        Ok(Some(headers))
+    }
     async fn raw_message(&self, _: &str, _: &str) -> mail_proto::Result<Vec<u8>> {
         Err(mail_proto::ProtocolError::NotImplemented("Test"))
     }
@@ -335,6 +355,8 @@ impl Setup {
             fetched: Mutex::new(0),
             structures: Mutex::default(),
             structures_fail: Mutex::default(),
+            asked_headers: Mutex::default(),
+            headers_of_fail: Mutex::default(),
             listed: Mutex::default(),
             log: Mutex::default(),
             broken: Mutex::default(),
@@ -741,4 +763,70 @@ async fn every_mail_is_asked_for_its_attachment_once() {
     *setup.server.structures_fail.lock().unwrap() = false;
     setup.sync().await;
     assert_eq!((asked(), with_attachment()), (vec![200, 200, 50], 45));
+}
+
+/// Mail from before version 20 (#12120): after each sync 200 of them, the
+/// newest first, and only these two values.
+#[tokio::test]
+async fn arrival_is_filled_in_for_mail_from_before() {
+    let arrived = |n: u32| Headers {
+        received_at: Some(i64::from(n) * TAG_MS + 1_000),
+        auto_submitted: if n.is_multiple_of(10) {
+            "auto-replied"
+        } else {
+            "no"
+        }
+        .into(),
+        ..mail(n)
+    };
+    let setup = Setup::new((1..=450).map(arrived).collect());
+    setup.sync().await;
+    setup.to_the_end().await;
+    let asked = || std::mem::take(&mut *setup.server.asked_headers.lock().unwrap());
+    assert!(asked().is_empty(), "new mail brings both along");
+
+    // The UIDs that are filled in, and whether all of them are right.
+    let filled = || {
+        let store = setup.core.store().expect("store");
+        let rows: Vec<(u32, Option<i64>, String, String)> = store
+            .connection()
+            .prepare(
+                "SELECT CAST(server_id AS INTEGER), received_at, auto_submitted, subject
+                 FROM messages WHERE auto_submitted IS NOT NULL ORDER BY 1",
+            )
+            .expect("query")
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })
+            .expect("rows")
+            .collect::<std::result::Result<_, _>>()
+            .expect("rows");
+        for (uid, received_at, auto_submitted, subject) in &rows {
+            let at_server = arrived(*uid);
+            assert_eq!(*received_at, at_server.received_at, "{uid}");
+            assert_eq!(*auto_submitted, at_server.auto_submitted, "{uid}");
+            assert_eq!(*subject, format!("Seen {uid}"), "nothing else is touched");
+        }
+        rows.iter().map(|row| row.0).collect::<Vec<_>>()
+    };
+    setup.sql(
+        "UPDATE messages SET received_at = NULL, auto_submitted = NULL,
+                             subject = 'Seen ' || server_id;",
+    );
+
+    // If the question fails, the sync still succeeds.
+    *setup.server.headers_of_fail.lock().unwrap() = true;
+    setup.sync().await;
+    assert_eq!((asked(), filled()), (vec![200], vec![]));
+    *setup.server.headers_of_fail.lock().unwrap() = false;
+
+    setup.sync().await;
+    assert_eq!((asked(), filled()), (vec![200], (251..=450).collect()));
+    setup.sync().await;
+    assert_eq!((asked(), filled()), (vec![200], (51..=450).collect()));
+    setup.sync().await;
+    assert_eq!((asked(), filled()), (vec![50], (1..=450).collect()));
+    // Settled: from now on it costs nothing.
+    setup.sync().await;
+    assert!(asked().is_empty());
 }
