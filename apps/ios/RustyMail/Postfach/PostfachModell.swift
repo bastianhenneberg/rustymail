@@ -12,7 +12,10 @@ import Observation
 @MainActor
 @Observable
 final class PostfachModell {
+    /// All of them; the sheet lists `shownAccounts`.
     private(set) var konten: [AccountInfo] = []
+    /// "Alle · Privat · Geschäftlich" above the accounts.
+    private(set) var area: AreaFilter
     private(set) var kontoId: String?
     private(set) var ordner: [FolderInfo] = []
     private(set) var ordnerId: String?
@@ -57,6 +60,10 @@ final class PostfachModell {
     var gewaehlterOrdner: FolderInfo? { ordner.first { $0.id == ordnerId } }
     var istEntwuerfe: Bool { gewaehlterOrdner?.role == .drafts }
     var gewaehltesKonto: AccountInfo? { konten.first { $0.id == kontoId } }
+    /// The accounts of the chosen area.
+    var shownAccounts: [AccountInfo] { konten.filter(area.shows) }
+    /// There are accounts, but none in the chosen area.
+    var noAccountInArea: Bool { kontoId == nil && !konten.isEmpty && shownAccounts.isEmpty }
     /// Alles, neueste zuerst: Dann gibt es über die Liste nichts zu sagen.
     var listeInVorgabe: Bool { filter == .all && sortierung == .newestFirst }
     /// Entwürfe sind eine eigene, kurze Liste ohne Filter und Sortierung.
@@ -72,6 +79,7 @@ final class PostfachModell {
     private let melden: (Quittung) -> Void
     /// Wie ein Ordner heisst — der Kern nennt Systemordner einheitlich.
     private let anzeigename: (FolderInfo) -> String
+    private let rememberArea: (AreaFilter) -> Void
     /// Zählt jede Wahl von Ordner, Filter und Sortierung: Eine Antwort auf eine frühere gilt nicht mehr.
     private var listenstand = 0
     /// Welche Seite gerade geholt wird. Mit Marke: Liest ein Abgleich die Liste
@@ -91,13 +99,17 @@ final class PostfachModell {
         quelle: any KernQuelle,
         zeigen: @escaping (String, String?) -> Void = { _, _ in },
         melden: @escaping (Quittung) -> Void = { _ in },
-        anzeigename: @escaping (FolderInfo) -> String = { folderDisplayName(role: $0.role, label: $0.label) }
+        anzeigename: @escaping (FolderInfo) -> String = { folderDisplayName(role: $0.role, label: $0.label) },
+        area: AreaFilter = .all,
+        rememberArea: @escaping (AreaFilter) -> Void = { _ in }
     ) {
         self.quelle = quelle
         emptyTrash = EmptyTrash(source: quelle)
         self.zeigen = zeigen
         self.melden = melden
         self.anzeigename = anzeigename
+        self.area = area
+        self.rememberArea = rememberArea
     }
 
     /// Beim ersten Erscheinen: die Konten, das erste gewählt.
@@ -105,11 +117,35 @@ final class PostfachModell {
         await versuchen {
             let konten = try await quelle.kern().konten()
             self.konten = konten
-            if kontoId == nil, let erstes = konten.first {
-                await kontoWaehlen(erstes.id)
-            } else if konten.isEmpty {
+            if konten.isEmpty {
                 laedt = false
+            } else if kontoId == nil {
+                await settleArea()
             }
+        }
+    }
+
+    /// Show only the accounts of this area (#12120).
+    func chooseArea(_ filter: AreaFilter) async {
+        guard filter != area else { return }
+        area = filter
+        rememberArea(filter)
+        await settleArea()
+    }
+
+    /// Mail of a hidden account does not stay on the screen: the first account
+    /// that is shown takes its place, or an empty list.
+    private func settleArea() async {
+        let shown = shownAccounts
+        if shown.contains(where: { $0.id == kontoId }) { return }
+        if let first = shown.first {
+            await kontoWaehlen(first.id)
+        } else if !konten.isEmpty {
+            kontoId = nil
+            ordner = []
+            ordnerId = nil
+            listeLeeren()
+            laedt = false
         }
     }
 
@@ -175,11 +211,12 @@ final class PostfachModell {
         await versuchen {
             let konten = try await quelle.kern().konten()
             self.konten = konten
-            if konten.contains(where: { $0.id == kontoId }) {
+            let before = kontoId
+            await settleArea()
+            // Another account opened by itself, and without one there is nothing to read.
+            if kontoId == before, konten.contains(where: { $0.id == before }) {
                 try await lokalLesen()
                 try await zaehlen()
-            } else if let erstes = konten.first {
-                await kontoWaehlen(erstes.id)
             }
         }
     }

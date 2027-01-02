@@ -26,7 +26,9 @@ struct PostfachBildschirm: View {
         _modell = State(initialValue: PostfachModell(
             quelle: umgebung.quelle,
             zeigen: { kontoId, ordnerId in umgebung.wache.ordnerZeigen(kontoId: kontoId, ordnerId: ordnerId) },
-            melden: { umgebung.leiste.zeigen($0) }
+            melden: { umgebung.leiste.zeigen($0) },
+            area: umgebung.areaFilter.filter,
+            rememberArea: { umgebung.areaFilter.set($0) }
         ))
     }
 
@@ -142,6 +144,8 @@ struct PostfachBildschirm: View {
         .overlay {
             if modell.laedt, modell.zeilen.isEmpty {
                 ProgressView()
+            } else if modell.noAccountInArea {
+                ContentUnavailableView(T.noAccountInArea, systemImage: "person.crop.circle")
             } else if modell.zeilen.isEmpty, modell.listenende == nil {
                 ContentUnavailableView(leerHinweis(filter: modell.filter, ordner: modell.gewaehlterOrdner?.label), systemImage: symbol(modell.gewaehlterOrdner?.role ?? .inbox))
             }
@@ -171,6 +175,7 @@ struct PostfachBildschirm: View {
                     Button(T.searchAction, systemImage: "magnifyingglass") {
                         if let kontoId = modell.kontoId { app.oeffnen(.suche(kontoId: kontoId)) }
                     }
+                    .disabled(modell.kontoId == nil)
                     .accessibilityIdentifier("suchen")
                     if !modell.istEntwuerfe, !modell.zeilen.isEmpty {
                         Button(T.select, systemImage: "checkmark.circle") {
@@ -207,6 +212,7 @@ struct PostfachBildschirm: View {
                             app.schreiben = .vorlage(kontoId: kontoId, art: .new, bezugNachrichtId: nil)
                         }
                     }
+                    .disabled(modell.kontoId == nil)
                     .accessibilityIdentifier("schreiben")
                 }
             }

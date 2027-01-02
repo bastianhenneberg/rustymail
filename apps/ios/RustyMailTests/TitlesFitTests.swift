@@ -73,7 +73,8 @@ struct TitlesFitTests {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         return Umgebung(
             quelle: FesteQuelle(attrappe: attrappe), ereignisse: Ereignisse(),
-            darstellung: Darstellung(datei: folder.appending(path: "darstellung")), reading: ReadingPreferences(folder: folder)
+            darstellung: Darstellung(datei: folder.appending(path: "darstellung")), reading: ReadingPreferences(folder: folder),
+            areaFilter: AreaFilterChoice(folder: folder)
         )
     }
 

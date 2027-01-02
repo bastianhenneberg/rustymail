@@ -156,6 +156,23 @@ Einstellungen des Kontos mit „Speichern“. Desktop, iOS und Android tun dasse
 - An den Mails ändert der Bereich nichts. Er ist für „Aufgabe aus dieser Mail“
   gedacht; welcher Raum der Wabe dazugehört, legt erst diese Funktion fest.
 
+### Bereichsumschalter: Alle · Privat · Geschäftlich
+
+Oben in der Konten- und Ordnerliste, auf beiden gleich und wie am Desktop (#12120): unter
+Android fest oben in der Schublade (`AreaSwitch.kt`), auf dem iPhone unter dem Titel von
+„Postfächer“ (`AreaSwitch.swift`). Nur Konten und Ordner rollen darunter.
+
+- Zu sehen sind nur die Konten des gewählten Bereichs. Ist das offene Konto nicht dabei,
+  öffnet sich der Eingang des ersten, das dabei ist; Schublade und Blatt bleiben offen.
+- Ohne Konto im Bereich: „Kein Konto in diesem Bereich.“, eine leere Liste, kein Schreiben
+  und kein Suchen.
+- Gemerkt wird die Wahl je Gerät als ein Wort (`all`, `private`, `business`) in der Datei
+  `area` neben `darstellung`. Ohne lesbares Wort gilt „Alle“.
+- Der Kern weiß nichts davon. Abgeglichen werden alle Konten, und unter Android meldet sich
+  neue Mail von allen. Ein Tipp auf die Mitteilung eines ausgeblendeten Kontos öffnet dessen
+  Mail oder Eingang; der Umschalter bleibt, wie er steht. Auf dem iPhone gibt es noch keine
+  Mitteilungen (#12344).
+
 ### Wischen in der Mailliste
 
 Wie `swipeActions` auf iOS (#12053, `postfach/SwipeRow.kt`): Kurz wischen öffnet
@@ -245,6 +262,8 @@ apps/ios/build.sh --testserver attachmentplace  # Anhänge über oder unter der 
                                         # docs/attachment_place_testpost.py laufen lassen
 apps/ios/build.sh --testserver area       # Bereich beim Einrichten und in den Einstellungen;
                                         # irgendein GreenMail-Benutzer mit einer Mail
+apps/ios/build.sh --testserver areaswitch  # Umschalter über den Konten; zwei GreenMail-Benutzer
+                                        # mit je einer Mail: <adresse> und work-<adresse>
 apps/ios/build.sh --testserver reopen     # Mails mit freigegebenen Bildern mehrmals öffnen; vorher
                                         # docs/reopen_testpost.py deliver, und auf dem Mac
                                         # docs/reopen_testpost.py serve

@@ -85,7 +85,7 @@ final class ReadingPreferences {
         Self.write("\(new.rawValue)\n", fontFile)
     }
 
-    private static func firstLine(_ file: URL) -> String? {
+    static func firstLine(_ file: URL) -> String? {
         (try? String(contentsOf: file, encoding: .utf8))?
             .split(whereSeparator: \.isNewline).first
             .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -93,7 +93,7 @@ final class ReadingPreferences {
 
     /// Atomic: an interrupted write leaves the old choice. If it fails, the
     /// choice holds until the next start.
-    private static func write(_ text: String, _ file: URL) {
+    static func write(_ text: String, _ file: URL) {
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? Data("\(text)\n".utf8).write(to: file, options: .atomic)
     }

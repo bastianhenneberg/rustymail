@@ -11,6 +11,8 @@ final class Umgebung {
     let ereignisse: Ereignisse
     let darstellung: Darstellung
     let reading: ReadingPreferences
+    /// Whose accounts the mailbox shows.
+    let areaFilter: AreaFilterChoice
     let leiste: Leiste
     let wache: Wache
     private let networkReturn: NetworkReturn
@@ -18,11 +20,15 @@ final class Umgebung {
     /// Suggested replies and folders outlive the conversation's screen.
     let suggestions: Suggestions
 
-    init(quelle: any KernQuelle, ereignisse: Ereignisse, darstellung: Darstellung, reading: ReadingPreferences) {
+    init(
+        quelle: any KernQuelle, ereignisse: Ereignisse, darstellung: Darstellung, reading: ReadingPreferences,
+        areaFilter: AreaFilterChoice
+    ) {
         self.quelle = quelle
         self.ereignisse = ereignisse
         self.darstellung = darstellung
         self.reading = reading
+        self.areaFilter = areaFilter
         leiste = Leiste(quelle: quelle)
         let wache = Wache(quelle: quelle)
         self.wache = wache
@@ -53,7 +59,8 @@ final class Umgebung {
             quelle: quelle,
             ereignisse: ereignisse,
             darstellung: Darstellung(datei: basis.appending(path: "darstellung")),
-            reading: ReadingPreferences(folder: basis)
+            reading: ReadingPreferences(folder: basis),
+            areaFilter: AreaFilterChoice(folder: basis)
         )
     }
 
