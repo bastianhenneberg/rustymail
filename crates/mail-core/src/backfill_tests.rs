@@ -282,6 +282,8 @@ pub(crate) fn mail(n: u32) -> Headers {
         to: Vec::new(),
         cc: Vec::new(),
         sent_at: i64::from(n) * TAG_MS,
+        received_at: None,
+        auto_submitted: "no".into(),
         size: 1,
         flags: vec![Flag::Seen],
     }

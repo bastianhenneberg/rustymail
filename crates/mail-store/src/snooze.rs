@@ -272,6 +272,8 @@ mod tests {
             from_name: None,
             from_address: "x@y".into(),
             sent_at: 1_000,
+            received_at: None,
+            auto_submitted: None,
             size: 1,
             flags: flags.into(),
             seen: true,
@@ -367,6 +369,8 @@ mod tests {
             message_id: Some("<alt@y>".into()),
             thread_key: "alt".into(),
             sent_at: 1_000,
+            received_at: None,
+            auto_submitted: None,
             ..message("")
         };
         let fresh = MessageRow {
@@ -375,6 +379,8 @@ mod tests {
             message_id: Some("<neu@y>".into()),
             thread_key: "neu".into(),
             sent_at: 5_000,
+            received_at: None,
+            auto_submitted: None,
             ..message("")
         };
         store.write_messages(&[old, fresh]).unwrap();

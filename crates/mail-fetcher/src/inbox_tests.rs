@@ -130,6 +130,8 @@ fn header(id: &str, number: u32) -> Headers {
         to: Vec::new(),
         cc: Vec::new(),
         sent_at: i64::from(number),
+        received_at: None,
+        auto_submitted: "no".into(),
         size: 1,
         flags: Vec::new(),
     }

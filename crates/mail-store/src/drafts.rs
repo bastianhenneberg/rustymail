@@ -911,6 +911,8 @@ mod tests {
                 from_name: None,
                 from_address: "test@beispiel.example".into(),
                 sent_at: 5,
+                received_at: None,
+                auto_submitted: None,
                 size: 1,
                 flags: "entwurf,gelesen".into(),
                 seen: true,

@@ -19,7 +19,7 @@ use async_imap::Session;
 use async_imap::types::NameAttribute;
 use async_trait::async_trait;
 use futures::StreamExt;
-use mail_parser::MessageParser;
+use mail_parser::{HeaderName, MessageParser};
 use mail_send::smtp::AssertReply;
 use rustls::pki_types::ServerName;
 use tokio::net::TcpStream;
@@ -28,6 +28,7 @@ use tokio_rustls::TlsConnector;
 use tokio_util::compat::{Compat, TokioAsyncReadCompatExt};
 
 use crate::attachment;
+use crate::auto_submitted;
 use crate::connecting::{CONNECT_TIMEOUT, Restart};
 use crate::mailbox_name;
 use crate::sasl::XOauth2;
@@ -237,8 +238,8 @@ macro_rules! with_session {
 /// The header fields a conversation list needs — and only those.
 /// A list that fetches `BODY[]` pulls a few megabytes for 50 rows
 /// over a mobile connection.
-const HEADER_FIELDS: &str =
-    "BODY.PEEK[HEADER.FIELDS (SUBJECT FROM TO CC DATE MESSAGE-ID IN-REPLY-TO REFERENCES)]";
+const HEADER_FIELDS: &str = "BODY.PEEK[HEADER.FIELDS \
+    (SUBJECT FROM TO CC DATE MESSAGE-ID IN-REPLY-TO REFERENCES AUTO-SUBMITTED)]";
 
 pub struct ImapBackend {
     access: ServerAccess,
@@ -2456,6 +2457,12 @@ fn from_fetch_response(response: &async_imap::types::Fetch) -> Option<Headers> {
         ),
     };
 
+    let received_at = response.internal_date().map(|date| date.timestamp_millis());
+    let auto_submitted = parsed
+        .as_ref()
+        .and_then(|header| header.headers().get(HeaderName::AutoSubmitted))
+        .map(|field| String::from_utf8_lossy(field.raw_value()).into_owned());
+
     Some(Headers {
         id,
         message_id,
@@ -2468,9 +2475,9 @@ fn from_fetch_response(response: &async_imap::types::Fetch) -> Option<Headers> {
         cc: addresses(parsed.as_ref().and_then(|header| header.cc())),
         // Without a Date header take the server's received date. A
         // message without both does not exist; one without Date does.
-        sent_at: sent_at
-            .or_else(|| response.internal_date().map(|date| date.timestamp_millis()))
-            .unwrap_or(0),
+        sent_at: sent_at.or(received_at).unwrap_or(0),
+        received_at,
+        auto_submitted: auto_submitted::keyword(auto_submitted.as_deref()),
         size: response.size.unwrap_or(0),
         flags: response.flags().map(|flag| from_imap_flag(&flag)).collect(),
     })

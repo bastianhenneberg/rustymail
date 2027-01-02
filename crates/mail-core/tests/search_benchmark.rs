@@ -150,6 +150,8 @@ fn search_per_keystroke_with_5000_mails() {
             from_name: Some(format!("{} {}", random.word(), random.word())),
             from_address: format!("person{}@beispiel.example", position % 200),
             sent_at: position as i64 * 60_000,
+            received_at: None,
+            auto_submitted: None,
             size: 2000,
             flags: String::new(),
             seen: true,

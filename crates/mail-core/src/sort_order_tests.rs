@@ -85,6 +85,8 @@ fn mail(folder: &str, number: u32, thread_key: &str, at: i64, from: &str) -> Mes
             format!("{}@x.example", from.to_lowercase().replace([' ', ','], ""))
         },
         sent_at: at,
+        received_at: None,
+        auto_submitted: None,
         size: 1,
         flags: String::new(),
         seen: true,

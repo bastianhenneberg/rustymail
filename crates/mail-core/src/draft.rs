@@ -1062,6 +1062,8 @@ mod tests {
                 from_name: None,
                 from_address: "kunde@beispiel.example".into(),
                 sent_at: 1_797_000_000_000,
+                received_at: None,
+                auto_submitted: None,
                 size: 1,
                 flags: String::new(),
                 seen: true,
