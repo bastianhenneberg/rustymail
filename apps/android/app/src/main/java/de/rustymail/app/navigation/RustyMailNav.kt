@@ -44,6 +44,7 @@ import de.rustymail.app.einstellungen.KontoViewModel
 import de.rustymail.app.einstellungen.Meldestand
 import de.rustymail.app.einstellungen.PushActions
 import de.rustymail.app.einstellungen.ReadingActions
+import de.rustymail.app.kern.AreaFilter
 import de.rustymail.app.kern.AttachmentPlace
 import de.rustymail.app.kern.Farbschema
 import de.rustymail.app.kern.MailFont
@@ -207,6 +208,8 @@ private fun Postfach(
                 graph.quittungen.alle,
                 folderForRole = ::folderForRole,
                 texts = graph.texts,
+                areaAtStart = graph.areaFilter.filter,
+                rememberArea = graph.areaFilter::set,
             )
         }
     val zustand by postfach.zustand.collectAsStateWithLifecycle()
@@ -222,6 +225,8 @@ private fun Postfach(
     val aktionen =
         remember(postfach) {
             object : PostfachAktionen {
+                override fun chooseArea(filter: AreaFilter) = postfach.area.choose(filter)
+
                 override fun kontoWaehlen(kontoId: String) = postfach.kontoWaehlen(kontoId)
 
                 override fun ordnerWaehlen(ordnerId: String) = postfach.ordnerWaehlen(ordnerId)

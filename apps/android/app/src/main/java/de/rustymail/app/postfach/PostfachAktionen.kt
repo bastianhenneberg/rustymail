@@ -1,5 +1,6 @@
 package de.rustymail.app.postfach
 
+import de.rustymail.app.kern.AreaFilter
 import de.rustymail.core.ListFilter
 import de.rustymail.core.SortOrder
 import de.rustymail.core.ThreadSummary
@@ -25,13 +26,20 @@ interface TrashActions {
     fun cancelEmptyTrash()
 }
 
+/** "Alle · Privat · Geschäftlich" above the accounts. */
+interface AreaActions {
+    /** Show only the accounts of this area. */
+    fun chooseArea(filter: AreaFilter)
+}
+
 /** Was das Postfach tun kann; was mit gewählten Gesprächen geschieht, steht in [UmzugAktionen]. */
 interface PostfachAktionen :
     UmzugAktionen,
     ListenAktionen,
     FlagActions,
     ReplyActions,
-    TrashActions {
+    TrashActions,
+    AreaActions {
     fun kontoWaehlen(kontoId: String)
 
     fun ordnerWaehlen(ordnerId: String)

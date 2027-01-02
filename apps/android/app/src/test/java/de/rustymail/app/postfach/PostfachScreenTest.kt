@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.width
 import de.rustymail.app.aktualisierung.Aktualisierungshinweis
 import de.rustymail.app.aktualisierung.Fassung
 import de.rustymail.app.aktualisierung.Installationsstand
+import de.rustymail.app.kern.AreaFilter
 import de.rustymail.app.kern.Quittung
 import de.rustymail.app.kern.Ziel
 import de.rustymail.app.konto
@@ -72,6 +73,8 @@ class PostfachScreenTest {
 
     private val aktionen =
         object : PostfachAktionen {
+            override fun chooseArea(filter: AreaFilter) = Unit
+
             override fun kontoWaehlen(kontoId: String) = Unit
 
             override fun ordnerWaehlen(ordnerId: String) {
@@ -221,7 +224,7 @@ class PostfachScreenTest {
         val baum =
             listOf(
                 ordner("Verein", FolderRole.OTHER),
-                ordner("Privat", FolderRole.OTHER),
+                ordner("Reisen", FolderRole.OTHER),
                 ordner("Verein/Kasse", FolderRole.OTHER)
                     .copy(label = "Kasse", parentId = "k1/Verein"),
             )
@@ -229,10 +232,10 @@ class PostfachScreenTest {
         compose.onNodeWithContentDescription("Ordner").performClick()
         val verein = compose.onNodeWithText("Verein").fetchSemanticsNode().boundsInRoot
         val kasse = compose.onNodeWithText("Kasse").fetchSemanticsNode().boundsInRoot
-        val privat = compose.onNodeWithText("Privat").fetchSemanticsNode().boundsInRoot
-        assertTrue(kasse.top > verein.top && kasse.top < privat.top)
+        val reisen = compose.onNodeWithText("Reisen").fetchSemanticsNode().boundsInRoot
+        assertTrue(kasse.top > verein.top && kasse.top < reisen.top)
         assertTrue(kasse.left > verein.left)
-        assertEquals(verein.left, privat.left)
+        assertEquals(verein.left, reisen.left)
     }
 
     /** "2024" stood there alone, and nobody knew of what (#12045). */

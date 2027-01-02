@@ -14,6 +14,7 @@ import de.rustymail.app.aktualisierung.Uebergabe
 import de.rustymail.app.aktualisierung.ablehnung
 import de.rustymail.app.aktualisierung.releaseListe
 import de.rustymail.app.kern.AnmeldeDienst
+import de.rustymail.app.kern.AreaFilterChoice
 import de.rustymail.app.kern.AttachmentPlaceChoice
 import de.rustymail.app.kern.Benachrichtigungen
 import de.rustymail.app.kern.Browserlauf
@@ -101,6 +102,9 @@ class AppGraph(
     val readingOrder = ReadingOrderChoice(File(kontext.filesDir, "reading_order"))
     val attachmentPlace = AttachmentPlaceChoice(File(kontext.filesDir, "attachment_place"))
     val mailFont = MailFontChoice(File(kontext.filesDir, "mailschrift"))
+
+    /** Whose accounts the mailbox shows; notifications do not ask it. */
+    val areaFilter = AreaFilterChoice(File(kontext.filesDir, "area"))
 
     /** Rückgängig für Bildschirme, die nach dem Umzug zugehen. */
     val quittungen = Quittungen()

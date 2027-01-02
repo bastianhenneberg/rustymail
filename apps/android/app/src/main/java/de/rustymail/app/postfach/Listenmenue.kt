@@ -159,6 +159,7 @@ private fun Chip(
 internal fun leerHinweis(zustand: PostfachZustand): String {
     val ordner = zustand.gewaehlterOrdner?.label ?: stringResource(R.string.this_folder)
     return when {
+        zustand.noAccountInArea -> stringResource(R.string.no_account_in_area)
         zustand.istEntwuerfe -> stringResource(R.string.no_drafts)
         zustand.filter == ListFilter.UNREAD -> stringResource(R.string.no_unread_in, ordner) + "."
         zustand.filter == ListFilter.FLAGGED -> stringResource(R.string.no_flagged_in, ordner) + "."
