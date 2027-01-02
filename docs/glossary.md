@@ -175,6 +175,9 @@ Persisted names stay byte for byte, otherwise existing devices lose their data:
 | warten | wait | |
 | neu verbinden (hängender Aufbau) | restart_connecting, `Restart` | a connection still being built begins anew; commands already sent are not touched (Bug #2020) |
 | das Netz ist wieder da | NetworkReturn | on the phones, while the app is on screen |
+| Empfangszeit | `received_at` | when the server took the message in: IMAP INTERNALDATE, JMAP `receivedAt`. Not `sent_at`, which is the sender's Date header |
+| automatisch verschickt (Abwesenheitsmail, Systemmail) | `auto_submitted` | the keyword of the header field Auto-Submitted (RFC 3834): `no`, `auto-replied`, `auto-generated`, … Column since 020 |
+| Empfangszeit und `auto_submitted` einer Mail | Arrival (`fill_in_arrivals`) | filled in after a sync for mail stored before 020 |
 | Abgleich, abgleichen | Sync, sync | |
 | Neu laden, „Jetzt abgleichen“ (Knopf am Konto) | sync_account; in the UIs account sync | one press: queue first, then every folder kept fresh (#11907). `reload` stays the word for reading the local list again. |
 | laufend gehaltene Ordner | folders_kept_fresh | the folders synced at least once, plus "Gesendet"; the watcher and the account sync walk them |

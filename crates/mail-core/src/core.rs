@@ -11,7 +11,7 @@
 //!    is undefined behaviour, across JNI it kills the runtime — on the
 //!    device both look like a crash without a cause.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
@@ -81,6 +81,8 @@ pub struct Core {
     pub(crate) snooze_check: Mutex<HashMap<String, i64>>,
     /// When a folder was last checked for gaps (`close_gaps`).
     pub(crate) gap_check: Mutex<HashMap<String, crate::gaps::GapCheck>>,
+    /// Per folder the mail the server did not answer for (see `fill_in`).
+    pub(crate) unanswered: Mutex<HashMap<String, HashSet<String>>>,
     /// When a sync turns into `NewMail` (see `new_mail`).
     pub(crate) new_mail_ledger: crate::new_mail::NewMailLedger,
     /// What the mailbox assistant is currently doing or has ready per
@@ -123,6 +125,7 @@ impl Core {
             filed_into: Mutex::default(),
             snooze_check: Mutex::new(HashMap::new()),
             gap_check: Mutex::new(HashMap::new()),
+            unanswered: Mutex::default(),
             new_mail_ledger: Default::default(),
             assistant_ledger: crate::assistant::AssistantLedger::new(&dir),
         });
@@ -1485,12 +1488,13 @@ impl Core {
             if rest.with_attachment > 0 {
                 self.listener.on_event(crate::event::Event::SyncFinished {
                     account_id,
-                    folder_id,
+                    folder_id: folder_id.clone(),
                     new_ones: 0,
                     changed: true,
                 });
             }
         }
+        self.fill_in_arrivals(&*backend, &folder_id, &path).await;
 
         Ok(false)
     }
@@ -3007,6 +3011,8 @@ mod tests {
                 from_name: None,
                 from_address: "a@beispiel.example".into(),
                 sent_at: 1,
+                received_at: None,
+                auto_submitted: None,
                 size: 1,
                 flags: String::new(),
                 seen: false,
@@ -3062,6 +3068,8 @@ mod tests {
                     from_name: None,
                     from_address: "a@beispiel.example".into(),
                     sent_at: position,
+                    received_at: None,
+                    auto_submitted: None,
                     size: 1,
                     flags: String::new(),
                     seen: false,
@@ -3214,6 +3222,8 @@ mod tests {
                     from_name: None,
                     from_address: "kunde@beispiel.example".into(),
                     sent_at: 1,
+                    received_at: None,
+                    auto_submitted: None,
                     size: 1,
                     flags: String::new(),
                     seen: false,
@@ -3335,6 +3345,8 @@ mod tests {
                 from_name: None,
                 from_address: "kunde@beispiel.example".into(),
                 sent_at,
+                received_at: None,
+                auto_submitted: None,
                 size: 1,
                 flags: String::new(),
                 seen: true,
@@ -3443,6 +3455,8 @@ mod tests {
                     from_name: None,
                     from_address: "a@beispiel.example".into(),
                     sent_at: position,
+                    received_at: None,
+                    auto_submitted: None,
                     size: 1,
                     flags: String::new(),
                     seen: false,
@@ -3563,6 +3577,8 @@ mod tests {
                     to: Vec::new(),
                     cc: Vec::new(),
                     sent_at: 1_551_686_400_000,
+                    received_at: None,
+                    auto_submitted: "no".into(),
                     size: 1,
                     flags: vec![mail_proto::Flag::Seen],
                 },

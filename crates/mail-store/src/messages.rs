@@ -25,6 +25,12 @@ pub struct MessageRow {
     pub from_name: Option<String>,
     pub from_address: String,
     pub sent_at: i64,
+    /// When the server took the message in. `None`: not known; a value already
+    /// stored then stays.
+    pub received_at: Option<i64>,
+    /// The keyword of `Auto-Submitted` (see `schema/020_auto_submitted.sql`).
+    /// `None`: not read; a value already stored then stays.
+    pub auto_submitted: Option<String>,
     pub size: u32,
     pub flags: String,
     pub seen: bool,
@@ -84,8 +90,10 @@ impl Store {
                 "INSERT INTO messages
                     (id, account_id, folder_id, server_id, message_id, thread_key,
                      subject, subject_normalized, from_name, from_address, sent_at,
-                     size, flags, seen, flagged, has_attachment, recipients)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+                     size, flags, seen, flagged, has_attachment, recipients,
+                     received_at, auto_submitted)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
+                         ?18, ?19)
                  ON CONFLICT (folder_id, server_id) DO UPDATE SET
                     message_id = excluded.message_id,
                     thread_key = excluded.thread_key,
@@ -98,7 +106,9 @@ impl Store {
                     flags = excluded.flags,
                     seen = excluded.seen,
                     flagged = excluded.flagged,
-                    recipients = coalesce(excluded.recipients, recipients)",
+                    recipients = coalesce(excluded.recipients, recipients),
+                    received_at = coalesce(excluded.received_at, received_at),
+                    auto_submitted = coalesce(excluded.auto_submitted, auto_submitted)",
             )?;
             // The search row hangs on the id that is in the table; on a
             // conflict that is the old one, not the one passed in.
@@ -128,6 +138,8 @@ impl Store {
                     row.flagged as i32,
                     row.has_attachment as i32,
                     row.recipients,
+                    row.received_at,
+                    row.auto_submitted,
                 ])?;
                 search.execute(params![
                     row.folder_id,
@@ -495,6 +507,8 @@ mod tests {
             from_name: None,
             from_address: format!("{remote_id}@absender.example"),
             sent_at: timestamp,
+            received_at: None,
+            auto_submitted: None,
             size: 100,
             flags: String::new(),
             seen: false,

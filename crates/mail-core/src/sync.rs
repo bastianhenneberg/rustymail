@@ -117,6 +117,8 @@ pub fn file(
             from_name: header.from_name.clone(),
             from_address: header.from.clone(),
             sent_at: header.sent_at,
+            received_at: header.received_at,
+            auto_submitted: Some(header.auto_submitted.clone()),
             size: header.size,
             flags: flags_as_text(&header.flags),
             seen: header.flags.contains(&Flag::Seen),
@@ -448,6 +450,8 @@ mod tests {
             }],
             cc: Vec::new(),
             sent_at: NOW,
+            received_at: None,
+            auto_submitted: "no".into(),
             size: 100,
             flags,
         }
@@ -826,5 +830,25 @@ mod tests {
             6,
             "everything is written all the same"
         );
+    }
+
+    #[test]
+    fn sync_stores_when_a_mail_arrived_and_whether_a_program_sent_it() {
+        let mut store = store();
+        let away = Headers {
+            received_at: Some(NOW + 5_000),
+            auto_submitted: "auto-replied".into(),
+            ..header("1", vec![])
+        };
+        file(&mut store, "k1", FOLDER, vec![away], NOW).expect("file");
+        let stored: (i64, i64, String) = store
+            .connection()
+            .query_row(
+                "SELECT sent_at, received_at, auto_submitted FROM messages",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("row");
+        assert_eq!(stored, (NOW, NOW + 5_000, "auto-replied".to_owned()));
     }
 }

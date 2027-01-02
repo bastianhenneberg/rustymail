@@ -33,6 +33,7 @@ pub mod drag;
 pub mod empty_trash;
 pub mod error;
 pub mod event;
+mod fill_in;
 mod gaps;
 pub mod info;
 mod job_queue;

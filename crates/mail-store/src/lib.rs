@@ -13,6 +13,7 @@ use rusqlite::{Connection, OptionalExtension};
 mod accounts;
 mod assistant;
 mod attachment;
+mod auto_submitted;
 mod backfill;
 mod correspondents;
 mod drafts;
@@ -26,6 +27,7 @@ mod snooze;
 pub use accounts::AccountRow;
 pub use assistant::SourceRow;
 pub use attachment::Unchecked;
+pub use auto_submitted::Arrival;
 pub use backfill::References;
 pub use correspondents::{RecipientRow, SenderRow};
 pub use drafts::{
@@ -91,6 +93,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
     (
         "019_account_area",
         include_str!("schema/019_account_area.sql"),
+    ),
+    (
+        "020_auto_submitted",
+        include_str!("schema/020_auto_submitted.sql"),
     ),
 ];
 

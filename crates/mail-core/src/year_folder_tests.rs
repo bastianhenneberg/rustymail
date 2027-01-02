@@ -122,6 +122,8 @@ impl AccountBackend for Server {
                 to: Vec::new(),
                 cc: Vec::new(),
                 sent_at: *sent_at,
+                received_at: None,
+                auto_submitted: "no".into(),
                 size: 1,
                 flags: Vec::new(),
             })

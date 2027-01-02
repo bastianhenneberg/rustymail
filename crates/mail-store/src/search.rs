@@ -497,6 +497,8 @@ mod tests {
             from_name: Some("Jürgen Weiß".into()),
             from_address: format!("absender{remote_id}@beispiel.example"),
             sent_at: at,
+            received_at: None,
+            auto_submitted: None,
             size: 1,
             flags: String::new(),
             seen: true,

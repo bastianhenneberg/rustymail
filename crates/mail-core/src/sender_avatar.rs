@@ -382,6 +382,8 @@ mod tests {
                     from_name: Some(from.0.into()),
                     from_address: from.1.into(),
                     sent_at: at,
+                    received_at: None,
+                    auto_submitted: None,
                     size: 1,
                     flags: String::new(),
                     seen: true,

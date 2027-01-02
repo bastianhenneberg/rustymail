@@ -14,6 +14,7 @@ use std::collections::{HashMap, HashSet};
 use async_trait::async_trait;
 
 pub mod attachment;
+pub mod auto_submitted;
 mod connecting;
 pub mod image;
 pub mod imap;
@@ -152,7 +153,13 @@ pub struct Headers {
     pub from: String,
     pub to: Vec<Address>,
     pub cc: Vec<Address>,
+    /// From the Date header; without one, `received_at`.
     pub sent_at: i64,
+    /// When the server took the message in (INTERNALDATE, `receivedAt`).
+    /// `None` if it does not say.
+    pub received_at: Option<i64>,
+    /// The keyword of `Auto-Submitted`, see [`auto_submitted::keyword`].
+    pub auto_submitted: String,
     pub size: u32,
     pub flags: Vec<Flag>,
 }

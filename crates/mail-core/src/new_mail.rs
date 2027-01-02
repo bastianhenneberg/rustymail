@@ -258,6 +258,8 @@ mod tests {
                     to: Vec::new(),
                     cc: Vec::new(),
                     sent_at: 1_765_706_400_000,
+                    received_at: None,
+                    auto_submitted: "no".into(),
                     size: 100,
                     flags,
                 });

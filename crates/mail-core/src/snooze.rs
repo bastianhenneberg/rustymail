@@ -540,6 +540,8 @@ mod tests {
                     cc: Vec::new(),
                     // In the order of their ids.
                     sent_at: 1_000 + id.parse::<i64>().unwrap_or_default(),
+                    received_at: None,
+                    auto_submitted: "no".into(),
                     size: 1,
                     flags: flags.clone(),
                 })

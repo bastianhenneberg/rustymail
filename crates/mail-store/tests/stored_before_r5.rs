@@ -488,16 +488,24 @@ fn every_row_and_every_search_is_as_before() {
                 assert_eq!(row.pop().as_deref(), Some("tprivate"), "019: private");
             }
         }
+        if *new_name == "messages" {
+            // 020 appends one column, empty in every row; the rest stays.
+            expected.push("auto_submitted".to_owned());
+            for row in &mut rows_after {
+                assert_eq!(row.pop().as_deref(), Some("NULL"), "020: never read");
+            }
+        }
         assert_eq!(
             columns_after, expected,
             "columns of {old_name} → {new_name}"
         );
         if *new_name == "migrations" {
-            // 017 to 019 add their own rows; the 16 before stay as they were.
+            // 017 to 020 add their own rows; the 16 before stay as they were.
             for name in [
                 "t017_english_names",
                 "t018_unread_at_server",
                 "t019_account_area",
+                "t020_auto_submitted",
             ] {
                 let before = rows_after.len();
                 rows_after.retain(|row| row[0] != name);
@@ -655,6 +663,8 @@ fn only_english_names_are_left() {
         ]
         .map(String::from),
     );
+    // New since then: 020.
+    expected.insert("messages_auto_submitted_open".to_owned());
     assert_eq!(objects, expected, "tables, indexes and triggers");
     let autoindexes = strings(
         new,

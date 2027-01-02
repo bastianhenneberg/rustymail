@@ -24,6 +24,7 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use crate::attachment;
+use crate::auto_submitted;
 use crate::connecting::{CONNECT_TIMEOUT, Restart};
 use crate::silence::{SILENCE, transfer_time};
 use crate::timestamp;
@@ -53,6 +54,10 @@ struct ServerSession {
     max_objects_in_set: usize,
 }
 
+/// The value of the header field (RFC 8621 §4.1.3), `null` without one. The
+/// server answers under exactly this name.
+const AUTO_SUBMITTED: &str = "header:Auto-Submitted:asText";
+
 /// What a row of the thread list needs from an Email.
 const HEADER_PROPERTIES: &[&str] = &[
     "id",
@@ -68,6 +73,7 @@ const HEADER_PROPERTIES: &[&str] = &[
     "messageId",
     "inReplyTo",
     "references",
+    AUTO_SUBMITTED,
 ];
 
 /// At most this many rounds of `Email/changes` (up to 500 changes each) per
@@ -2117,10 +2123,11 @@ fn from_keyword(word: &str) -> Flag {
 fn to_headers(entry: &Value) -> Option<Headers> {
     let id = entry.get("id")?.as_str()?.to_owned();
 
+    let received_text = entry.get("receivedAt").and_then(Value::as_str);
     let timestamp_text = entry
         .get("sentAt")
         .and_then(Value::as_str)
-        .or_else(|| entry.get("receivedAt").and_then(Value::as_str))
+        .or(received_text)
         .unwrap_or_default();
 
     let single_id = |field: &str| -> Option<String> {
@@ -2185,6 +2192,8 @@ fn to_headers(entry: &Value) -> Option<Headers> {
         to: addresses("to"),
         cc: addresses("cc"),
         sent_at: timestamp::from_rfc3339(timestamp_text).unwrap_or(0),
+        received_at: received_text.and_then(timestamp::from_rfc3339),
+        auto_submitted: auto_submitted::keyword(entry.get(AUTO_SUBMITTED).and_then(Value::as_str)),
         size: entry.get("size").and_then(Value::as_u64).unwrap_or(0) as u32,
         flags: entry
             .get("keywords")
@@ -3329,5 +3338,32 @@ mod tests {
                 .expect("properties")
                 .contains(&json!("parentId"))
         );
+    }
+
+    #[test]
+    fn the_headers_say_when_it_arrived_and_whether_a_program_sent_it() {
+        let read = |auto_submitted: Value, received: Value| {
+            let headers = to_headers(&json!({
+                "id": "e1",
+                "sentAt": "2026-12-14T10:00:00Z",
+                "receivedAt": received,
+                "header:Auto-Submitted:asText": auto_submitted,
+            }))
+            .expect("headers");
+            assert_eq!(headers.sent_at, 1_797_242_400_000);
+            (headers.received_at, headers.auto_submitted)
+        };
+        let received = || json!("2026-12-15T10:30:00Z");
+        assert_eq!(
+            read(json!("Auto-Replied (vacation)"), received()),
+            (Some(1_797_330_600_000), "auto-replied".to_owned())
+        );
+        assert_eq!(
+            read(Value::Null, received()),
+            (Some(1_797_330_600_000), "no".to_owned())
+        );
+        // Not guessed from `sentAt`.
+        assert_eq!(read(Value::Null, Value::Null), (None, "no".to_owned()));
+        assert!(HEADER_PROPERTIES.contains(&"header:Auto-Submitted:asText"));
     }
 }

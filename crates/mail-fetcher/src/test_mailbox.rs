@@ -115,6 +115,8 @@ impl AccountBackend for TestMailbox {
                     to: Vec::new(),
                     cc: Vec::new(),
                     sent_at: 0,
+                    received_at: None,
+                    auto_submitted: "no".into(),
                     size: 0,
                     flags: Vec::new(),
                 })

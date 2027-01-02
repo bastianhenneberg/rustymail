@@ -227,6 +227,8 @@ impl Setup {
                 from_name: None,
                 from_address: "kunde@beispiel.example".into(),
                 sent_at: 1,
+                received_at: None,
+                auto_submitted: None,
                 size: 1,
                 flags: "gelesen,$wichtig".into(),
                 seen: true,

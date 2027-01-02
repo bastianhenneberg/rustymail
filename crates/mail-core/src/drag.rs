@@ -707,6 +707,8 @@ mod tests {
                     from_name: None,
                     from_address: "kunde@beispiel.example".into(),
                     sent_at: number as i64 + 1,
+                    received_at: None,
+                    auto_submitted: None,
                     size: 1,
                     flags: String::new(),
                     seen: false,

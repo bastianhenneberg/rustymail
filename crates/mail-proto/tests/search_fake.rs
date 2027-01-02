@@ -41,7 +41,8 @@ struct Transcript {
 }
 
 const HEADER: &str = "Subject: =?UTF-8?Q?Gr=C3=BC=C3=9Fe?=\r\nFrom: a@b.example\r\n\
-                    Date: Mon, 14 Dec 2026 10:00:00 +0000\r\nMessage-ID: <m@b.example>\r\n\r\n";
+                    Date: Mon, 14 Dec 2026 10:00:00 +0000\r\nMessage-ID: <m@b.example>\r\n\
+                    Auto-Submitted: Auto-Replied (vacation);\r\n x=y\r\n\r\n";
 
 /// A server with three folders: INBOX searches, "Kaputt" rejects the search
 /// (`NO [BADCHARSET]`), "Gesperrt" cannot be opened.
@@ -132,8 +133,8 @@ async fn imap(transcript: Arc<Mutex<Transcript>>) -> u16 {
                         for (index, uid) in set.split(',').enumerate() {
                             text.push_str(&format!(
                                 "* {} FETCH (UID {uid} FLAGS (\\Seen) \
-                                 INTERNALDATE \"14-Dec-2026 10:00:00 +0000\" RFC822.SIZE 100 \
-                                 BODY[HEADER.FIELDS (SUBJECT FROM TO CC DATE MESSAGE-ID IN-REPLY-TO REFERENCES)] {{{}}}\r\n{HEADER})\r\n",
+                                 INTERNALDATE \"15-Dec-2026 12:30:00 +0200\" RFC822.SIZE 100 \
+                                 BODY[HEADER.FIELDS (SUBJECT FROM TO CC DATE MESSAGE-ID IN-REPLY-TO REFERENCES AUTO-SUBMITTED)] {{{}}}\r\n{HEADER})\r\n",
                                 index + 1,
                                 HEADER.len()
                             ));
@@ -197,6 +198,20 @@ async fn umlauts_go_as_literal_and_only_after_the_continuation() {
     assert!(result.hits.iter().all(|hit| hit.path == "INBOX"));
     assert!(result.hits.iter().all(|hit| hit.uidvalidity == Some(7)));
     assert_eq!(result.hits[0].headers.subject, "Grüße");
+}
+
+#[tokio::test]
+async fn the_headers_say_when_it_arrived_and_that_a_program_sent_it() {
+    let port = imap(Arc::default()).await;
+    let result = backend(port)
+        .search(&["INBOX".into()], "Rechnung", 1)
+        .await
+        .expect("search");
+    let headers = &result.hits[0].headers;
+    // 14.12.2026 10:00 UTC by the sender's clock, 15.12. 10:30 at the server.
+    assert_eq!(headers.sent_at, 1_797_242_400_000);
+    assert_eq!(headers.received_at, Some(1_797_330_600_000));
+    assert_eq!(headers.auto_submitted, "auto-replied");
 }
 
 #[tokio::test]

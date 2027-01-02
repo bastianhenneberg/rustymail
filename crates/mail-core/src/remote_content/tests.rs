@@ -59,6 +59,8 @@ fn mail(core: &Core, id: &str, headers: &str) -> String {
             from_name: None,
             from_address: "shop@beispiel.example".into(),
             sent_at: 1,
+            received_at: None,
+            auto_submitted: None,
             size: 1,
             flags: String::new(),
             seen: true,
