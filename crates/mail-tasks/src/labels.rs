@@ -65,7 +65,10 @@ pub fn state(state: &TaskState) -> String {
         TaskState::Forbidden => mail_texts::tasks_forbidden().into(),
         TaskState::ReadOnly => mail_texts::tasks_read_only().into(),
         TaskState::Damaged => mail_texts::tasks_damaged().into(),
-        TaskState::Failed(reason) if reason.is_empty() => mail_texts::tasks_failed().into(),
+        TaskState::Internal(reason) | TaskState::Failed(reason) if reason.is_empty() => {
+            mail_texts::tasks_failed().into()
+        }
+        TaskState::Internal(reason) => mail_texts::tasks_wabe_error(reason),
         TaskState::Failed(reason) => mail_texts::tasks_failed_because(reason),
     }
 }

@@ -19,6 +19,9 @@ pub enum TaskState {
     /// A newer Wabe wrote the file: to be seen, not changed.
     ReadOnly,
     Damaged,
+    /// The Wabe answered, with an error of its own such as a full disk. Its
+    /// sentence; setting the Wabe up again would not help.
+    Internal(String),
     /// Anything else, in the words of the Wabe. Empty if it had none.
     Failed(String),
 }
@@ -34,7 +37,8 @@ impl From<&LinkError> for TaskState {
                 ErrorCode::Forbidden => Self::Forbidden,
                 ErrorCode::ReadOnly => Self::ReadOnly,
                 ErrorCode::Damaged => Self::Damaged,
-                ErrorCode::Busy | ErrorCode::Timeout | ErrorCode::Intern => Self::NotAnswering,
+                ErrorCode::Busy | ErrorCode::Timeout => Self::NotAnswering,
+                ErrorCode::Intern => Self::Internal(message.clone()),
                 _ => Self::Failed(message.clone()),
             },
             LinkError::NotSupported
@@ -61,9 +65,20 @@ mod tests {
         assert_eq!(refused(ErrorCode::Forbidden), TaskState::Forbidden);
         assert_eq!(refused(ErrorCode::ReadOnly), TaskState::ReadOnly);
         assert_eq!(refused(ErrorCode::Damaged), TaskState::Damaged);
-        for code in [ErrorCode::Busy, ErrorCode::Timeout, ErrorCode::Intern] {
+        assert_eq!(
+            refused(ErrorCode::Intern),
+            TaskState::Internal("Satz der Wabe".into())
+        );
+        for code in [ErrorCode::Busy, ErrorCode::Timeout] {
             assert_eq!(refused(code), TaskState::NotAnswering, "{code:?}");
         }
+    }
+
+    #[test]
+    fn an_error_of_its_own_is_said_in_the_words_of_the_wabe() {
+        let sentence = crate::labels::state(&refused(ErrorCode::Intern));
+        assert!(sentence.contains("Satz der Wabe"), "{sentence}");
+        assert!(!sentence.contains("antwortet nicht"), "{sentence}");
     }
 
     #[test]
