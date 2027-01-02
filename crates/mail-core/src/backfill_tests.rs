@@ -42,6 +42,9 @@ pub(crate) struct FolderServer {
     uidvalidity: Mutex<u32>,
     /// Like JMAP: a `state`, but neither count nor UIDVALIDITY.
     without_count: bool,
+    /// The change log no longer knows of deletions, as with JMAP after a long
+    /// absence.
+    deletions_lost: bool,
     move_fails: bool,
     /// Without network: reading and writing fail.
     pub(crate) offline: Mutex<bool>,
@@ -170,7 +173,7 @@ impl AccountBackend for FolderServer {
                 .collect(),
             removed: known
                 .iter()
-                .filter(|id| !present.contains(id.as_str()))
+                .filter(|id| !self.deletions_lost && !present.contains(id.as_str()))
                 .cloned()
                 .collect(),
             sync_state: now,
@@ -350,6 +353,7 @@ impl Setup {
             mails: Mutex::new(mails),
             uidvalidity: Mutex::new(1),
             without_count: false,
+            deletions_lost: false,
             move_fails: false,
             offline: Mutex::default(),
             fetched: Mutex::new(0),
@@ -829,4 +833,49 @@ async fn arrival_is_filled_in_for_mail_from_before() {
     // Settled: from now on it costs nothing.
     setup.sync().await;
     assert!(asked().is_empty());
+}
+
+/// What the server no longer has can stay here (JMAP, its change log does not
+/// reach back far enough). Such mail is never answered for and must not keep
+/// the rest from being filled in.
+#[tokio::test]
+async fn mail_the_server_does_not_name_does_not_hold_up_the_rest() {
+    for deletions_lost in [true, false] {
+        let setup = Setup::with(many(1..=420), |server| {
+            server.without_count = deletions_lost;
+            server.deletions_lost = deletions_lost;
+        });
+        setup.sync().await;
+        setup.to_the_end().await;
+        setup.sql("UPDATE messages SET auto_submitted = NULL");
+        // 200 of them go, more than one page arrives.
+        {
+            let mut mails = setup.server.mails.lock().unwrap();
+            mails.retain(|mail| uid(mail) <= 220);
+            mails.extend(many(421..=640));
+        }
+        let asked = || std::mem::take(&mut *setup.server.asked_headers.lock().unwrap());
+        asked();
+        for _ in 0..3 {
+            setup.sync().await;
+        }
+        let open = || {
+            let store = setup.core.store().expect("store");
+            store.without_auto_submitted(INBOX, 1_000).expect("open")
+        };
+        // First the 200 that are gone, then the others, never more at once.
+        assert_eq!(asked(), [200, 200, 20], "{deletions_lost}");
+        // With the log they have gone here as well.
+        let mut gone: Vec<String> = Vec::new();
+        if deletions_lost {
+            gone.extend((221..=420).rev().map(|n: u32| n.to_string()));
+        }
+        assert_eq!(open(), gone, "{deletions_lost}");
+        // Only those are remembered, not every mail ever asked about.
+        let remembered = setup.core.unanswered.lock().unwrap()[INBOX].len();
+        assert_eq!(remembered, 200, "{deletions_lost}");
+        // And they are not asked about with every sync.
+        setup.sync().await;
+        assert!(asked().is_empty(), "{deletions_lost}");
+    }
 }

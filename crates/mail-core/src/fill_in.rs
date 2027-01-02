@@ -4,7 +4,12 @@
 //! New mail brings both with its headers (`sync::file`). A sync never asks for
 //! the headers of mail it knows, so older mail would stay without. Hence after
 //! each sync of a folder one more question for at most [`BATCH`] of them, the
-//! newest first, until none is left.
+//! newest first, until none is left. What the server does not answer for (it
+//! may be gone there without this device having learned of it) is skipped until
+//! the next start.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{MutexGuard, PoisonError};
 
 use mail_proto::AccountBackend;
 use mail_store::Arrival;
@@ -37,15 +42,24 @@ impl Core {
         folder_id: &str,
         path: &str,
     ) -> Result<usize> {
-        let (ids, uidvalidity) = {
+        // Otherwise they would come first every time, and the rest would never
+        // have its turn.
+        let unanswered = self
+            .unanswered()
+            .get(folder_id)
+            .cloned()
+            .unwrap_or_default();
+        let (mut ids, uidvalidity) = {
             let store = self.store()?;
             (
                 store
-                    .without_auto_submitted(folder_id, BATCH)
+                    .without_auto_submitted(folder_id, BATCH + unanswered.len() as u32)
                     .map_err(store_error)?,
                 store.uidvalidity(folder_id).map_err(store_error)?,
             )
         };
+        ids.retain(|id| !unanswered.contains(id));
+        ids.truncate(BATCH as usize);
         if ids.is_empty() {
             return Ok(0);
         }
@@ -62,8 +76,20 @@ impl Core {
                 auto_submitted: header.auto_submitted,
             })
             .collect();
+        let answered: HashSet<&str> = arrivals.iter().map(|a| a.server_id.as_str()).collect();
+        ids.retain(|id| !answered.contains(id.as_str()));
+        self.unanswered()
+            .entry(folder_id.to_owned())
+            .or_default()
+            .extend(ids);
         self.store()?
             .fill_in_arrivals(folder_id, &arrivals)
             .map_err(store_error)
+    }
+
+    fn unanswered(&self) -> MutexGuard<'_, HashMap<String, HashSet<String>>> {
+        self.unanswered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 }
