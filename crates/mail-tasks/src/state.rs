@@ -26,6 +26,21 @@ pub enum TaskState {
     Failed(String),
 }
 
+impl TaskState {
+    /// Whether it says that the Wabe cannot be talked to, and so is over as
+    /// soon as it answers. The others say something about what was asked.
+    pub(crate) fn is_of_the_connection(&self) -> bool {
+        match self {
+            Self::NotRunning | Self::NotAnswering | Self::TooOld | Self::NotLoggedIn => true,
+            Self::Forbidden
+            | Self::ReadOnly
+            | Self::Damaged
+            | Self::Internal(_)
+            | Self::Failed(_) => false,
+        }
+    }
+}
+
 impl From<&LinkError> for TaskState {
     fn from(error: &LinkError) -> Self {
         match error {

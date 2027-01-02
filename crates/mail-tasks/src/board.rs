@@ -227,7 +227,9 @@ impl TaskBoard {
             self.drag(&id, &to);
         }
         let there: Vec<String> = self.tasks().map(|task| task.id.clone()).collect();
-        self.refused.retain(|id, _| there.contains(id));
+        // The Wabe just answered: that it did not is no longer true.
+        self.refused
+            .retain(|id, why| there.contains(id) && !why.is_of_the_connection());
         if self
             .selected_task
             .as_ref()
@@ -267,7 +269,8 @@ impl TaskBoard {
         self.tasks().find(|task| task.id == id)
     }
 
-    /// Why the last change of this task did not go through.
+    /// Why the last change of this task did not go through. That the Wabe was
+    /// away is said only until it answers again.
     pub fn refusal(&self, task_id: &str) -> Option<&TaskState> {
         self.refused.get(task_id)
     }
@@ -633,6 +636,41 @@ mod tests {
         assert!(!board.open_tasks().iter().any(|task| task.done));
         assert_eq!(board.refusal("a"), Some(&why()));
         assert!(!board.is_waiting());
+    }
+
+    #[test]
+    fn a_wabe_that_answers_again_takes_its_silence_from_the_row() {
+        for silence in [
+            TaskState::NotRunning,
+            TaskState::NotAnswering,
+            TaskState::TooOld,
+            TaskState::NotLoggedIn,
+        ] {
+            let mut board = by_hand();
+            let drag = drop_on(&mut board, "a", "c");
+            let tick = board.begin("b", &TaskChange::Done(true)).unwrap();
+            board.refuse(drag, "a", silence.clone());
+            board.refuse(tick, "b", silence.clone());
+            assert_eq!(board.refusal("a"), Some(&silence));
+            board.set_tasks("p1", four(), page(vec![]));
+            assert_eq!(board.refusal("a"), None, "{silence:?}");
+            assert_eq!(board.refusal("b"), None, "{silence:?}");
+        }
+    }
+
+    #[test]
+    fn what_the_wabe_said_of_a_change_stays_at_its_row() {
+        for said in [
+            TaskState::ReadOnly,
+            TaskState::Internal("interner Fehler".into()),
+            TaskState::Failed("Zu lang".into()),
+        ] {
+            let mut board = board();
+            let number = board.begin("a", &TaskChange::Done(true)).unwrap();
+            board.refuse(number, "a", said.clone());
+            board.set_tasks("p1", page(vec![task("a")]), page(vec![]));
+            assert_eq!(board.refusal("a"), Some(&said));
+        }
     }
 
     #[test]
