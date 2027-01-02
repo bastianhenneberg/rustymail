@@ -17,12 +17,20 @@ import de.rustymail.core.SortOrder
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 
-/** The accounts of the chosen area; the drawer lists these. */
-internal val PostfachZustand.shownAccounts: List<AccountInfo> get() = konten.filter(area::shows)
+private val PostfachZustand.accountsInArea: List<AccountInfo> get() = konten.filter(area::shows)
+
+/**
+ * What the drawer lists: the accounts of the chosen area, and the open one.
+ * A notification may have opened an account of the other area; it is listed
+ * until one chooses something else, or its folders would seem to belong to
+ * the accounts above them.
+ */
+internal val PostfachZustand.shownAccounts: List<AccountInfo>
+    get() = konten.filter { area.shows(it) || it.id == kontoId }
 
 /** There are accounts, but none in the chosen area. */
 internal val PostfachZustand.noAccountInArea: Boolean
-    get() = kontoId == null && konten.isNotEmpty() && shownAccounts.isEmpty()
+    get() = kontoId == null && konten.isNotEmpty() && accountsInArea.isEmpty()
 
 /** "Alle · Privat · Geschäftlich": which accounts the mailbox shows (#12120). */
 class AreaSelection(
@@ -43,7 +51,7 @@ class AreaSelection(
      */
     fun settle() {
         val now = state.value
-        val shown = now.shownAccounts
+        val shown = now.accountsInArea
         when {
             shown.any { it.id == now.kontoId } -> Unit
             shown.isNotEmpty() -> openAccount(shown.first().id)
@@ -59,9 +67,9 @@ class AreaSelection(
     fun reread(accounts: List<AccountInfo>) {
         val before = state.value
         state.update { it.copy(konten = accounts) }
-        val wasShown = before.shownAccounts.any { it.id == before.kontoId }
+        val wasInArea = before.accountsInArea.any { it.id == before.kontoId }
         val gone = accounts.none { it.id == before.kontoId }
-        if (gone || wasShown) settle()
+        if (gone || wasInArea) settle()
     }
 }
 

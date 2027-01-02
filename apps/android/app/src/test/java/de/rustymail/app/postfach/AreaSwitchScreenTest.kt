@@ -62,11 +62,22 @@ class AreaSwitchScreenTest {
         compose.onAllNodesWithText("work@localhost").assertCountEquals(0)
     }
 
-    /** A notification opened the only account, and it is hidden: its mails are there, the list of accounts is empty. */
+    /** A notification opened it: its folders are below, so it is listed above them, and the area stays as it is. */
     @Test
-    fun the_drawer_says_so_while_a_hidden_account_is_open() {
+    fun a_hidden_account_is_listed_and_marked_while_it_is_open() {
+        openDrawer(state.copy(konten = state.konten + konto("club"), area = AreaFilter.BUSINESS))
+        compose.onNodeWithText("Geschäftlich").assertIsSelected()
+        compose.onNodeWithText("home@localhost").assertIsDisplayed().assertIsSelected()
+        compose.onNodeWithText("work@localhost").assertIsDisplayed().assertIsNotSelected()
+        compose.onAllNodesWithText("club@localhost").assertCountEquals(0)
+    }
+
+    /** The same with no account in the area: the list is not empty, and nothing says it is. */
+    @Test
+    fun an_open_hidden_account_stands_alone_in_an_empty_area() {
         openDrawer(state.copy(konten = listOf(konto("home")), area = AreaFilter.BUSINESS))
-        compose.onNodeWithText("Kein Konto in diesem Bereich.").assertIsDisplayed()
+        compose.onNodeWithText("home@localhost").assertIsDisplayed().assertIsSelected()
+        compose.onAllNodesWithText("Kein Konto in diesem Bereich.").assertCountEquals(0)
         compose.onNodeWithText("Projekt 2").assertExists()
     }
 

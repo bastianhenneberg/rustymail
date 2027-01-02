@@ -230,6 +230,22 @@ class AreaSwitchTest {
             mailbox.assertOpen("home")
         }
 
+    /** Listed while it is open, in its usual place, and gone with the next choice. */
+    @Test
+    fun a_hidden_account_is_listed_as_long_as_it_is_open() =
+        runTest(main.dispatcher) {
+            val mailbox = mailbox(AreaFilter.PRIVATE)
+            assertEquals(listOf("home", "club"), mailbox.listed())
+            mailbox.eingangZeigen("work", "work/INBOX")
+            mailbox.neuLesen()
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf("home", "work", "club"), mailbox.listed())
+            mailbox.kontoWaehlen("club")
+            testScheduler.advanceUntilIdle()
+            mailbox.assertOpen("club")
+            assertEquals(listOf("home", "club"), mailbox.listed())
+        }
+
     /** The press starts the app: the accounts are not known yet when it arrives. */
     @Test
     fun a_notification_opens_the_hidden_inbox_from_a_cold_start() =

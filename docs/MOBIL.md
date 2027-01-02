@@ -170,8 +170,9 @@ Android fest oben in der Schublade (`AreaSwitch.kt`), auf dem iPhone unter dem T
   `area` neben `darstellung`. Ohne lesbares Wort gilt „Alle“.
 - Der Kern weiß nichts davon. Abgeglichen werden alle Konten, und unter Android meldet sich
   neue Mail von allen. Ein Tipp auf die Mitteilung eines ausgeblendeten Kontos öffnet dessen
-  Mail oder Eingang; der Umschalter bleibt, wie er steht. Auf dem iPhone gibt es noch keine
-  Mitteilungen (#12344).
+  Mail oder Eingang; der Umschalter bleibt, wie er steht. Das Konto steht markiert in der
+  Liste, solange es offen ist, und verschwindet mit der nächsten Wahl. Auf dem iPhone gibt
+  es noch keine Mitteilungen (#12344), und damit auch diesen Fall nicht.
 
 ### Wischen in der Mailliste
 
