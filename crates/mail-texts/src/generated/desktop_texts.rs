@@ -5180,6 +5180,19 @@ pub fn tasks_unknown_space_in(language: Language) -> &'static str {
     }
 }
 
+/// Die Wabe meldet einen Fehler: {reason}
+pub fn tasks_wabe_error(reason: impl std::fmt::Display) -> String {
+    tasks_wabe_error_in(crate::language(), reason)
+}
+
+/// [`tasks_wabe_error`] in a given language.
+pub fn tasks_wabe_error_in(language: Language, reason: impl std::fmt::Display) -> String {
+    match language {
+        Language::German => format!("Die Wabe meldet einen Fehler: {reason}", reason = reason),
+        Language::English => format!("The Wabe reports an error: {reason}", reason = reason),
+    }
+}
+
 /// Reihenfolge gilt bis zum Beenden — speichern ging nicht: {error}
 pub fn time_order_not_saved(error: impl std::fmt::Display) -> String {
     time_order_not_saved_in(crate::language(), error)

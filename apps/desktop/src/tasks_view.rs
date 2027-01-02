@@ -1775,6 +1775,28 @@ mod tests {
     }
 
     #[test]
+    fn an_error_the_wabe_reports_is_no_reason_to_install_it() {
+        let state = TaskState::from(&mail_tasks::LinkError::Refused {
+            // As it comes over the wire.
+            code: serde_json::from_str("\"internal\"").unwrap(),
+            message: "interner Fehler".into(),
+        });
+        for set_up in [
+            SetUp::NoBundle,
+            over(Outcome::Missing, false),
+            over(Outcome::Outdated, true),
+            over(Outcome::Failed("Kein Platz".into()), false),
+            over(Outcome::NotHere, false),
+            over(Outcome::Ready, false),
+        ] {
+            let (sentence, way) = offline(&state, &set_up);
+            assert!(sentence.contains("interner Fehler"), "{sentence}");
+            assert!(!sentence.contains("antwortet nicht"), "{sentence}");
+            assert_eq!(way, Some(Way::Retry), "{set_up:?}");
+        }
+    }
+
+    #[test]
     fn a_login_is_a_matter_of_the_terminal_even_after_installing() {
         let (sentence, way) = offline(&TaskState::NotLoggedIn, &over(Outcome::Ready, false));
         assert!(sentence.contains("Terminal"), "{sentence}");

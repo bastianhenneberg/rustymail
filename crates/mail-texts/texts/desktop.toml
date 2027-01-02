@@ -1790,6 +1790,10 @@ en = "That did not work."
 de = "Das hat nicht geklappt: {reason}"
 en = "That did not work: {reason}"
 
+[tasks_wabe_error]
+de = "Die Wabe meldet einen Fehler: {reason}"
+en = "The Wabe reports an error: {reason}"
+
 [wabe_setting_up]
 de = "Wabe wird eingerichtet …"
 en = "Setting up the Wabe …"
